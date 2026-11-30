@@ -198,3 +198,32 @@ def test_many_files_are_prepared_in_order_and_one_missing_file_stops_nothing(bas
     out = CP.prepare_many(jobs, workers=3)
     assert [o[0]["documentId"] for o in out] == ["D1", "D2", "D3"]
     assert "could not be read" in out[1][0]["fileIssue"] and "fileIssue" not in out[2][0]
+
+
+def test_the_bundle_choice_reads_all_numbers_first_last_not_and_sizes():
+    sizes = [9.0, 6.0, 4.0, 1.0, 0.5]                    # as shown: biggest first
+    assert MC.pick("", sizes) == MC.pick("all", sizes) == [0, 1, 2, 3, 4]
+    assert MC.pick("1,3, 4-5", sizes) == [0, 2, 3, 4]
+    assert MC.pick("first 2", sizes) == [0, 1] and MC.pick("last 2", sizes) == [3, 4]
+    assert MC.pick("last 9", sizes) == [0, 1, 2, 3, 4]
+    assert MC.pick("not 2,4", sizes) == [0, 2, 4]
+    assert MC.pick("under 5", sizes) == [2, 3, 4] and MC.pick("over 5 MB", sizes) == [0, 1]
+    assert MC.pick("none", sizes) == []
+    for wrong in ("6", "0-2", "3-1", "x", "first", "under big", ","):
+        assert MC.pick(wrong, sizes) is None, wrong
+
+
+def test_the_bundles_are_listed_biggest_first_and_only_the_chosen_ones_returned(base, capsys):
+    files = []
+    for n, docs in enumerate((1, 3, 2)):
+        f = base / f"G{n}.json"
+        f.write_text(json.dumps({"groupId": f"G{n}", "instructions": [{}],
+                                 "documents": [{"contentBase64": "A" * 2000}] * docs}), "utf-8")
+        files.append(f)
+    rows = MC.bundle_rows(files)
+    assert [(r[0].stem, r[2], r[3]) for r in rows] == [("G1", 3, 1), ("G2", 2, 1), ("G0", 1, 1)]
+    answers = iter(["7", "first 2", "n", "last 1", ""])
+    assert MC.ask_bundles(rows, 5, lambda _: next(answers)) == [files[0]]
+    out = capsys.readouterr().out
+    assert out.index("G1") < out.index("G2") < out.index("G0") and "Not understood" in out
+    assert MC.ask_bundles(rows, 5, lambda _: "none") == []

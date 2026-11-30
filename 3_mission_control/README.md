@@ -18,8 +18,22 @@
    relationship map are written), the bundles are built, checked and saved **in full**:
    - `RUNTIME_ROOT\mission-control\<run>\bundles\<groupId>.json`: ready to send;
    - `RUNTIME_ROOT\mission-control\<run>\held\<groupId>.json`: failed a check; never sent.
-2. **Menu 5 sends.** Pick a prepared run (Enter = the newest). Its bundles go **smallest first**,
-   `mission_control_parallel` at a time (default 2) with a short pause. No BAM Report question.
+2. **Menu 5 sends.** Pick a prepared run (Enter = the newest). The bundles not sent yet are listed **biggest
+   first**: number, size (as sent, MB), documents, instructions, bundle name, and a mark when over the warning size.
+   Then choose which to send:
+
+   | Type | Sends |
+   |---|---|
+   | Enter or `all` | all of them |
+   | `1,3,5-8` | those numbers |
+   | `first 3` / `last 3` | the 3 biggest / the 3 smallest |
+   | `not 2,4` | all except those |
+   | `under 5` / `over 5` | those up to / above 5 MB |
+   | `none` | nothing |
+
+   You confirm the choice (Enter = yes, `n` = choose again). Only then is the token asked, so its 5 minutes start
+   at the send. The chosen bundles go **smallest first**, `mission_control_parallel` at a time (default 2), with a
+   short pause. The ones not chosen stay ready for the next menu 5. No BAM Report question.
    - A bundle bigger than `mission_control_warn_mb` (default 5 MB) is warned about but still sent. The endpoint's
      real limit is not known yet.
    - **The token** (`mission_control_auth = token`, the default) is taken from `MC_TOKEN` if it is set, else you

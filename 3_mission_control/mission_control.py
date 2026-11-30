@@ -409,6 +409,85 @@ def ask_run(runs: list, ask=input) -> Path:
         print("  Please press Enter or type a number from the list.")
 
 
+PICK_HELP = ("Which ones?  Enter = all  |  1,3,5-8  |  first 3  |  last 3  |  not 2,4  |  under 5 (MB)  |  "
+             "over 5  |  none")
+
+
+def bundle_rows(files: list) -> list:
+    """(path, MB as sent, documents, instructions) of each bundle, biggest first."""
+    rows = []
+    for f in files:
+        try:
+            b = json.loads(f.read_text("utf-8"))
+            rows.append((f, len(B.body(b)) / (1024 * 1024), len(b.get("documents") or []),
+                         len(b.get("instructions") or [])))
+        except (OSError, ValueError):
+            rows.append((f, f.stat().st_size / (1024 * 1024), "?", "?"))
+    return sorted(rows, key=lambda r: r[1], reverse=True)
+
+
+def pick(text: str, sizes: list):
+    """The bundles (0-based, in the shown biggest-first order) a typed choice means; None = not understood."""
+    n, t = len(sizes), text.strip().lower()
+    if t in ("", "all", "a"):
+        return list(range(n))
+    if t in ("none", "no", "n", "q", "0"):
+        return []
+    word, _, rest = t.partition(" ")
+    rest = rest.strip()
+    if word in ("first", "top", "last") and rest.isdigit():
+        k = min(int(rest), n)
+        return list(range(n - k, n)) if word == "last" else list(range(k))
+    if word in ("under", "over"):
+        try:
+            mb = float(rest.replace("mb", "").strip())
+        except ValueError:
+            return None
+        return [i for i, s in enumerate(sizes) if (s <= mb if word == "under" else s > mb)]
+    leave_out = word in ("not", "except")
+    chosen = set()
+    for part in (rest if leave_out else t).replace(" ", ",").split(","):
+        if not part:
+            continue
+        lo, dash, hi = part.partition("-")
+        if not lo.isdigit() or (dash and not hi.isdigit()):
+            return None
+        a, b = int(lo), int(hi or lo)
+        if not 1 <= a <= b <= n:
+            return None
+        chosen.update(range(a - 1, b))
+    if not chosen:
+        return None
+    return [i for i in range(n) if (i in chosen) != leave_out]
+
+
+def ask_bundles(rows: list, warn: float, ask=input) -> list:
+    """Shows the bundles biggest first (size, documents, instructions) and returns the paths chosen."""
+    print("\nBUNDLES TO SEND (biggest first):")
+    print(f"  {'#':>3}  {'size':>8}  {'docs':>5}  {'instr':>5}  bundle")
+    for n, (f, mb, docs, ins) in enumerate(rows, 1):
+        flag = f"   over {warn:g} MB" if mb > warn else ""
+        print(f"  {n:>3}  {mb:>5.2f} MB  {docs:>5}  {ins:>5}  {f.stem}{flag}")
+    print(f"  total {sum(r[1] for r in rows):.2f} MB in {len(rows)} bundle(s)")
+    while True:
+        try:
+            chosen = pick(ask(PICK_HELP + "\n> "), [r[1] for r in rows])
+        except EOFError:
+            chosen = list(range(len(rows)))
+        if chosen is None:
+            print(f"  Not understood - use the numbers 1 to {len(rows)}, as in the examples.")
+            continue
+        if not chosen:
+            return []
+        mb = sum(rows[i][1] for i in chosen)
+        try:
+            ok = ask(f"Send {len(chosen)} bundle(s), {mb:.2f} MB, smallest first? Enter = yes, n = choose again: ")
+        except EOFError:
+            ok = ""
+        if ok.strip().lower() in ("", "y", "yes"):
+            return [rows[i][0] for i in chosen]
+
+
 def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=input, ask_secret=getpass.getpass) -> int:
     cfg = S.load_config()
     S.context(cfg)                                      # storage rules + write guard
@@ -434,11 +513,16 @@ def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=inpu
               f"{SENT_LOG} to send it again)")
     if not todo:
         return 0
-    token = token_of(cfg, ask_secret)
+    warn = float(getattr(cfg, "mission_control_warn_mb", 5) or 5)
+    chosen = set(ask_bundles(bundle_rows(todo), warn, ask))
+    todo = [f for f in todo if f in chosen]                # still smallest first
+    if not todo:
+        print("Nothing chosen - nothing was sent.")
+        return 0
+    token = token_of(cfg, ask_secret)                      # asked after the choice: the token lasts about 5 minutes
     if cfg.mission_control_auth == "token" and not token:
         print("No token - nothing was sent. Set MC_TOKEN or paste the token when asked.")
         return 2
-    warn = float(getattr(cfg, "mission_control_warn_mb", 5) or 5)
     done = DL.DoneLog(cfg.runtime_root, "mission-control")
     width = max(1, int(cfg.mission_control_parallel))
     counts, refused = collections.Counter(), ""

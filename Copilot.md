@@ -38,8 +38,9 @@ Part 3 is the rewrite ("2") of the older "Automatic daily statics review" runner
   Locked/damaged files never hold: sent + `documentMap.fileIssues`. `ccla_prepare_documents.py` (user's Cowork file,
   improved: `prepare_many`, locked/damaged checks, temp under RUNTIME_ROOT\tmp). Menu 1 PREPARES only (per case as
   handed over, cached per Document ID in `<run>\prepared`; bundles saved FULL in `<run>\bundles` / failed checks in
-  `<run>\held`); menu 5 (`mission_control.py send`, `run_pipeline.run_mission_send`) sends the saved bundles of a
-  picked run, smallest first, 2 at once, warn >5 MB, `{"triggerInput": json}` + Bearer from MC_TOKEN or a hidden
+  `<run>\held`); menu 5 (`mission_control.py send`, `run_pipeline.run_mission_send`) lists a picked run's unsent
+  bundles biggest first (MB as sent, docs, instructions), the user picks (`pick`: all / 1,3,5-8 / first N / last N /
+  not ... / under|over MB / none) + confirms, token asked AFTER the pick; chosen ones go smallest first, 2 at once, warn >5 MB, `{"triggerInput": json}` + Bearer from MC_TOKEN or a hidden
   prompt (never saved); 401/403 = stop, rerun resumes via `sent_log.csv`; timeout = uncertain, never auto-resent.
   Already-done "1 = skip" expands to the whole bundle (`same_bundle`, BAM Sub Worktype as stand-in). Optional
   packages `OPTIONAL_REQUIREMENTS` (pypdf, pillow) installed by `ensure_dependencies`; failure = warning only.

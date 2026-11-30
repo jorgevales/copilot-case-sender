@@ -75,8 +75,8 @@ stay in your local, git-ignored `sender_config.json`.
 - Systems 1 and 2 **always run in parallel** when both are in the run.
 - In a **full run with Mission Control** (since 2026-11-30) **nothing is sent**. Each case's files are prepared the
   moment it is complete; once System 1 and System 2 have finished **every** case, the run's cases are packed into
-  **bundles** and saved (see `3_mission_control/README.md`). **Menu 5** then sends them, with a fresh token (it lasts
-  about 5 minutes). With **Copilot / Azure** each case still goes **the moment** its documents and snapshot are complete.
+  **bundles** and saved (see `3_mission_control/README.md`). **Menu 5** lists them biggest first (size and number of
+  documents), lets you choose all, some or specific ones, and sends those with a fresh token (it lasts about 5 minutes). With **Copilot / Azure** each case still goes **the moment** its documents and snapshot are complete.
   A case that fails is reported in plain words and the run goes on with the next one.
 - **System 1 only / System 2 only**: what the other system already made is used. A case is moved into CASES_ROOT (ready
   for System 3) as soon as both halves exist; the rest is reported as **not complete yet** (not a problem). Without
