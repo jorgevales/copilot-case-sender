@@ -1032,10 +1032,11 @@ for c in [c for c in plan["cases"] if c["needs"] == "download"]:
         if c["account"] == "AB300000":
             control.hold(c["iid"], "System 1: View not found", "part1"); continue
         folder = paths.work / P.folder_name(c["iid"], c["account"]); folder.mkdir(parents=True)
-        (folder / "doc.pdf").write_bytes(b"%PDF"); (folder / "Audit Trail.pdf").write_bytes(b"%PDF")
-        table = [dict(row=1, document_id="DOC-SHARED", document_name="doc.pdf", saved_file="doc.pdf", obtained="downloaded")]
+        (folder / "DOC-SHARED_doc.pdf").write_bytes(b"%PDF"); (folder / "Audit Trail.pdf").write_bytes(b"%PDF")
+        table = [dict(row=1, document_id="DOC-SHARED", document_name="doc.pdf", saved_file="DOC-SHARED_doc.pdf",
+                      obtained="downloaded")]
         P.write_json(paths.downloads / (c["iid"] + ".json"), dict(iid=c["iid"], account=c["account"], folder=folder.name,
-                     sub_worktype=c["sub_worktype_csv"], documents=["doc.pdf"], audit="Audit Trail.pdf", warnings=[],
+                     sub_worktype=c["sub_worktype_csv"], documents=["DOC-SHARED_doc.pdf"], audit="Audit Trail.pdf", warnings=[],
                      documents_table=table, table_found=True))
         control.event("part1", c["iid"] + " downloaded"); time.sleep(0.2)
     else:

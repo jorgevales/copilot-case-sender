@@ -356,36 +356,12 @@ class Resp:
 
 def mc_cfg(**kw):
     return types.SimpleNamespace(**{**S.DEFAULTS, "mission_control_url": "https://mc.example.invalid/trigger",
-                                    "mission_control_auth": "key", "mission_control_key": "SECRET-MC",
-                                    "mission_control_key_header": "api-key", **kw})
+                                    "mission_control_auth": "token", **kw})
 
 
-def one_case(base):
-    folder = base / f"{hexid(1)} - AB1"
-    folder.mkdir()
-    for n in ("z doc.pdf", "Audit Trail.pdf", "AB1_Complete_Account_Profile.json", "extra.txt"):
-        (folder / n).write_bytes(b"synthetic " + n.encode())
-    row = {"iid": hexid(1), "account": "AB1", "client_name": "Synthetic", "client_number": "C1", "fund": "F",
-           "fund_type": "T", "status": "Ended", "sub_worktype_csv": "change of address", "received_date": "20/11/2026 09:15 AM",
-           "end_date": "25/11/2026 12:23 PM", "case_source": "Email", "email_subject": "Hello"}
-    handed = {"order": ["AB1_Complete_Account_Profile.json", "Audit Trail.pdf", "z doc.pdf"], "sub_worktype": "Change of Address"}
-    return row, handed, folder
-
-
-def test_the_package_has_the_bam_details_and_every_file_in_order(base):
-    row, handed, folder = one_case(base)
-    meta, files = MC.case_package(row, handed, folder)
-    assert [f["name"] for f in files] == ["AB1_Complete_Account_Profile.json", "Audit Trail.pdf", "z doc.pdf", "extra.txt"]
-    assert [f["kind"] for f in meta["files"]] == ["account snapshot", "audit trail", "document", "document"]
-    assert meta["sub_worktype"] == "Change of Address" and meta["sub_worktype_in_report"] == "change of address"
-    assert meta["received_date"] == "20/11/2026 09:15 AM" and meta["email_subject"] == "Hello"
-    assert len(meta["files"][0]["sha256"]) == 64
-
-
-def test_a_send_is_retried_when_busy_and_its_reference_is_kept(base):
-    row, handed, folder = one_case(base)
-    meta, files = MC.case_package(row, handed, folder)
-    seen, answers_ = [], [urllib.error.HTTPError("u", 503, "busy", {}, io.BytesIO()), Resp(202, b'{"runId": "R-77"}')]
+def test_a_send_is_retried_when_busy_and_carries_the_bundle_as_one_json_string():
+    seen, answers_ = [], [urllib.error.HTTPError("u", 503, "busy", {}, io.BytesIO()),
+                          Resp(202, b'{"runId": "R-77", "status": "Pending"}')]
 
     def opener(req, timeout):
         seen.append(req)
@@ -393,87 +369,81 @@ def test_a_send_is_retried_when_busy_and_its_reference_is_kept(base):
         if isinstance(a, Exception):
             raise a
         return a
-    outcome, detail = MC.send_case(mc_cfg(), meta, files, opener, sleep=lambda s: None)
-    assert outcome == "sent" and "reference R-77" in detail and len(seen) == 2
-    assert seen[0].get_header("Api-key") == "SECRET-MC" and seen[0].get_method() == "POST"
-    msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
-        b"Content-Type: " + seen[0].get_header("Content-type").encode() + b"\r\n\r\n" + seen[0].data)
-    parts = list(msg.iter_parts())
-    assert json.loads(parts[0].get_content())["request_id"] == hexid(1)
-    assert [p.get_filename() for p in parts[1:]] == [f["name"] for f in files]
+    body = MC.B.body({"groupId": "G1", "documents": []})
+    outcome, detail, status, ref = MC.send_body(mc_cfg(), body, "TOKEN-X", opener, sleep=lambda s: None)
+    assert outcome == "sent" and ref == "R-77" and status == "202" and "run R-77" in detail and len(seen) == 2
+    assert seen[0].get_header("Authorization") == "Bearer TOKEN-X" and seen[0].get_method() == "POST"
+    assert seen[0].get_header("Content-type") == "application/json"
+    sent = json.loads(seen[0].data)
+    assert list(sent) == ["triggerInput"] and json.loads(sent["triggerInput"]) == {"groupId": "G1", "documents": []}
 
 
 @pytest.mark.parametrize("error, outcome, words", [
-    (urllib.error.HTTPError("u", 400, "bad", {}, io.BytesIO()), "failed", "refused this case (HTTP 400)"),
+    (urllib.error.HTTPError("u", 400, "bad", {}, io.BytesIO()), "failed", "refused this bundle (HTTP 400)"),
     (socket.timeout("slow"), "uncertain", "may have arrived"),
     (urllib.error.URLError(ConnectionRefusedError()), "failed", "could not be reached"),
 ])
-def test_refused_slow_and_unreachable_sends_are_named_plainly(base, error, outcome, words):
-    row, handed, folder = one_case(base)
-    meta, files = MC.case_package(row, handed, folder)
-
+def test_refused_slow_and_unreachable_sends_are_named_plainly(error, outcome, words):
     def opener(req, timeout):
         raise error
-    got, detail = MC.send_case(mc_cfg(), meta, files, opener, sleep=lambda s: None)
+    got, detail, *_ = MC.send_body(mc_cfg(), b"{}", "SECRET-TOKEN", opener, sleep=lambda s: None)
     assert got == outcome and words in detail and "SECRET" not in detail
 
 
-def test_a_refused_key_stops_the_sending(base):
-    row, handed, folder = one_case(base)
-    meta, files = MC.case_package(row, handed, folder)
-
+def test_a_refused_token_stops_the_sending():
     def opener(req, timeout):
         raise urllib.error.HTTPError("u", 401, "no", {}, io.BytesIO())
-    with pytest.raises(MC.KeyRefused, match="check the key"):
-        MC.send_case(mc_cfg(), meta, files, opener, sleep=lambda s: None)
+    with pytest.raises(MC.KeyRefused, match="token is wrong or expired"):
+        MC.send_body(mc_cfg(), b"{}", "T", opener, sleep=lambda s: None)
 
 
-def test_not_connected_yet_prepares_and_saves_the_package_only(base):
-    row, handed, folder = one_case(base)
-    paths, _ = TP.make_paths(base)
-    P.write_json(paths.cases / f"{hexid(1)}.json", handed)
-    feed = types.SimpleNamespace(rows={hexid(1): row}, paths=paths)
-    case = types.SimpleNamespace(id=hexid(1), path=folder)
-    cfg = mc_cfg(mission_control_url="", runtime_root=str(paths.runtime_root))
-    outcome, detail = MC.process(cfg, feed, case, opener=lambda *a, **k: pytest.fail("nothing may be sent"))
-    saved = P.read_json(paths.runtime_root / MC.OUTBOX / paths.run.name / hexid(1) / "case.json")
-    assert outcome == "prepared" and "not connected yet" in detail and saved["outcome"] == "prepared"
+def test_the_token_comes_from_mc_token_or_a_hidden_question(monkeypatch):
+    monkeypatch.setenv("MC_TOKEN", "Bearer FROM-ENV")
+    assert MC.token_of(mc_cfg(), ask=lambda p: pytest.fail("not asked")) == "FROM-ENV"
+    monkeypatch.delenv("MC_TOKEN")
+    assert MC.token_of(mc_cfg(), ask=lambda p: " TYPED ") == "TYPED"
+    assert MC.token_of(mc_cfg(mission_control_auth="none"), ask=lambda p: pytest.fail("not asked")) == ""
 
 
 def test_the_mission_control_settings_are_checked_without_showing_the_key():
     assert S.mission_control_problems(mc_cfg()) == []
     assert S.mission_control_problems(mc_cfg(mission_control_url="")) == []          # not connected yet is fine
-    bad = S.mission_control_problems(mc_cfg(mission_control_url="http://mc.example.invalid", mission_control_key=""))
+    bad = S.mission_control_problems(mc_cfg(mission_control_url="http://mc.example.invalid",
+                                            mission_control_auth="key", mission_control_key="",
+                                            mission_control_in_scope=[], mission_control_warn_mb=0))
     assert any("https://" in p for p in bad) and any("mission_control_key is not set" in p for p in bad)
+    assert any("mission_control_in_scope" in p for p in bad) and any("mission_control_warn_mb" in p for p in bad)
     assert S.mission_control_problems(mc_cfg(mission_control_url="http://127.0.0.1:9/x")) == []   # a local test endpoint
     assert all("SECRET" not in p for p in bad)
+
+
+def test_skipping_a_case_already_sent_skips_its_whole_bundle():
+    R = TP.load("run_pipeline", "orchestrator/run_pipeline.py")
+    cases = [{"iid": "a", "client_number": "C1", "sub_worktype_csv": "Change of Address"},
+             {"iid": "b", "client_number": "C1", "sub_worktype_csv": "change of address"},
+             {"iid": "c", "client_number": "C1", "sub_worktype_csv": "Change of Mandate"},
+             {"iid": "d", "client_number": "C2", "sub_worktype_csv": "Change of Address"}]
+    assert R.same_bundle(cases, {"a"}) == {"a", "b"}
 
 
 # ---------------------------------------------------------------------------------------------- whole runs
 
 class Trigger(http.server.BaseHTTPRequestHandler):
-    got = []                                          # the cases: (case JSON, file names, key)
-    sent = []                                         # every send in order: ("map" | "case", its JSON)
-    refuse_map = False
+    got = []                                          # (bundle, Authorization header) per accepted send
+    refuse = 0                                        # how many sends to refuse with 401 first
 
     def do_POST(self):
-        body = self.rfile.read(int(self.headers["Content-Length"]))
-        msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
-            b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\n\r\n" + body)
-        parts = list(msg.iter_parts())
-        kind = parts[0].get_param("name", header="content-disposition")
-        first = json.loads(parts[0].get_content())
-        Trigger.sent.append((kind, first, {p.get_param("name", header="content-disposition"): p for p in parts}))
-        if kind == "map" and Trigger.refuse_map:
-            self.send_response(400)
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if Trigger.refuse:
+            Trigger.refuse -= 1
+            self.send_response(401)
             self.end_headers()
             return
-        if kind == "case":
-            Trigger.got.append((first, [p.get_filename() for p in parts[1:]], self.headers.get("api-key")))
-        self.send_response(200)
+        Trigger.got.append((json.loads(body["triggerInput"]), self.headers.get("Authorization")))
+        self.send_response(202)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
-        self.wfile.write(json.dumps({"runId": f"RUN-{len(Trigger.got)}"}).encode())
+        self.wfile.write(json.dumps({"runId": f"RUN-{len(Trigger.got)}", "status": "Pending"}).encode())
 
     def log_message(self, *a):
         pass
@@ -519,6 +489,12 @@ def whole_run(base, monkeypatch, capsys, mode, cases, extra=None, argv_extra=())
     monkeypatch.setattr(R, "PART_SCRIPTS", {"part1": fakes["part1"], "part2": fakes["part2"]})
     monkeypatch.setattr(R, "run_sender", lambda paths, detail, script: subprocess.call(
         [sys.executable, "-B", str(script), "run", "--pipeline", str(paths.run)], stdin=subprocess.DEVNULL))
+    def mission_send():                               # its console text into capsys
+        done = subprocess.run([sys.executable, "-B", str(R.MISSION_SCRIPT), "send"], stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True)
+        print(done.stdout + done.stderr)
+        return done.returncode
+    monkeypatch.setattr(R, "run_mission_send", mission_send)
     try:
         code = R.main(["--report", str(report), "--mode", mode, *argv_extra])
     finally:
@@ -536,65 +512,73 @@ def whole_run(base, monkeypatch, capsys, mode, cases, extra=None, argv_extra=())
 
 @pytest.fixture
 def trigger():
-    Trigger.got, Trigger.sent, Trigger.refuse_map = [], [], False
+    Trigger.got, Trigger.refuse = [], 0
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Trigger)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_address[1]}/trigger"
     server.shutdown()
 
 
-def test_a_full_run_sends_each_complete_case_to_mission_control_and_logs_everything(base, monkeypatch, capsys, trigger):
-    cases = [BH.case(hexid(1), "AB100000", sub="No Instructions File Needed"),
+def test_a_full_run_prepares_the_bundles_and_menu_5_sends_them(base, monkeypatch, capsys, trigger):
+    cases = [BH.case(hexid(1), "AB100000"),
              BH.case(hexid(2), "AB200000", "Voided"),
-             BH.case(hexid(3), "AB300000"),                                   # the fake System 1 cannot find it
-             BH.case(hexid(4), "AB400000", source="Post")]
-    extra = {"mission_control_url": trigger, "mission_control_auth": "key", "mission_control_key": "SECRET-MC"}
+             BH.case(hexid(3), "AB300000", client="C3"),                     # the fake System 1 cannot find it
+             BH.case(hexid(4), "AB400000", source="Post"),                   # same customer + type as 1: one bundle
+             BH.case(hexid(5), "AB500000", sub="CDD Mandate")]               # not in Mission Control's scope
+    extra = {"mission_control_url": trigger}
     code, out, rows, runtime, cases_root = whole_run(base, monkeypatch, capsys, "full", cases, extra,
                                                      ["--scope", "all"])
     assert code == 0, out
-    sent = {m["request_id"]: (m, names, key) for m, names, key in Trigger.got}
-    assert set(sent) == {hexid(1), hexid(4)}
-    meta, names, key = sent[hexid(4)]
-    assert key == "SECRET-MC" and meta["source"] == "Post" and names[0] == "AB400000_Complete_Account_Profile.json"
-    assert rows[hexid(1)]["outcome"] == "sent to Mission Control" and "RUN-" in rows[hexid(1)]["detail"]
-    assert rows[hexid(2)]["outcome"] == "excluded automatically" and "Voided" in rows[hexid(2)]["detail"]
+    assert Trigger.got == []                                                 # a full run never sends
+    run_out = next((runtime / MC.OUTBOX).iterdir())
+    saved = list((run_out / MC.BUNDLES).glob("*.json"))
+    assert [p.stem for p in saved] == [f"{run_out.name}-c1-change-of-address"]
+    bundle = json.loads(saved[0].read_text("utf-8"))
+    assert [i["instructionId"] for i in bundle["instructions"]] == [hexid(1), hexid(4)]
+    shared = [d for d in bundle["documents"] if d["documentId"] == "DOC-SHARED"]
+    assert [d["instructionId"] for d in shared] == [hexid(1), hexid(4)]      # sent once per instruction, same ID
+    assert {s["accountRef"] for s in bundle["registerSnapshots"]} == {"AB100000", "AB400000"}
+    assert bundle["reviewDate"] == P.today() and bundle["instructions"][0]["receivedDate"] == "2026-11-20T09:15:00"
+    assert rows[hexid(1)]["outcome"] == "prepared in a Mission Control bundle (send with menu 5)"
     assert rows[hexid(3)]["outcome"] == "held"
-    assert "AUTOMATICALLY EXCLUDED - 1 row(s)" in out and "Studio Test" in out and "SECRET" not in out
-    log = DL.DoneLog(runtime, "x")
-    done = log.done_before([hexid(1), hexid(4)], ["system1", "system2", "system3"])
-    assert set(done[hexid(1)]) == {"system1", "system2", "system3"}
-    assert (cases_root / DL.XLSX_NAME).is_file()
+    assert rows[hexid(5)]["outcome"] == "not for Mission Control (Sub Worktype not in scope)"
+    assert rows[hexid(2)]["outcome"] == "excluded automatically"
 
-    # The same cases again: warned, and '--again no' skips them (Enter would run them all again).
-    Trigger.got = []
-    code, out, rows, *_ = whole_run(base, monkeypatch, capsys, "s3", cases, extra, ["--scope", "all", "--again", "no"])
+    # Menu 5: the token is refused first -> stopped, nothing logged as sent; the next menu 5 resumes and sends it.
+    monkeypatch.setenv("MC_TOKEN", "TOKEN-X")
+    Trigger.refuse = 1
+    code, out, *_ = whole_run(base, monkeypatch, capsys, "s3", cases, extra)
+    assert code == 3 and "STOPPED" in out and Trigger.got == [] and "TOKEN-X" not in out
+    code, out, *_ = whole_run(base, monkeypatch, capsys, "s3", cases, extra)
     assert code == 0, out
-    assert "ALREADY DONE BEFORE - 2 of the chosen cases" in out and "sent to Mission Control" in out
-    assert Trigger.got == [] and rows[hexid(1)]["outcome"] == "already done - skipped by your choice"
+    assert [(b["groupId"], auth) for b, auth in Trigger.got] == [(saved[0].stem, "Bearer TOKEN-X")]
+    log = list(csv.DictReader(io.StringIO((run_out / MC.SENT_LOG).read_text("utf-8"))))
+    assert [(r["groupId"], r["httpStatus"]) for r in log] == [(saved[0].stem, "401/403"), (saved[0].stem, "202")]
+    assert log[1]["runId"] == "RUN-1"
+    done = DL.DoneLog(runtime, "x").done_before([hexid(1), hexid(4)], ["system3"])
+    assert set(done) == {hexid(1), hexid(4)}
+    code, out, *_ = whole_run(base, monkeypatch, capsys, "s3", cases, extra)  # everything sent: nothing again
+    assert code == 0 and len(Trigger.got) == 1 and "0 to send" in out
 
-    # System 3 only, run again: the complete cases are sent once more.
-    code, out, rows, *_ = whole_run(base, monkeypatch, capsys, "s3", cases, extra, ["--scope", f"one:{hexid(4)}",
-                                                                                     "--again", "yes"])
-    assert code == 0, out
-    assert [m["request_id"] for m, *_ in Trigger.got] == [hexid(4)]
 
-
-def test_systems_1_and_2_only_send_nothing_and_leave_the_cases_ready(base, monkeypatch, capsys, trigger):
+def test_systems_1_and_2_only_prepare_nothing_and_leave_the_cases_ready(base, monkeypatch, capsys, trigger):
     cases = [BH.case(hexid(1), "AB100000"), BH.case(hexid(4), "AB400000")]
     code, out, rows, runtime, cases_root = whole_run(base, monkeypatch, capsys, "s12", cases,
                                                      {"mission_control_url": trigger}, ["--scope", "all"])
     assert code == 0, out
     assert Trigger.got == []
     assert rows[hexid(1)]["outcome"] == P.READY and (cases_root / f"{hexid(1)} - AB100000").is_dir()
-    assert not list((runtime / MC.OUTBOX).glob("*/*/case.json"))       # not even prepared
+    assert not list((runtime / MC.OUTBOX).glob("*/bundles/*.json"))
 
 
-def test_not_connected_yet_prepares_every_case(base, monkeypatch, capsys):
+def test_not_connected_yet_still_prepares_but_menu_5_sends_nothing(base, monkeypatch, capsys):
     cases = [BH.case(hexid(1), "AB100000")]
     code, out, rows, runtime, _ = whole_run(base, monkeypatch, capsys, "full", cases, {}, ["--scope", "all"])
     assert code == 0, out
-    assert rows[hexid(1)]["outcome"] == "prepared - Mission Control not connected yet"
-    assert list((runtime / MC.OUTBOX).glob(f"*/{hexid(1)}/case.json"))
+    assert rows[hexid(1)]["outcome"] == "prepared in a Mission Control bundle (send with menu 5)"
+    assert list((runtime / MC.OUTBOX).glob("*/bundles/*.json"))
+    code, out, *_ = whole_run(base, monkeypatch, capsys, "s3", cases, {})
+    assert code == 2 and "no endpoint address yet" in out
 
 
 def test_the_menu_shows_your_system_names_and_exits_cleanly(base, monkeypatch, capsys):
@@ -607,6 +591,7 @@ def test_the_menu_shows_your_system_names_and_exits_cleanly(base, monkeypatch, c
     monkeypatch.setattr("builtins.input", lambda prompt="": next(replies))
     assert R.main([]) == 0
     out = capsys.readouterr().out
-    assert ("1  Full run - Studio Test + Register Test together; when every case is done, the document map then each "
-            "case go to Mission Control") in out
+    assert ("1  Full run - Studio Test + Register Test together; when every case is done, its Mission Control bundles "
+            "are prepared (send them with 5)") in out
+    assert "5  Mission Control only - send the bundles a full run prepared" in out
     assert "2  Studio Test only" in out and "5  Mission Control only" in out and "Please type a number" in out

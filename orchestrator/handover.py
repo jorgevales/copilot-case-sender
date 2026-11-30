@@ -8,7 +8,7 @@ The hand-over is the only step that moves a case into CASES_ROOT, and only when 
   -> RUNTIME_ROOT\\pipeline\\cases\\<id>.json tells Part 3 which instructions to attach and in which order.
 A case that cannot be completed is held with a plain reason (shown in the daily report), never sent half-done.
 Once every case is settled, the run's document map is written (shared/document_map.py) and THEN the feed is closed:
-Mission Control sends the map first, then the cases.
+Mission Control then builds its bundles from both maps (3_mission_control/bundles.py).
 """
 from __future__ import annotations
 

@@ -1,70 +1,122 @@
-# System 3 — Mission Control (first version)
+# System 3 — Mission Control (bundles)
 
-`mission_control.py` sends each complete case to the company's **Mission Control** workflow, which runs its own GPT
-agents and sub-agents to produce the review. It is the default System 3 (setting `reviewer = mission_control`).
+`mission_control.py` packs the run's cases into **bundles** for the company's Mission Control review workflow
+("CCLA Daily Statics Oversight AI Review") and sends them to its trigger. It is the default System 3 (setting
+`reviewer = mission_control`). Agreed with the user on 2026-11-30.
 
-**Status: first version.** The exact structure Mission Control's trigger expects is not known yet. The package below is
-a starting point, built in one place (`case_package`) so it can be changed easily once the structure is known.
-
-## When it runs
-
-- Started by the coordinator (`orchestrator/run_pipeline.py`) in this console - never by hand.
-- **Nothing is sent until System 1 and System 2 have finished every case of the run** (since 2026-11-26). The console
-  says "nothing is sent until every case of the run is settled" while it waits. Then:
-  1. the run's **document map and relationship map** are sent first, together in one send (see below);
-  2. the cases follow, one case per send, in the BAM Report's order. The order is decided in `send_order` only
-     (the one place to change for sending related cases together). Up to `mission_control_parallel` (default 2)
-     cases are sent at the same time.
-- If either map cannot be made, or Mission Control does not accept them (refused, unreachable after 3 tries, or no
-  answer), **no case is sent that run**. Each case is reported as "NOT sent to Mission Control - failed: the
-  document map did not reach Mission Control first".
-- It also runs as the console of runs **without** System 3 (System 1 only / System 2 only / both): it only shows the
-  progress and the sign-in step, and sends nothing.
-- No Sub Worktype instructions file is needed or sent: Mission Control's agents already have them.
-
-## What is sent
-
-First, **the two maps in one send**: `POST <mission_control_url>` as `multipart/form-data` with
-- part `map` (`document_map.json`, `shared/document_map.py`), written for an AI agent to read on its own:
-  `how_to_read`, `run_details`, `instructions` (every instruction of the run with all its details, documents,
-  related instructions and group), `documents` (by Document ID, with every instruction that has it), `groups`,
-  `documents_without_id`;
-- part `relationship_map` (`relationship_map.json`, `shared/relationship_map.py`): `how_to_read`, `window_hours`,
-  `customers` (Client Number -> Sub Worktype -> time clusters) and `instructions` (each one's related instructions of
-  the same customer: `strength` strong / likely / possible + `reasons`).
-
-The copies as sent are kept in `RUNTIME_ROOT\mission-control\<run>\map.json` and `relationship_map.json`. The time
-window is the setting `relationship_hours` (default 2).
-
-Then **one case per send** (`package_version` 2):
-
-| Part | Content |
+| File | What it does |
 |---|---|
-| `case` | JSON: `request_id`, `client_account_number`, `client_name`, `client_number`, `fund`, `fund_type`, `process_status`, `sub_worktype` (System 1's), `sub_worktype_in_report`, `received_date`, `end_date`, `source`, `email_subject`, `warnings`, `documents_table` (the case's Received Documents records, each with its likely `origin`: probable customer document / probable processor upload / origin unknown), `related` (`group`, `related_instructions` with the shared Document IDs, `document_ids`), `relationships` (`client_number`, `sub_worktype`, `time_cluster`, `related` with strength + reasons, `window_hours`), and `files` (name, kind, size, sha256 of each) |
-| `files` | every file of the case folder, in the order: account snapshot, Audit Trail, documents table (`_Documents Table.json`, kind `documents table`), documents |
+| `mission_control.py` | `run --pipeline` (menu 1: prepares, never sends), `send` (menu 5), `check` (menu 7) |
+| `bundles.py` | Groups the instructions, builds each bundle, checks it before it may be sent |
+| `ccla_prepare_documents.py` | Turns each case file into the entries the workflow expects (also usable on its own: `python ccla_prepare_documents.py <file> ...`) |
 
-With `mission_control_auth = key`, the key goes in the header named by `mission_control_key_header` (default
-`api-key`). The key is never printed or written to a report.
+## The two steps
 
-## Not connected yet
+1. **Menu 1 (full run) prepares.** Nothing is sent. While System 1 is still downloading later cases, each finished
+   case is prepared at once: its files (once per Document ID, in parallel) and its Audit Trail text. These are saved
+   in `RUNTIME_ROOT\mission-control\<run>\prepared\`. When **every** case of the run is settled (the document map and
+   relationship map are written), the bundles are built, checked and saved **in full**:
+   - `RUNTIME_ROOT\mission-control\<run>\bundles\<groupId>.json`: ready to send;
+   - `RUNTIME_ROOT\mission-control\<run>\held\<groupId>.json`: failed a check; never sent.
+2. **Menu 5 sends.** Pick a prepared run (Enter = the newest). Its bundles go **smallest first**,
+   `mission_control_parallel` at a time (default 2) with a short pause. No BAM Report question.
+   - A bundle bigger than `mission_control_warn_mb` (default 5 MB) is warned about but still sent. The endpoint's
+     real limit is not known yet.
+   - **The token** (`mission_control_auth = token`, the default) is taken from `MC_TOKEN` if it is set, else you
+     paste it when asked. It is hidden, never saved, never printed. A pasted `Bearer ` prefix is removed.
+   - **HTTP 401/403** (token wrong or expired, which happens after about 5 minutes) **stops** the sending. Set a fresh
+     token and choose menu 5 again: bundles already sent are skipped.
 
-Leave the endpoint address empty in setup. Nothing then leaves the computer: the map is saved as
-`RUNTIME_ROOT\mission-control\<run>\map.json` (outcome `prepared`) and each case's `case.json` is saved in
-`RUNTIME_ROOT\mission-control\<run>\<id>\` and reported as **prepared - Mission Control not connected yet**. The same
-copy is kept for every real send (a record of exactly what was sent).
+## Which instructions go together
 
-## Outcomes
+- **One bundle = one customer (Client Number) + one Sub Worktype** (System 1's value, compared loosely).
+  `groupingRules` = `["same_client_id", "same_sub_worktype"]`.
+- Only the Sub Worktypes in `mission_control_in_scope` are bundled. The default list is Change of Signature,
+  Change of Correspondent, Change of Mandate, Change of Bank Details and Change of Address; you can edit it in setup.
+  Other types (for example CDD Mandate) are still downloaded, so the maps stay complete, but they are reported as
+  **not for Mission Control** and never sent.
+- An instruction whose BAM Report `Workstep` is not `END` is left out.
+- **Whole bundle or nothing.** If any instruction of a bundle is not ready after System 1's usual retry (held,
+  waiting, not handed over), or has no Client Number or documents table, the **whole bundle is held** and none of it
+  is sent.
+- A document shared with **another Sub Worktype** of the same customer: the bundles stay apart. The link is listed in
+  `groupMap.crossBundleLinks`. A document shared with **another customer** is listed in
+  `documentMap.crossCustomerSharedDocuments`. Bundles are never merged.
+
+## What a bundle holds
+
+`groupId` (`<run>-<client number>-<sub-worktype>`), `clientId`, `subWorktype`, `groupingRules`, `reviewDate` (the
+run's day), `documentMap`, `groupMap`, `instructions`, `documents`, `registerSnapshots`, `registerSupportingEvidence`
+(always `[]`).
+
+- `instructions[]`: `instructionId`, `studioWorkTypeLabel`, `studioCreatedAt` / `receivedDate` / `endDate` (from the
+  UK `dd/mm/yyyy hh:mm AM` dates to ISO; still UK local time, day and month never swapped), `auditHistory` (the Audit
+  Trail PDF's text, page by page), `documents` (metadata only: `documentId`, `fileName`, `uploadedAt`,
+  `mapOriginLabel` = `customer_likely` / `processor_likely` / `unknown`).
+- `documents[]`: one entry per (instruction, document): the same `documentId` twice when two instructions of the
+  bundle hold it, each copy with its own `instructionId`. The file content is in `contentBase64` here only.
+  `fileType` is one of the values the workflow routes on. Images are wrapped in a PDF; with LibreOffice installed,
+  old Office files are converted; `.eml` is turned into text plus one entry per attachment. Anything else is sent as
+  it is (the workflow then marks it CONVERSION FAILED).
+- **Audit Trail without text:** the PDF is sent as document `AUDIT-<instructionId>` and `auditHistory` says
+  `AUDIT TRAIL SUPPLIED AS DOCUMENT AUDIT-<id> (text extraction failed)`. A case file whose name contains "Audit"
+  (it starts with a Document ID) is an ordinary document.
+- **Locked or damaged files** (empty, password-protected PDF or Office file, damaged PDF/image, unsupported type) are
+  still sent as they are, so Mission Control reports them as unreadable. They are listed for the agents in
+  `documentMap.fileIssues` (`documentId`, `instructionId`, `fileName`, `issue`). They **never** hold the bundle.
+- `registerSnapshots[]`: one per account of the bundle's **own** instructions (never every account of the customer):
+  `accountRef`, `customerId`, `snapshotTakenAt` (the profile's own `retrievedUtc`; if it is missing, the file's time
+  with `snapshotTimeApproximate: true`), `profile` (the `_Complete_Account_Profile.json`, unchanged).
+- `documentMap`: this bundle's instructions and documents from the run's document map (without the BAM row, folder
+  paths and System 1 warnings), its groups, `crossCustomerSharedDocuments`, `fileIssues`.
+- `groupMap`: the customer's entry and each instruction's entry from the relationship map, plus `crossBundleLinks`.
+- A file in the case folder that is not in its documents table is **not** sent (noted on the console).
+
+## Checks before a bundle may be sent
+
+Required fields present; `documents` is a list; every document belongs to an instruction of the bundle; every
+`contentBase64` decodes; every `documentId` matches the start of its file name (`AUDIT-`, `NOID-` and e-mail
+attachments `-ATT<n>` excepted); every instruction has the bundle's client and Sub Worktype. A failed check holds
+**that bundle only** (saved in `held\`); the others go.
+
+## The send
+
+```
+POST <mission_control_url>           (the workflow's /trigger address, from its Endpoint button)
+Content-Type: application/json
+Authorization: Bearer <token>
+{"triggerInput": "<the bundle as ONE JSON string>"}      ->  202 {"runId": ..., "status": "Pending"}
+```
+
+The review is asynchronous: no result comes back here. `RUNTIME_ROOT\mission-control\<run>\sent_log.csv` keeps
+`groupId, runId, httpStatus, sentAt` (IDs only). Every instruction of a sent bundle goes in the already-done log.
 
 | Outcome | Meaning |
 |---|---|
-| sent to Mission Control | Mission Control answered OK (its reference is recorded when it gives one) |
-| UNCERTAIN send | no answer in time after sending: the case may have arrived. Check Mission Control before sending it again (it is never re-sent by itself) |
-| NOT sent - failed | refused (4xx) or unreachable after 3 tries; the run continues with the next case |
-| prepared | not connected yet: saved only |
+| sent | Mission Control accepted it (2xx); its `runId` is logged |
+| uncertain | no answer in time after sending: it may have arrived. It is never re-sent by itself; check Mission Control, then delete its line in `sent_log.csv` to send it again |
+| failed | refused (4xx) or unreachable after 3 tries; the next bundle goes |
+| refused | 401/403: sending stops (fresh token, then menu 5 again) |
 
-A refused key (HTTP 401/403) stops all further sends of that run, because every following case would fail the same way.
+## Daily report (menu 1)
 
-Every send is written to the already-done log (`shared/done_log.py`). Choosing a case again in a later run gives a
-warning and asks once (Enter = send them all again).
+| Outcome | Meaning |
+|---|---|
+| prepared in a Mission Control bundle (send with menu 5) | in a bundle that passed its checks |
+| held - its Mission Control bundle is incomplete | another instruction of its bundle was not retrieved |
+| not for Mission Control (Sub Worktype not in scope) | downloaded, never sent |
+| NOT sent to Mission Control - failed | the maps could not be made, or its bundle failed a check |
 
-`Run.cmd check` (menu option 7) also checks whether the endpoint answers at all. Nothing is sent.
+## Packages
+
+`pypdf` (Audit Trail text, locked-PDF check) and `Pillow` (images to PDF) are installed by setup into
+`RUNTIME_ROOT\deps`, next to the other packages. They are optional: if they cannot be installed, each Audit Trail is
+sent as a document and each image as itself. Temporary files (LibreOffice, `.msg`) go to `RUNTIME_ROOT\tmp`, never the
+system drive. `.msg` e-mails need `extract_msg`, which is not installed. Without it they are sent as they are.
+
+`Run.cmd check` (menu 7) shows whether `pypdf` is available and whether the endpoint answers. Nothing is sent.
+
+## Not done yet
+
+- Reading the review results back (no API confirmed yet).
+- Approval to send real customer data, and long-lived credentials: see the brief's blockers.

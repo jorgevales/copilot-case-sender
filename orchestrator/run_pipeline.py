@@ -2,8 +2,10 @@
 """COORDINATOR - the daily review's MENU and runs (double-click Run.cmd).
 
   MENU   1 Full run      System 1 + System 2 together; each case goes to System 3 the moment it is complete
+                         (Mission Control: the bundles are prepared once every case is done, nothing is sent)
          2 System 1 only (documents)        3 System 2 only (snapshots)        4 System 1 + System 2 (no review)
-         5 System 3 only (send the cases already downloaded and captured)
+         5 System 3 only (send the cases already downloaded and captured; Mission Control: send the bundles a
+           full run prepared - no BAM Report question)
          6 Setup         7 Check
   (System 1 / System 2 show the names you gave them in setup; System 3 = Mission Control, or Copilot / Azure.)
 
@@ -60,7 +62,7 @@ MENU = [("full", "Full run - {s1} + {s2} together; {how}"),
         ("s1", "{s1} only - download the case documents"),
         ("s2", "{s2} only - capture the account snapshots"),
         ("s12", "{s1} + {s2} - documents and snapshots, no review"),
-        ("s3", "{rv} only - send the cases already downloaded and captured"),
+        ("s3", "{rv} only - {s3}"),
         ("setup", "Setup - names, pages, folders, {rv}"),
         ("check", "Check - test the settings (nothing is sent)")]
 
@@ -154,8 +156,10 @@ def ask_line(prompt: str, default: str = "") -> str:
 def menu(cfg) -> str:
     n = names_of(cfg)
     words = {"s1": n["system1"], "s2": n["system2"], "rv": n["system3"],
-             "how": (f"when every case is done, the document map then each case go to {n['system3']}"
-                     if reviewer_of(cfg) == "mission_control" else f"each complete case goes to {n['system3']} at once")}
+             "how": ("when every case is done, its Mission Control bundles are prepared (send them with 5)"
+                     if reviewer_of(cfg) == "mission_control" else f"each complete case goes to {n['system3']} at once"),
+             "s3": ("send the bundles a full run prepared" if reviewer_of(cfg) == "mission_control"
+                    else "send the cases already downloaded and captured")}
     while True:
         print("\n" + "=" * 96 + "\nDAILY REVIEW - MENU\n" + "=" * 96)
         for i, (_, text) in enumerate(MENU, 1):
@@ -233,6 +237,14 @@ def ask_again(done: dict, systems: str, reviewer: str, names: dict, answer=None)
         if choice == "":
             return "again"
         print("  Please press Enter, or type 1 or 2.")
+
+
+def same_bundle(cases: list, sent: set) -> set:
+    """Every chosen case in the same Mission Control bundle (Client Number + Sub Worktype) as a case already sent.
+    shortcut: the BAM Report's Sub Worktype stands in for System 1's here (not known before the download)."""
+    key = lambda c: (c.get("client_number", ""), P.norm_key(c.get("sub_worktype_csv")))
+    keys = {key(c) for c in cases if c["iid"] in sent}
+    return {c["iid"] for c in cases if key(c) in keys}
 
 
 def print_plan(plan: dict, names: dict) -> None:
@@ -354,6 +366,11 @@ def third_script(reviewer: str, systems: str) -> Path:
     return AZURE_SCRIPT if reviewer == "azure" else SENDER_SCRIPT
 
 
+def run_mission_send() -> int:
+    """Menu 5 with Mission Control: its 'send' in THIS console (the run choice and the hidden token question)."""
+    return subprocess.call([sys.executable, "-B", "-E", "-s", str(MISSION_SCRIPT), "send"])
+
+
 def run_sender(paths: P.Paths, detail, script: Path) -> int:
     """System 3 in THIS console (its questions and the Enter).  Ctrl+C belongs to it: the first press stops it safely."""
     cmd = [sys.executable, "-B", "-E", "-s", str(script), "run", "--pipeline", str(paths.run)]
@@ -374,6 +391,8 @@ def run_mode(cfg, mode: str, args) -> int:
         print("Not set up for this run yet - choose Setup in the menu (or 'Run.cmd setup'):\n  - " + "\n  - ".join(problems))
         return 2
     ctx = sender.context(cfg)                       # validates paths, storage rules (nothing on the system drive)
+    if mode == "s3" and reviewer == "mission_control":   # menu 5: the bundles a full run saved (no BAM Report)
+        return run_mission_send()
     if "1" in systems or "2" in systems or ("3" in systems and reviewer == "copilot"):
         sender.ensure_dependencies(cfg, ctx.rt, ctx.log)
     if "3" in systems and (reviewer == "azure" or (reviewer == "copilot" and cfg.completion_mode == "json_result")):
@@ -408,7 +427,10 @@ def run_mode(cfg, mode: str, args) -> int:
             print(f"  {len(rerun)} case(s) will be run again.")
         else:
             skip = set(before)
-            print(f"  {len(skip)} case(s) skipped.")
+            if reviewer == "mission_control":       # whole bundle or nothing (user, 2026-11-30)
+                skip |= same_bundle(scope.cases, {i for i, by in before.items() if "system3" in by})
+            print(f"  {len(skip)} case(s) skipped" + (" (with every case of a Mission Control bundle already sent)"
+                                                    if len(skip) > len(before) else "") + ".")
     sent = set(sender.Ledger(ledger_path(cfg, ctx.rt), cfg.persist_retries).read()) if reviewer != "mission_control" else set()
     paths = P.Paths.new_run(cfg.runtime_root, cfg.cases_root).create()
     special = [cfg.result_contract_path, cfg.daily_instructions_path]     # never taken for a Sub Worktype's file

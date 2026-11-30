@@ -30,10 +30,20 @@ Part 3 is the rewrite ("2") of the older "Automatic daily statics review" runner
   rebuilt at the end. Chosen cases already done -> warning, ONE question, **Enter = run them all again** (user rule),
   1 = skip, 2 = list. Run again = `set_aside_for_rerun` MOVES earlier files to `pipeline\older\<run>\` (never deletes).
   Copilot/Azure keep their own never-twice ledgers.
-- **System 3 = Mission Control** (`3_mission_control/mission_control.py`, default `reviewer`). First version: structure
-  of the trigger unknown; one case per multipart POST (`case` JSON + `files`), built in `case_package` only. Empty
-  `mission_control_url` = "prepared - not connected yet" (saved, nothing sent). 401/403 = stop sending; timeout =
-  uncertain (never auto-resent); 5xx/429 retried 3x; 4xx = failed, run continues. No Sub Worktype guidance file is
+- **System 3 = Mission Control BUNDLES** (user, 2026-11-30, grilled from `CCLA_Packer_Brief_for_Copilot.md`, which is
+  simplified - the user overrode it; `3_mission_control/README.md` is authoritative). `bundles.py` = one bundle per
+  Client Number + System 1 Sub Worktype (loose compare), allow-list `mission_control_in_scope` (out-of-scope still
+  downloaded, never sent), Workstep must be END; any instruction not ready = WHOLE bundle held; register snapshots =
+  ONLY the bundle's own accounts (user rejected "all customer accounts"); `snapshotTakenAt` = profile retrievedUtc.
+  Locked/damaged files never hold: sent + `documentMap.fileIssues`. `ccla_prepare_documents.py` (user's Cowork file,
+  improved: `prepare_many`, locked/damaged checks, temp under RUNTIME_ROOT\tmp). Menu 1 PREPARES only (per case as
+  handed over, cached per Document ID in `<run>\prepared`; bundles saved FULL in `<run>\bundles` / failed checks in
+  `<run>\held`); menu 5 (`mission_control.py send`, `run_pipeline.run_mission_send`) sends the saved bundles of a
+  picked run, smallest first, 2 at once, warn >5 MB, `{"triggerInput": json}` + Bearer from MC_TOKEN or a hidden
+  prompt (never saved); 401/403 = stop, rerun resumes via `sent_log.csv`; timeout = uncertain, never auto-resent.
+  Already-done "1 = skip" expands to the whole bundle (`same_bundle`, BAM Sub Worktype as stand-in). Optional
+  packages `OPTIONAL_REQUIREMENTS` (pypdf, pillow) installed by `ensure_dependencies`; failure = warning only.
+  Not done: results read-back, real-data approval (B1), long-lived credentials. No Sub Worktype guidance file is
   needed or sent with Mission Control (its agents have them): Part 1 / hand-over skip the guidance hold for it. The MC
   script is also the console of runs without System 3 (plan `send` = false).
 - **Documents table + run document map** (user, 2026-11-26, README "Documents table and document map"): Part 1 reads
@@ -46,9 +56,7 @@ Part 3 is the rewrite ("2") of the older "Automatic daily statics review" runner
   (Copilot/Azure upload it unchanged - accepted) + `documents_table`/`system1_identity` in `downloads\<id>.json`.
   `Handover._close` writes the run map (`runs\<run>\document_map.json` + `CASES_ROOT\_Document maps\<run>.json`)
   BEFORE closing the feed; each instruction entry is standalone (all BAM columns, System 1 identity, documents, related,
-  group). Mission Control sends NOTHING until the feed is closed (S1+S2 done), then the map first (part `map`;
-  not accepted = no case sent), then cases one by one in report order (`send_order` = the one place to change for
-  group sending, still undecided by the user), each with `documents_table` + `related` (`package_version` 2).
+  group). Mission Control builds its bundles from it once the feed is closed (the old map-first send is gone).
   Copilot/Azure code not changed.
 - **Part 1 document speed** (user, 2026-11-26, ~100 instructions/run): `wait_documents_page` (table + rows read
   together, no fixed sleep; TABLE_SETTLE 0.5 s / TABLE_WAIT 10 s), copies + direct fetches side by side
@@ -73,8 +81,7 @@ Part 3 is the rewrite ("2") of the older "Automatic daily statics review" runner
   setting `relationship_hours`, default 2, passed via the plan). Pairs ONLY within the same Client Number: strong =
   shared Document ID; likely = same time cluster, or same Sub Worktype AND Source, or same tidied email subject
   (subject = supporting evidence only, user: never strong alone, a different subject counts nothing); possible =
-  same customer. Sent in the SAME first send as the documents map (part `relationship_map`); either map
-  missing = no case sent. Each case gets `relationships` (`RM.slice_of`). Other BAM columns: the user named only Email
+  same customer. Sliced into each Mission Control bundle (`groupMap`); either map missing = no bundle. Other BAM columns: the user named only Email
   Subject + Source - ask before adding signals.
 - **Azure: not maintained** (user, 2026-11-26) - keep its tests green, build nothing new. The stashed Azure fix stays parked.
 - **The original of this notes file stays on the laptop only** (`.git/info/exclude`); the repo carries `Copilot.md`,
@@ -101,7 +108,7 @@ brand pattern of System 1/2 lives only in the git-ignored config (pasted once in
 | `guidance/` | README only. The real `result_contract.md`, `daily_review_instructions.md`, base message and `<Sub Worktype>.md` files live on S: (user's choice: none committed; the top-level copies are git-ignored). |
 | `shared/document_map.py`, `shared/relationship_map.py`, `tests/test_document_map.py` | System 1 documents-table records, the per-case `_Documents Table.json`, the run's document map and relationship map (2026-11-26) and their tests (Node runs the page script). |
 | `shared/bam_report.py`, `shared/run_scope.py`, `shared/done_log.py` | BAM Report reader, the 10 run choices, the already-done log (2026-11-26). |
-| `3_mission_control/mission_control.py` | System 3 = Mission Control (default reviewer; `run --pipeline`, `check`). Its README has the package and outcomes. |
+| `3_mission_control/` | System 3 = Mission Control (default reviewer): `mission_control.py` (`run --pipeline` prepares, `send` = menu 5, `check`), `bundles.py`, `ccla_prepare_documents.py`; tests in `tests/test_mission_control.py`. Its README has the bundle and outcomes. |
 | `tests/test_daily_update.py`, `tests/bam_helpers.py` | Tests of the 2026-11-26 update (synthetic BAM Reports with real date cells, a local fake Mission Control endpoint, whole runs per mode). |
 | `README.md` | Full user/design documentation. Authoritative for behaviour; read the relevant section before changing logic. |
 | `tests/test_sender.py`, `tests/test_pipeline.py`, `tests/test_code_checks.py` | Tests (count: see pytest; code checks: keyword clashes, every part parses) (fake pages, real processes for one whole run). Need `SENDER_TEST_ROOT`; Part 2 tests need requests+bs4 (else skipped). |

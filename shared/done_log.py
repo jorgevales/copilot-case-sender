@@ -25,7 +25,7 @@ SYSTEMS = ("system1", "system2", "system3")
 # Outcomes that count as 'already done' for the warning (a package only saved, never sent, does not).
 DONE = {"system1": ("downloaded",), "system2": ("captured",), "system3": ("sent", "uncertain")}
 WORDS = {"downloaded": "documents downloaded", "captured": "account snapshot captured", "sent": "sent",
-         "uncertain": "send uncertain - check before sending again", "prepared": "prepared, not sent (not connected)",
+         "uncertain": "send uncertain - check before sending again", "prepared": "prepared in a Mission Control bundle, not sent yet",
          "failed": "not sent - failed"}
 
 

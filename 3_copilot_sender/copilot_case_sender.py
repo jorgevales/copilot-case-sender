@@ -57,6 +57,9 @@ WORK_DIR = ".work"                 # Part 1's unfinished downloads (pipeline): n
 CASE_RE = re.compile(r"^(?P<id>[0-9a-fA-F]{32})(?:\s+-\s+(?P<ref>.*))?$")
 REQUIREMENTS = ["playwright==1.64.1",   # pinned; pip resolves their own small dependencies
                 "requests==2.32.4", "beautifulsoup4==4.13.4"]   # Part 2 (System 2 snapshots)
+# Mission Control bundles only (Audit Trail text, images wrapped in PDF).  Optional: a failed install is reported and
+# the run goes on (each Audit Trail is then sent as a document, each image as itself).
+OPTIONAL_REQUIREMENTS = ["pypdf==6.1.3", "pillow==12.0.0"]
 PIP_WHEEL_JSON = "https://pypi.org/pypi/pip/json"
 
 
@@ -394,12 +397,16 @@ DEFAULTS = {
     # Endpoints and keys live ONLY in the git-ignored sender_config.json; reports and check show a key as "set" / "not set".
     "reviewer": "mission_control",    # "mission_control" = 3_mission_control (send each case to the company workflow);
                                       # "copilot" = Edge + Microsoft 365 Copilot (this script); "azure" = 3_azure_reviewer
-    "mission_control_url": "",        # the workflow's endpoint (https://...); "" = not connected yet: packages are only saved
-    "mission_control_auth": "none",   # "none" or "key" (a key sent in the header below)
+    "mission_control_url": "",        # the workflow's /trigger endpoint (https://...); "" = not connected yet: bundles only saved
+    "mission_control_auth": "token",  # "token" (Bearer: MC_TOKEN or pasted at send time, never saved), "key" or "none"
     "mission_control_key": "",        # SECRET: never printed, never in a report
     "mission_control_key_header": "api-key",
-    "mission_control_timeout": 120,   # seconds to wait for Mission Control to accept one case
-    "mission_control_parallel": 2,    # cases sent at the same time
+    "mission_control_timeout": 120,   # seconds to wait for Mission Control to accept one bundle
+    "mission_control_parallel": 2,    # bundles sent at the same time (menu 5)
+    "mission_control_warn_mb": 5,     # a bundle bigger than this is warned about (still sent; the real limit is unknown)
+    # Sub Worktypes packed into Mission Control bundles (System 1's labels, compared loosely); others are not sent
+    "mission_control_in_scope": ["Change of Signature", "Change of Correspondent", "Change of Mandate",
+                                 "Change of Bank Details", "Change of Address"],
     "relationship_hours": 2,          # relationship map: instructions of one customer received this close = one time cluster
     "azure_docintel_endpoint": "",    # Azure Document Intelligence (Layout reads every page)
     "azure_openai_endpoint": "",      # Azure language model (fills each form, reviews the case)
@@ -511,13 +518,16 @@ def ask_azure(cur: dict) -> None:
 
 def ask_mission_control(cur: dict) -> None:
     """Part 3 = Mission Control: its endpoint (empty = not connected yet) and how to sign in to it."""
-    print("\nMISSION CONTROL - each complete case (documents, snapshot, BAM Report details) is sent to the company workflow.\n"
-          "  Leave the address empty until you have it: the cases are then prepared and saved, not sent.")
-    cur["mission_control_url"] = ask_text("  Mission Control endpoint address (https://...; Enter = not connected yet)",
+    print("\nMISSION CONTROL - the run's cases are packed into bundles (one customer + one Sub Worktype each) for the\n"
+          "  company workflow; a full run prepares them, menu 5 sends them.  Leave the address empty until you have it.")
+    cur["mission_control_url"] = ask_text("  Mission Control trigger address (https://...; Enter = not connected yet)",
                                           cur.get("mission_control_url") or "", True)
-    auth = ask_text("  How to sign in: none, or key (a key sent with every case)",
-                    cur.get("mission_control_auth") or "none").strip().lower()
-    cur["mission_control_auth"] = auth if auth in ("none", "key") else "none"
+    auth = ask_text("  How to sign in: token (asked at send time, or MC_TOKEN), key, or none",
+                    cur.get("mission_control_auth") or "token").strip().lower()
+    cur["mission_control_auth"] = auth if auth in ("none", "key", "token") else "token"
+    scope = ask_text("  Sub Worktypes sent to Mission Control (comma-separated)",
+                     ", ".join(cur.get("mission_control_in_scope") or DEFAULTS["mission_control_in_scope"]))
+    cur["mission_control_in_scope"] = [s.strip() for s in scope.split(",") if s.strip()]
     if cur["mission_control_auth"] == "key":
         cur["mission_control_key_header"] = ask_text("  Name of the header that carries the key",
                                                      cur.get("mission_control_key_header") or "api-key")
@@ -536,8 +546,8 @@ def mission_control_problems(cfg) -> list:
         local = (u.hostname or "") in ("127.0.0.1", "localhost")
         if not u.netloc or not (u.scheme == "https" or (u.scheme == "http" and local)):
             out.append("mission_control_url must be an https:// address")
-    if getattr(cfg, "mission_control_auth", "none") not in ("none", "key"):
-        out.append("mission_control_auth must be 'none' or 'key'")
+    if getattr(cfg, "mission_control_auth", "none") not in ("none", "key", "token"):
+        out.append("mission_control_auth must be 'token', 'key' or 'none'")
     elif cfg.mission_control_auth == "key":
         if not getattr(cfg, "mission_control_key", ""):
             out.append("mission_control_key is not set (mission_control_auth is 'key')")
@@ -547,6 +557,12 @@ def mission_control_problems(cfg) -> list:
         value = getattr(cfg, key, None)
         if not isinstance(value, int) or isinstance(value, bool) or value < low:
             out.append(f"{key} must be a whole number, {low} or more")
+    scope = getattr(cfg, "mission_control_in_scope", None)
+    if not isinstance(scope, list) or not scope or not all(isinstance(s, str) and s.strip() for s in scope):
+        out.append("mission_control_in_scope must be a list of Sub Worktype names")
+    mb = getattr(cfg, "mission_control_warn_mb", 5)
+    if isinstance(mb, bool) or not isinstance(mb, (int, float)) or mb <= 0:
+        out.append("mission_control_warn_mb must be a number above 0")
     hours = getattr(cfg, "relationship_hours", 2)
     if isinstance(hours, bool) or not isinstance(hours, (int, float)) or not 0 < hours <= 168:
         out.append("relationship_hours must be a number of hours above 0 (at most 168)")
@@ -1440,15 +1456,30 @@ def playwright_version():
 
 
 def ensure_dependencies(cfg, rt: Runtime, log) -> None:
-    """Install the pinned Playwright into the private dependency folder when missing.
-    Uses the configured interpreter; every cache/target/temp stays under RUNTIME_ROOT."""
+    """Install the pinned Playwright into the private dependency folder when missing, then the optional Mission Control
+    packages.  Uses the configured interpreter; every cache/target/temp stays under RUNTIME_ROOT."""
     want = REQUIREMENTS[0].split("==")[1]
     missing = [r for r in REQUIREMENTS if not (rt.deps / "{}-{}.dist-info".format(*r.split("=="))).is_dir()]
-    if not missing:                   # fast path: one lookup per package instead of scanning every sys.path folder
-        return
-    if missing == REQUIREMENTS[:1] and playwright_version() == want:
-        return
-    log("dependencies", note="first launch: installing pinned packages into the private dependency folder")
+    # fast path: one lookup per package instead of scanning every sys.path folder
+    if missing and not (missing == REQUIREMENTS[:1] and playwright_version() == want):
+        log("dependencies", note="first launch: installing pinned packages into the private dependency folder")
+        result = pip_install(cfg, rt, REQUIREMENTS, "dependency-install.log")
+        import importlib
+        importlib.invalidate_caches()
+        if result.returncode or playwright_version() != want or any(
+                not (rt.deps / "{}-{}.dist-info".format(*r.split("=="))).is_dir() for r in REQUIREMENTS):
+            raise SenderError("dependency install failed (details in RUNTIME_ROOT/logs/dependency-install.log; "
+                              "compatible wheels may be unavailable for this Python version/architecture)")
+    optional = [r for r in OPTIONAL_REQUIREMENTS if not (rt.deps / "{}-{}.dist-info".format(*r.split("=="))).is_dir()]
+    if optional:
+        log("dependencies", note="installing the Mission Control packages (Audit Trail text, images to PDF)")
+        if pip_install(cfg, rt, optional, "dependency-install-optional.log").returncode:
+            log("WARNING", note="the Mission Control packages could not be installed (details in RUNTIME_ROOT/logs/"
+                                "dependency-install-optional.log) - Audit Trails go as documents, images as themselves")
+
+
+def pip_install(cfg, rt: Runtime, packages: list, log_name: str):
+    """pip install `packages` into RUNTIME_ROOT/deps -> the finished process (its output in RUNTIME_ROOT/logs)."""
     py = cfg.python_executable
     child = dict(os.environ)
     child.pop("PYTHONHOME", None)
@@ -1471,15 +1502,10 @@ def ensure_dependencies(cfg, rt: Runtime, log) -> None:
         pip_cmd = [py, "-B", "-s", str(wheel) + os.sep + "pip"]
     rt.deps.mkdir(parents=True, exist_ok=True)
     cmd = pip_cmd + ["install", "--target", str(rt.deps), "--cache-dir", str(rt.pipcache), "--only-binary=:all:",
-                     "--disable-pip-version-check", "--no-warn-script-location", "--upgrade", *REQUIREMENTS]
+                     "--disable-pip-version-check", "--no-warn-script-location", "--upgrade", *packages]
     result = subprocess.run(cmd, capture_output=True, text=True, env=child, cwd=rt.work)
-    write_atomic(rt.logs / "dependency-install.log", result.stdout + "\n" + result.stderr)
-    import importlib
-    importlib.invalidate_caches()
-    if result.returncode or playwright_version() != want or any(
-            not (rt.deps / "{}-{}.dist-info".format(*r.split("=="))).is_dir() for r in REQUIREMENTS):
-        raise SenderError("dependency install failed (details in RUNTIME_ROOT/logs/dependency-install.log; "
-                          "compatible wheels may be unavailable for this Python version/architecture)")
+    write_atomic(rt.logs / log_name, result.stdout + "\n" + result.stderr)
+    return result
 
 
 def load_playwright():

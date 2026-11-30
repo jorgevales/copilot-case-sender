@@ -1,0 +1,200 @@
+"""Mission Control bundles (2026-11-30): grouping, packing, the pre-send checks and the document preparation script.
+Synthetic data only; files only under SENDER_TEST_ROOT.
+
+    set SENDER_TEST_ROOT=<a folder on approved storage>
+    <PYTHON_EXECUTABLE> -B -m pytest -p no:cacheprovider tests
+"""
+import base64
+import io
+import json
+import zipfile
+
+import pytest
+
+import test_pipeline as TP                           # its helpers (base fixture)
+from test_pipeline import base                       # noqa: F401  (pytest fixture)
+import test_daily_update as DU                       # loads mission_control (and so bundles + the prepare script)
+
+P, MC = TP.P, DU.MC
+B, CP = MC.B, MC.CP
+hexid = TP.hexid
+from shared import document_map as DM                 # noqa: E402
+
+
+def inst(iid, client, sub, docs, status="ready", account=None, workstep="END", related=()):
+    account = account or f"AC{iid[-4:]}"
+    return {"instruction_id": iid, "client_number": client, "client_account_number": account, "sub_worktype": sub,
+            "created_date": "20/11/2026 09:00 AM", "received_date": "20/11/2026 09:15 AM",
+            "end_date": "25/11/2026 12:23 PM", "status": status, "status_reason": "System 1: not found" if
+            status != "ready" else "", "table_recorded": True, "case_folder": f"{iid} - {account}",
+            "audit_trail": "Audit Trail.pdf", "bam_report": {"columns": {"Workstep": workstep}},
+            "files_in_case_folder": [], "system1": {"warnings": ["x"], "client_number": client},
+            "documents": [{"document_id": d, "file_name": f"{d}_form.pdf", "date_created": "2026-11-20T09:01:00",
+                           "origin": o} for d, o in docs],
+            "document_ids": [d for d, _ in docs], "related_instructions": list(related), "group": None}
+
+
+def make_run(base):
+    """Six instructions: C1 Change of Address x2 (sharing D1), C1 Change of Mandate sharing D1, C2 sharing D1 too,
+    C1 CDD Mandate (out of scope), C3 held."""
+    i = [hexid(n) for n in range(1, 7)]
+    rel = lambda iid, client, sub: {"instruction_id": iid, "client_number": client, "sub_worktype": sub,
+                                    "client_account_number": "", "shared_document_ids": ["D1"]}
+    entries = [
+        inst(i[0], "C1", "Change of Address", [("D1", DM.ORIGIN_CUSTOMER), ("D2", DM.ORIGIN_PROCESSOR)],
+             account="AB1", related=[rel(i[1], "C1", "Change of Address"), rel(i[2], "C1", "Change of Mandate"),
+                                     rel(i[3], "C2", "Change of Address")]),
+        inst(i[1], "C1", "change of address", [("D1", DM.ORIGIN_UNKNOWN)], account="AB1"),
+        inst(i[2], "C1", "Change of Mandate", [("D1", DM.ORIGIN_CUSTOMER)]),
+        inst(i[3], "C2", "Change of Address", [("D1", DM.ORIGIN_CUSTOMER)]),
+        inst(i[4], "C1", "CDD Mandate", [("D5", DM.ORIGIN_CUSTOMER)]),
+        inst(i[5], "C3", "Change of Signature", [("D6", DM.ORIGIN_CUSTOMER)], status="held"),
+    ]
+    doc_map = {"run_details": {"day": "2026-11-30"}, "how_to_read": ["read me"], "groups": [],
+               "instructions": {e["instruction_id"]: e for e in entries},
+               "documents": {"D1": {"in_instructions": [{"instruction_id": x} for x in i[:4]]},
+                             "D2": {"in_instructions": [{"instruction_id": i[0]}]}}}
+    rel_map = {"window_hours": 2, "customers": [{"client_number": "C1"}, {"client_number": "C2"}],
+               "instructions": {x: {"related": []} for x in i}}
+    cases_root, prepared = base / "cases", base / "prepared"
+    prepared.mkdir()
+    for e in entries:
+        folder = cases_root / e["case_folder"]
+        folder.mkdir(parents=True)
+        for d in e["documents"]:
+            (folder / d["file_name"]).write_bytes(b"%PDF-1.4 synthetic")
+        (folder / "Audit Trail.pdf").write_bytes(b"%PDF-1.4 no text layer")
+        (folder / P.DOCUMENTS_TABLE_FILE).write_text("{}", "utf-8")
+        P.write_json(folder / f"{e['client_account_number']}{P.SNAPSHOT_SUFFIX}",
+                     {"Account Summary": {"metadata": {"retrievedUtc": "2026-11-30T08:00:00+00:00"}}})
+    return i, doc_map, rel_map, cases_root, prepared
+
+
+def test_instructions_are_grouped_by_customer_and_sub_worktype_and_others_are_left_out(base):
+    i, doc_map, *_ = make_run(base)
+    doc_map["instructions"][i[3]]["bam_report"]["columns"]["Workstep"] = "Approve"
+    groups, skipped = B.group(doc_map, B.IN_SCOPE)
+    assert groups == {("C1", "Change of Address"): [i[0], i[1]], ("C1", "Change of Mandate"): [i[2]],
+                      ("C3", "Change of Signature"): [i[5]]}
+    assert "not in Mission Control's scope" in skipped[i[4]] and "Workstep is not END" in skipped[i[3]]
+    assert B.hold_reason(doc_map, [i[5]]).startswith(f"instruction {i[5]} was not retrieved (held")
+    assert B.hold_reason(doc_map, [i[0], i[1]]) == ""
+
+
+def test_a_bundle_carries_everything_the_workflow_needs(base):
+    i, doc_map, rel_map, cases_root, prepared = make_run(base)
+    folder = cases_root / doc_map["instructions"][i[0]]["case_folder"]
+    (folder / "stray.txt").write_text("not in the table", "utf-8")
+    bundle, notes = B.build("RUN", ("C1", "Change of Address"), [i[0], i[1]], doc_map, rel_map, cases_root, prepared)
+    assert B.problems(bundle) == []
+    assert bundle["groupId"] == "RUN-c1-change-of-address" and bundle["groupingRules"] == B.GROUPING_RULES
+    assert bundle["reviewDate"] == "2026-11-30" and bundle["registerSupportingEvidence"] == []
+    first = bundle["instructions"][0]
+    assert first["studioCreatedAt"] == "2026-11-20T09:00:00" and first["endDate"] == "2026-11-25T12:23:00"
+    assert [(d["documentId"], d["mapOriginLabel"]) for d in first["documents"]] == \
+        [("D1", "customer_likely"), ("D2", "processor_likely")]
+    assert "contentBase64" not in first["documents"][0]                 # metadata only inside instructions
+    docs = [(d["documentId"], d["instructionId"]) for d in bundle["documents"]]
+    assert docs.count(("D1", i[0])) == 1 and docs.count(("D1", i[1])) == 1   # shared: once per instruction, same ID
+    # no text layer in the synthetic Audit Trail: it goes as a document, and auditHistory says so
+    assert first["auditHistory"] == f"AUDIT TRAIL SUPPLIED AS DOCUMENT AUDIT-{i[0]} (text extraction failed)"
+    assert (f"AUDIT-{i[0]}", i[0]) in docs and all("preparationNote" not in d for d in bundle["documents"])
+    assert [s["accountRef"] for s in bundle["registerSnapshots"]] == ["AB1"]    # one per account
+    assert bundle["registerSnapshots"][0]["snapshotTakenAt"] == "2026-11-30T08:00:00+00:00"
+    dm, gm = bundle["documentMap"], bundle["groupMap"]
+    assert dm["crossCustomerSharedDocuments"] == [{"documentId": "D1", "otherInstructionId": i[3]}]
+    assert gm["crossBundleLinks"] == [{"instructionId": i[2], "subWorktype": "Change of Mandate",
+                                       "sharedDocumentIds": ["D1"], "fromInstructionId": i[0]}]
+    assert "bam_report" not in dm["instructions"][i[0]] and "warnings" not in dm["instructions"][i[0]]["system1"]
+    assert gm["customer"] == {"client_number": "C1"} and set(gm["instructions"]) == {i[0], i[1]}
+    assert any("not in its documents table" in n for n in notes) and not any("stray" in n for n in notes)
+
+
+def test_audit_text_is_used_when_the_pdf_has_one(base):
+    i, doc_map, rel_map, cases_root, prepared = make_run(base)
+    P.write_json(prepared / f"AUDIT-{i[2]}.json", {"text": "Created by processor\nApproved"})
+    bundle, _ = B.build("RUN", ("C1", "Change of Mandate"), [i[2]], doc_map, rel_map, cases_root, prepared)
+    assert bundle["instructions"][0]["auditHistory"] == "Created by processor\nApproved"
+    assert not any(d["documentId"].startswith("AUDIT-") for d in bundle["documents"])
+
+
+def test_a_locked_file_is_sent_and_listed_for_the_agents(base):
+    i, doc_map, rel_map, cases_root, prepared = make_run(base)
+    folder = cases_root / doc_map["instructions"][i[2]]["case_folder"]
+    (folder / "D1_form.pdf").write_bytes(b"%PDF-1.4 /Encrypt locked")
+    bundle, _ = B.build("RUN", ("C1", "Change of Mandate"), [i[2]], doc_map, rel_map, cases_root, prepared)
+    issues = bundle["documentMap"]["fileIssues"]
+    assert [(x["documentId"], x["instructionId"]) for x in issues] == [("D1", i[2])]
+    assert "PDF" in issues[0]["issue"] and B.problems(bundle) == []      # never holds the bundle
+    assert any(d["documentId"] == "D1" for d in bundle["documents"])
+
+
+def test_the_checks_catch_a_broken_bundle(base):
+    i, doc_map, rel_map, cases_root, prepared = make_run(base)
+    bundle, _ = B.build("RUN", ("C1", "Change of Address"), [i[0], i[1]], doc_map, rel_map, cases_root, prepared)
+    bundle["documents"][0]["contentBase64"] = "not base64!"
+    bundle["documents"][1]["instructionId"] = "someone else"
+    bundle["documents"][2]["fileName"] = "renamed.pdf"
+    bundle["documentMap"]["instructions"][i[1]]["client_number"] = "C9"
+    del bundle["registerSupportingEvidence"]
+    bad = B.problems(bundle)
+    assert any("registerSupportingEvidence" in p for p in bad) and any("does not decode" in p for p in bad)
+    assert any("belongs to no instruction" in p for p in bad) and any("start of its file name" in p for p in bad)
+    assert any("not of this bundle's client" in p for p in bad)
+    assert B.problems({**{k: [] for k in B.REQUIRED}, "documents": None}) == ["'documents' is not a list"]
+
+
+def test_the_body_is_one_trigger_input_string():
+    body = json.loads(B.body({"groupId": "G", "documents": []}))
+    assert list(body) == ["triggerInput"] and json.loads(body["triggerInput"])["groupId"] == "G"
+
+
+# ---------------------------------------------------------------------------------------------- preparing files
+
+def entry_of(data, name):
+    return CP.prepare_bytes(data, name, "D1", "I1", "2026-11-20T09:01:00", "unknown")
+
+
+def test_files_are_typed_and_broken_ones_flagged_but_still_sent():
+    ok = entry_of(b"%PDF-1.4 fine", "D1_a.pdf")[0]
+    assert ok["fileType"] == CP.PDF and "fileIssue" not in ok and base64.b64decode(ok["contentBase64"]) == b"%PDF-1.4 fine"
+    assert entry_of(b"", "D1_a.pdf")[0]["fileIssue"] == "empty file (0 bytes)"
+    assert "damaged PDF" in entry_of(b"not a pdf", "D1_a.pdf")[0]["fileIssue"]
+    assert entry_of(CP.OLE + b"rest", "D1_a.docx")[0]["fileIssue"] == "password-protected Office file"
+    assert "damaged Office file" in entry_of(b"garbage", "D1_a.xlsx")[0]["fileIssue"]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("[Content_Types].xml", "<x/>")
+    good = entry_of(buf.getvalue(), "D1_a.docx")[0]
+    assert good["fileType"] == CP.ROUTED_TYPES[".docx"] and "fileIssue" not in good
+    odd = entry_of(b"data", "D1_a.xyz")[0]
+    assert "unsupported file type (.xyz)" in odd["fileIssue"] and odd["contentBase64"]
+
+
+def test_a_saved_email_becomes_text_plus_each_attachment():
+    raw = (b"From: a@example.invalid\r\nTo: b@example.invalid\r\nSubject: S\r\nMIME-Version: 1.0\r\n"
+           b"Content-Type: multipart/mixed; boundary=X\r\n\r\n--X\r\nContent-Type: text/plain\r\n\r\nBody text\r\n"
+           b"--X\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"att.pdf\"\r\n"
+           b"Content-Transfer-Encoding: base64\r\n\r\n" + base64.b64encode(b"%PDF-1.4 att") + b"\r\n--X--\r\n")
+    out = entry_of(raw, "D1_mail.eml")
+    assert [(e["documentId"], e["fileType"]) for e in out] == [("D1", "text/plain"), ("D1-ATT1", CP.PDF)]
+    assert b"Body text" in base64.b64decode(out[0]["contentBase64"])
+
+
+def test_images_are_wrapped_in_a_pdf_and_a_damaged_one_is_flagged():
+    PIL = pytest.importorskip("PIL.Image")
+    buf = io.BytesIO()
+    PIL.new("RGB", (4, 4), "white").save(buf, "PNG")
+    pdf = entry_of(buf.getvalue(), "D1_scan.png")[0]
+    assert pdf["fileType"] == CP.PDF and base64.b64decode(pdf["contentBase64"]).startswith(b"%PDF")
+    bad = entry_of(b"\x89PNG broken", "D1_scan.png")[0]
+    assert bad["fileType"] == "image/png" and bad["fileIssue"] == "damaged or unreadable image"
+
+
+def test_many_files_are_prepared_in_order_and_one_missing_file_stops_nothing(base):
+    a, b = base / "D1_a.pdf", base / "D2_b.pdf"
+    a.write_bytes(b"%PDF-1.4 a")
+    jobs = [(str(a), "D1", "I", "", "unknown"), (str(b), "D2", "I", "", "unknown"), (str(a), "D3", "I", "", "unknown")]
+    out = CP.prepare_many(jobs, workers=3)
+    assert [o[0]["documentId"] for o in out] == ["D1", "D2", "D3"]
+    assert "could not be read" in out[1][0]["fileIssue"] and "fileIssue" not in out[2][0]

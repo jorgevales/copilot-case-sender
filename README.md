@@ -6,7 +6,7 @@ Three parts work **at the same time**, so case 1 is sent to System 3 while Syste
 |---|---|---|---|
 | `1_system1_documents/` | **System 1** | Per case: every Received Document + the Audit Trail from System 1 | the ONE System 1 tab of the **systems Edge** (port 9223) |
 | `2_system2_snapshots/` | **System 2** | All account snapshots from System 2, in bulk (usually done before case 1) | signed-in requests with the systems Edge's cookies (no tab) |
-| `3_mission_control/` | **System 3 (default)** | Sends each complete case to the company's **Mission Control** workflow (first version: see its README) | no browser |
+| `3_mission_control/` | **System 3 (default)** | Packs the run's cases into **bundles** (one customer + one Sub Worktype each) for the company's **Mission Control** review workflow; a full run prepares them, menu 5 sends them (see its README) | no browser |
 | `3_copilot_sender/` | System 3 (option) | Sends each complete case to Copilot, one fresh chat, sent once, answer read back | the **Copilot Edge** (port 9333) |
 | `3_azure_reviewer/` | System 3 (option, not maintained) | Azure Document Intelligence + an Azure language model (see [The Azure reviewer](#the-azure-reviewer-instead-of-copilot)) | no browser |
 | `orchestrator/` | Coordinator | The **menu**; asks for the BAM Report and the run choice, starts everything, hands complete cases over, writes the reports | no browser |
@@ -51,8 +51,9 @@ stay in your local, git-ignored `sender_config.json`.
      `Already sent log.xlsx`; the shareable reports keep "System 1" / "System 2".
    - **The BAM Reports folder** - where you drop each day's BAM Report (default `<this folder>\BAM Reports`, never
      committed).
-   - **System 3**: `mission_control` (default), `copilot` or `azure`. For Mission Control: its endpoint address (leave
-     it empty until you have it: cases are then prepared and saved, not sent) and how to sign in (`none` or `key`).
+   - **System 3**: `mission_control` (default), `copilot` or `azure`. For Mission Control: its trigger address (leave
+     it empty until you have it: bundles are then prepared and saved, not sent), how to sign in (`token` = asked
+     when sending or taken from `MC_TOKEN`, never saved; `key`; or `none`) and which Sub Worktypes it reviews.
 
    These stay only in your local, git-ignored `sender_config.json`, so **updating the project (git pull) never
    changes them** - only running setup again does. **No System 1 / System 2 address is written in the code.** Enter
@@ -63,19 +64,19 @@ stay in your local, git-ignored `sender_config.json`.
 ## The menu (double-click `Run.cmd`)
 
 ```
-  1  Full run - <System 1> + <System 2> together; when every case is done, the document map then each case go to Mission Control
+  1  Full run - <System 1> + <System 2> together; when every case is done, its Mission Control bundles are prepared (send them with 5)
   2  <System 1> only - download the case documents
   3  <System 2> only - capture the account snapshots
   4  <System 1> + <System 2> - documents and snapshots, no review
-  5  Mission Control only - send the cases already downloaded and captured
+  5  Mission Control only - send the bundles a full run prepared
   6  Setup          7  Check          0  Exit
 ```
 
 - Systems 1 and 2 **always run in parallel** when both are in the run.
-- In a **full run with Mission Control** (since 2026-11-26) nothing is sent until System 1 and System 2 have finished
-  **every** case. Then the run's **document map** is sent first, then the cases one by one in the BAM Report's order
-  (see [Documents table and document map](#documents-table-and-document-map)). If the map cannot be sent, no case is
-  sent that run. With **Copilot / Azure** each case still goes **the moment** its documents and snapshot are complete.
+- In a **full run with Mission Control** (since 2026-11-30) **nothing is sent**. Each case's files are prepared the
+  moment it is complete; once System 1 and System 2 have finished **every** case, the run's cases are packed into
+  **bundles** and saved (see `3_mission_control/README.md`). **Menu 5** then sends them, with a fresh token (it lasts
+  about 5 minutes). With **Copilot / Azure** each case still goes **the moment** its documents and snapshot are complete.
   A case that fails is reported in plain words and the run goes on with the next one.
 - **System 1 only / System 2 only**: what the other system already made is used. A case is moved into CASES_ROOT (ready
   for System 3) as soon as both halves exist; the rest is reported as **not complete yet** (not a problem). Without
@@ -123,7 +124,9 @@ Every run option then asks for:
    `CASES_ROOT\Already sent log.xlsx`, rebuilt after every run). When the chosen cases include some already done, you
    see how many and when, then: **Enter = run them all again**, `1` = skip them, `2` = show the list first. Running a
    case again moves its earlier files to `RUNTIME_ROOT\pipeline\older\<run>\` (never deleted). Copilot and Azure
-   still never get the same case twice (their own lists); Mission Control does when you choose so.
+   still never get the same case twice (their own lists); Mission Control does when you choose so. With Mission
+   Control, `1` = skip works per **bundle**: a case already sent skips every chosen case of its bundle (same Client
+   Number and Sub Worktype), so a bundle is never split.
 
 For a scheduled or scripted run the same answers can be given on the command line:
 `Run.cmd run --mode full|s1|s2|s12|s3 --report <file.xlsx> --scope all|first:5|one:<id>|ids:<id>,<id>|client:<n>|account:<n>|type:<Sub Worktype>|fund:<f>|source:email|received:01/11/2026-25/11/2026 --again yes|no`.
@@ -157,8 +160,8 @@ Added 2026-11-26. System 1's **Received Documents** table is captured for every 
   Created Date still runs (a note at the start; every origin is then "unknown").
 - **Per instruction:** `_Documents Table.json` in the case folder (one record per row: the values above, the saved
   file name, and whether it was downloaded or copied from which instruction, plus the client details from System 1's
-  Overview). The same table is in `RUNTIME_ROOT\pipeline\downloads\<id>.json` and in Mission Control's case JSON. It is
-  sent with the case like any other file (Copilot and Azure also receive it).
+  Overview). The same table is in `RUNTIME_ROOT\pipeline\downloads\<id>.json`. Copilot and Azure receive it with the
+  case like any other file; Mission Control gets its rows inside the bundle instead.
 - **The run's document map** (`RUNTIME_ROOT\pipeline\runs\<run>\document_map.json`, copied to
   `CASES_ROOT\_Document maps\<run>.json`). The coordinator writes it once every case of the run is settled. It is one
   JSON file made to be read by an AI agent on its own, starting with a short `how_to_read` guide:
@@ -182,11 +185,8 @@ Added 2026-11-26. System 1's **Received Documents** table is captured for every 
     email subject ignoring case, spaces and RE:/FW:/FWD:) or **possible** (same customer only), with every reason
     that matched. The email subject is **supporting evidence only**: it never makes a pair strong, and different
     subjects count against nothing. Instructions of **different** customers are never linked here.
-- **Mission Control** receives both maps **first**, in one send (parts `map` and `relationship_map`), and only after
-  System 1 and System 2 have finished every case. If either map is missing or not accepted, no case is sent. Then
-  each case follows, carrying its `documents_table`, `related` (from the document map) and `relationships` (its
-  place in the tree and its related instructions). The order of the case sends is decided in one place
-  (`send_order`), so sending related cases together can be added later.
+- **Mission Control** gets no separate map send: each bundle carries the part of both maps that concerns it
+  (`documentMap`, `groupMap`). If either map could not be made, no bundle is built that run.
 
 ## A daily run, step by step
 
@@ -211,7 +211,7 @@ Added 2026-11-26. System 1's **Received Documents** table is captured for every 
    - **The coordinator** moves a case into CASES_ROOT the moment it is complete: documents + Audit Trail +
      snapshot + an instructions file for its Sub Worktype. It copies the snapshot in and renames the folder in one
      step, so Copilot never sees a half-downloaded case. Once every case is settled it writes the run's
-     **document map**. Mission Control waits for this map, sends it first, then sends the cases.
+     **document map**. Mission Control waits for this map, then builds its bundles from it (sent with menu 5).
    - **Part 3** picks the case up within seconds. It attaches `daily_review_instructions.md`, that type's `.md` and the
      result contract, then the snapshot, the Audit Trail and the documents (Received Documents order), types the base
      message with this case's timing filled in, sends once and collects the answer while the next case is still

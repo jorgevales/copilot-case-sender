@@ -1,36 +1,26 @@
-"""Mission Control - System 3 of the daily review: each complete case is sent to the company's Mission Control
-workflow (GPT agents and sub-agents that produce the review).  FIRST VERSION: the exact trigger structure the workflow
-needs is not known yet, so the package below is a starting point, made to be changed in one place (`case_package`).
+"""Mission Control - System 3 of the daily review: the run's cases are packed into BUNDLES for the company's "CCLA Daily
+Statics Oversight AI Review" workflow (one bundle = one customer + one Sub Worktype; see bundles.py) and sent to its
+trigger.  Agreed with the user 2026-11-30:
 
-  run --pipeline <run dir>   started by orchestrator/run_pipeline.py.  It is also the run's console when System 3 is
-                             not part of the run (System 1 only / System 2 only / both): then it only shows the
-                             progress, answers the sign-in step and sends nothing (plan 'send' = false).
+  run --pipeline <run dir>   started by orchestrator/run_pipeline.py (menu 1, full run).  PREPARES only, never sends:
+                             each case's files are prepared the moment System 1 + 2 hand it over (while later cases still
+                             download; ccla_prepare_documents.py, cached per Document ID), and once every case is settled
+                             the bundles are built, checked and saved in full:
+                               RUNTIME_ROOT\\mission-control\\<run>\\bundles\\<groupId>.json   ready to send
+                               RUNTIME_ROOT\\mission-control\\<run>\\held\\<groupId>.json      failed a check (not sent)
+                             It is also the run's console when System 3 is not in the run (menu 2-4): it then only shows
+                             the progress and the sign-in step (plan 'send' = false).
+  send                       menu 5: pick a prepared run (Enter = the newest), its bundles go smallest first,
+                             `mission_control_parallel` at a time with a short pause.  Bundles already sent (or with an
+                             uncertain send) in that run's sent_log.csv are skipped, so a run stopped by an expired token
+                             resumes where it stopped.
   check                      the settings, and whether the endpoint answers at all (nothing is sent)
 
-When (2026-11-26, user's rule): NOTHING is sent while System 1 / System 2 are still working.  Once every case of the run
-is settled (the coordinator has written the run's document map and closed the feed), the map is sent FIRST, then the
-cases one per send in the BAM Report's order (`send_order`: THE place to change to send related cases together).
-A map that could not be made or was not accepted (after 3 tries) = no case is sent this run.
-  POST <mission_control_url>   multipart/form-data
-      the map:  part 'map'     JSON: shared/document_map.py's map (how_to_read, groups, instructions, documents)
-      a case:   part 'case'    JSON: the case's BAM Report details, its Sub Worktype, its Received Documents table
-                               ('documents_table'), what the map says about it ('related': group, related instructions
-                               with their shared Document IDs) and the list of its files (name, kind, size, sha256), in
-                               the order snapshot, Audit Trail, documents table, documents
-                part 'files'   every file of the case folder, in that order
-  The key (setting mission_control_auth = key) goes in the header named by mission_control_key_header.
-
-Not connected yet (mission_control_url empty): nothing leaves the computer; the package's case.json is saved in
-RUNTIME_ROOT\\mission-control\\<run>\\<id>\\ and the case is reported as 'prepared - Mission Control not connected yet'.
-That copy is also kept for every real send (what exactly was sent).
-
-Outcomes (daily report + the already-done log):
-  sent        Mission Control answered 2xx (its reference, if it gives one, is recorded)
-  uncertain   no answer in time after the case was sent - it may have arrived: check Mission Control before sending
-              it again (never re-sent automatically)
-  failed      refused (4xx) or unreachable after 3 tries - the run goes on with the next case
-  prepared    not connected yet: saved only
-A refused key (401/403) stops new sends for the rest of the run (every following case would fail the same way).
+The send:  POST <mission_control_url>   Content-Type: application/json
+           Authorization: Bearer <token>   (mission_control_auth = token: MC_TOKEN, else asked hidden; never saved)
+           body {"triggerInput": "<the bundle as ONE JSON string>"}  ->  202 {"runId": ...} (the review is asynchronous)
+  401/403 = stop (a fresh token, then menu 5 again); timeout = uncertain (never re-sent by itself); 5xx/429 retried 3x;
+  other 4xx = failed, the next bundle goes.  sent_log.csv keeps groupId, runId, httpStatus, sentAt (IDs only).
 Nothing here reads the Sub Worktype instructions files: Mission Control's agents already have them.
 """
 from __future__ import annotations
@@ -39,7 +29,8 @@ import argparse
 import asyncio
 import collections
 import concurrent.futures
-import hashlib
+import csv
+import getpass
 import json
 import os
 import socket
@@ -48,7 +39,6 @@ import time
 import types
 import urllib.error
 import urllib.request
-import uuid
 from pathlib import Path
 
 HERE = Path(os.path.abspath(__file__)).parent      # never .resolve(): it turns a mapped drive (S:) into its UNC form
@@ -62,243 +52,97 @@ from shared import pipeline as P                    # noqa: E402
 from shared import done_log as DL                   # noqa: E402
 from shared import document_map as DM               # noqa: E402
 from shared import relationship_map as RM           # noqa: E402
+import bundles as B                                 # noqa: E402
+import ccla_prepare_documents as CP                 # noqa: E402
 
-PACKAGE_VERSION = 2                                 # 2: documents table + related instructions; the map goes first
-OUTBOX = "mission-control"                          # RUNTIME_ROOT\mission-control\<run>\<id>\case.json (+ map.json)
-MAP_OUTBOX = "map.json"                             # RUNTIME_ROOT\mission-control\<run>\map.json: the map as sent
-REL_OUTBOX = "relationship_map.json"                # ... and the relationship map, sent in the same send
+OUTBOX = "mission-control"                          # RUNTIME_ROOT\mission-control\<run>\...
+PREPARED, BUNDLES, HELD, SENT_LOG = "prepared", "bundles", "held", "sent_log.csv"
+SENT_COLUMNS = ["groupId", "runId", "httpStatus", "sentAt"]
+NO_ANSWER = "no answer"                             # httpStatus of an uncertain send (never re-sent by itself)
 TRIES = 3
 BACKOFF = (5, 15)
-MAX_PACKAGE_MB = 300                                # one case bigger than this is not sent (reported as failed)
-EXTRA_PHASES = {"mission-control", "mc-sent", "mc-prepared", "mc-failed", "mc-uncertain", "safe-stop", "mc-map",
+PAUSE = 3                                           # seconds between two waves of bundles
+PREPARE_CASES = 2                                   # cases prepared at the same time (each with CP.WORKERS files)
+EXTRA_PHASES = {"mission-control", "mc-prepared", "mc-held", "mc-failed", "mc-out_of_scope", "mc-bundle", "safe-stop",
                 "mc-waiting"}
-STATES = {"sent": "mc_sent", "prepared": "mc_prepared", "failed": "mc_failed", "uncertain": "mc_uncertain"}
+STATES = {"prepared": "mc_prepared", "held": "mc_held", "failed": "mc_failed", "out_of_scope": "mc_out_of_scope"}
 
 
 class KeyRefused(Exception):
-    """Mission Control refused the sign-in (401/403): no further case can be sent this run."""
+    """Mission Control refused the sign-in (401/403): no further bundle can be sent now."""
 
 
 def names_of(cfg) -> dict:
     return DL.default_names(cfg)
 
 
-# ---------------------------------------------------------------------------------------------- the package
-
-def sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for block in iter(lambda: fh.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
+def outbox(cfg, run_name: str) -> Path:
+    return Path(cfg.runtime_root) / OUTBOX / run_name
 
 
-def case_files(folder: Path, order: list, snapshot_suffix: str = P.SNAPSHOT_SUFFIX) -> list:
-    """Every file of the case folder: first in the hand-over's order (snapshot, Audit Trail, documents), then any
-    other file by name.  Each as {name, kind, path}."""
-    present = {p.name: p for p in sorted(folder.iterdir(), key=lambda p: p.name.casefold()) if p.is_file()
-               and not p.name.startswith((".", "~$"))}
-    names = [n for n in order if n in present] + [n for n in present if n not in order]
-    out = []
-    for n in names:
-        kind = ("account snapshot" if n.endswith(snapshot_suffix) else
-                "documents table" if n == P.DOCUMENTS_TABLE_FILE else
-                "audit trail" if n.casefold().startswith("audit trail") else "document")
-        out.append({"name": n, "kind": kind, "path": present[n]})
-    return out
+def in_scope(cfg) -> list:
+    return list(getattr(cfg, "mission_control_in_scope", None) or B.IN_SCOPE)
 
 
-def case_package(row: dict, handed: dict, folder: Path, table=None, related=None, relationships=None) -> tuple:
-    """(the 'case' JSON, the files to send).  THE place to change when Mission Control's trigger structure is known.
-    `table` = the case's Received Documents records, `related` = what the run's documents map says about it,
-    `relationships` = its place in the relationship map and its related instructions (strength + reasons)."""
-    files = case_files(folder, list(handed.get("order") or []))
-    meta = {
-        "package_version": PACKAGE_VERSION,
-        "request_id": row.get("iid", ""),
-        "client_account_number": row.get("account", ""),
-        "client_name": row.get("client_name", ""),
-        "client_number": row.get("client_number", ""),
-        "fund": row.get("fund", ""),
-        "fund_type": row.get("fund_type", ""),
-        "process_status": row.get("status", ""),
-        "sub_worktype": handed.get("sub_worktype") or row.get("sub_worktype_csv", ""),
-        "sub_worktype_in_report": row.get("sub_worktype_csv", ""),
-        "received_date": row.get("received_date", ""),
-        "end_date": row.get("end_date", ""),
-        "source": row.get("case_source", ""),
-        "email_subject": row.get("email_subject", ""),
-        "warnings": list(handed.get("warnings") or []),
-        "documents_table": list(table or []),
-        "related": related or {"group": None, "related_instructions": [], "document_ids": []},
-        "relationships": relationships or {"client_number": "", "sub_worktype": "", "time_cluster": None,
-                                           "related": [], "window_hours": None},
-        "files": [{"name": f["name"], "kind": f["kind"], "size": f["path"].stat().st_size, "sha256": sha256(f["path"])}
-                  for f in files],
-        "prepared_at": P.now(),
-    }
-    return meta, files
+# ---------------------------------------------------------------------------------------------- preparing (menu 1)
+
+def prepare_case(paths: P.Paths, iid: str, folder: Path, prepared: Path, scope: list) -> int:
+    """One handed-over case: each of its documents (once per Document ID) + its Audit Trail text, into `prepared`.
+    -> how many files were prepared now.  An out-of-scope case is left alone."""
+    m = P.read_json(paths.downloads / f"{iid}.json") or {}
+    handed = P.read_json(paths.cases / f"{iid}.json") or {}
+    if P.norm_key(m.get("sub_worktype") or handed.get("sub_worktype")) not in {P.norm_key(s) for s in scope}:
+        return 0
+    jobs = []
+    for n, r in enumerate(m.get("documents_table") or [], 1):
+        did = r.get("document_id") or f"NOID-{iid}-{n}"
+        if r.get("saved_file") and not (prepared / B.prepared_name(did)).exists():
+            jobs.append((str(folder / r["saved_file"]), did, "", "", ""))
+    for (path, did, *_), entries in zip(jobs, CP.prepare_many(jobs)):
+        P.write_json(prepared / B.prepared_name(did), entries)
+    audit = m.get("audit") or ""
+    if audit:
+        P.write_json(prepared / f"AUDIT-{iid}.json", {"text": B.audit_text(folder / audit)})
+    return len(jobs)
 
 
-def multipart(meta: dict, files: list) -> tuple:
-    """-> (body bytes, content type)."""
-    boundary = "----dailyreview" + uuid.uuid4().hex
-    out = [f"--{boundary}\r\nContent-Disposition: form-data; name=\"case\"\r\n"
-           "Content-Type: application/json; charset=utf-8\r\n\r\n".encode(),
-           json.dumps(meta, ensure_ascii=False).encode("utf-8"), b"\r\n"]
-    for f in files:
-        safe = f["name"].replace('"', "'").replace("\r", " ").replace("\n", " ")
-        out += [f"--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"{safe}\"\r\n"
-                "Content-Type: application/octet-stream\r\n\r\n".encode("utf-8"), f["path"].read_bytes(), b"\r\n"]
-    out.append(f"--{boundary}--\r\n".encode())
-    return b"".join(out), f"multipart/form-data; boundary={boundary}"
-
-
-# ---------------------------------------------------------------------------------------------- the send
-
-def reference_of(body: bytes) -> str:
-    """Mission Control's own reference for the case, when its answer is JSON with an id-like field."""
-    try:
-        obj = json.loads(body.decode("utf-8", "replace"))
-    except ValueError:
-        return ""
-    if isinstance(obj, dict):
-        for k in ("id", "runId", "run_id", "workflowRunId", "reference", "jobId", "job_id", "requestId"):
-            if obj.get(k):
-                return str(obj[k])[:120]
-    return ""
-
-
-def post(cfg, body: bytes, ctype: str, opener=urllib.request.urlopen) -> tuple:
-    """One POST -> (http status, answer body).  Raises urllib errors / timeouts as they come."""
-    headers = {"Content-Type": ctype, "Accept": "application/json"}
-    if cfg.mission_control_auth == "key":
-        headers[cfg.mission_control_key_header.strip()] = cfg.mission_control_key
-    req = urllib.request.Request(cfg.mission_control_url, data=body, headers=headers, method="POST")
-    with opener(req, timeout=int(cfg.mission_control_timeout)) as resp:
-        return resp.status, resp.read(65536)
-
-
-def map_multipart(doc_map: dict, rel_map: dict) -> tuple:
-    """The run's two maps as ONE send, before any case: part 'map' (the documents map) and part 'relationship_map'
-    (JSON each).  -> (body bytes, content type)."""
-    boundary = "----dailyreview" + uuid.uuid4().hex
-    out = []
-    for name, filename, obj in (("map", "document_map.json", doc_map),
-                                ("relationship_map", "relationship_map.json", rel_map)):
-        out += [f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{filename}\"\r\n"
-                "Content-Type: application/json; charset=utf-8\r\n\r\n".encode(),
-                json.dumps(obj, ensure_ascii=False).encode("utf-8"), b"\r\n"]
-    out.append(f"--{boundary}--\r\n".encode())
-    return b"".join(out), f"multipart/form-data; boundary={boundary}"
-
-
-def send_case(cfg, meta: dict, files: list, opener=urllib.request.urlopen, sleep=time.sleep) -> tuple:
-    """-> (outcome, plain detail).  outcome: sent / failed / uncertain.  Raises KeyRefused on 401/403."""
-    size = sum(f["path"].stat().st_size for f in files)
-    if size > MAX_PACKAGE_MB * 1024 * 1024:
-        return "failed", f"the case's files are {size // (1024 * 1024)} MB - more than {MAX_PACKAGE_MB} MB, not sent"
-    body, ctype = multipart(meta, files)
-    return send_body(cfg, body, ctype, opener, sleep, "case")
-
-
-def send_body(cfg, body: bytes, ctype: str, opener=urllib.request.urlopen, sleep=time.sleep, what="case") -> tuple:
-    """One package (a case or the map), up to TRIES times -> (outcome, plain detail).  Raises KeyRefused on 401/403."""
-    last = ""
-    for n in range(1, TRIES + 1):
-        try:
-            status, answer = post(cfg, body, ctype, opener)
-        except urllib.error.HTTPError as exc:
-            if exc.code in (401, 403):
-                raise KeyRefused(f"Mission Control refused the sign-in (HTTP {exc.code}) - check the key in setup")
-            if exc.code in (408, 429) or exc.code >= 500:
-                last = f"Mission Control was busy or had a problem (HTTP {exc.code})"
-            else:
-                return "failed", f"Mission Control refused this {what} (HTTP {exc.code})"
-        except (socket.timeout, TimeoutError):
-            return "uncertain", (f"no answer within {cfg.mission_control_timeout} s after sending - the {what} may have "
-                                 "arrived: check Mission Control before sending it again")
-        except urllib.error.URLError as exc:
-            if isinstance(getattr(exc, "reason", None), (socket.timeout, TimeoutError)):
-                return "uncertain", (f"no answer within {cfg.mission_control_timeout} s - the {what} may have arrived: "
-                                     "check Mission Control before sending it again")
-            last = "Mission Control could not be reached (network)"
-        except OSError:
-            last = "Mission Control could not be reached (connection)"
-        else:
-            if 200 <= status < 300:
-                ref = reference_of(answer)
-                return "sent", f"accepted (HTTP {status})" + (f", reference {ref}" if ref else "")
-            return "failed", f"unexpected answer from Mission Control (HTTP {status})"
-        if n < TRIES:
-            sleep(BACKOFF[min(n - 1, len(BACKOFF) - 1)])
-    return "failed", f"{last} - tried {TRIES} times"
-
-
-def save_package(out: Path, meta: dict, outcome: str = "", detail: str = "") -> Path:
-    out.mkdir(parents=True, exist_ok=True)
-    P.write_json(out / "case.json", {**meta, "outcome": outcome, "detail": detail})
-    return out
-
-
-def send_map(cfg, paths: P.Paths, opener=urllib.request.urlopen, sleep=time.sleep) -> tuple:
-    """The run's two maps (documents + relationships) in one send, before any case -> (ok, plain detail, documents
-    map or None, relationship map or None).  ok only when Mission Control accepted them (2xx) or, not connected yet,
-    when they were prepared.  Either map missing = not ok (no case is sent).  Raises KeyRefused."""
+def build_bundles(cfg, paths: P.Paths) -> dict:
+    """Every case settled: build, check and save the run's bundles -> {iid: (outcome, detail)} for the instructions
+    of this run (outcomes: prepared / held / failed / out_of_scope)."""
+    out = outbox(cfg, paths.run.name)
     status = DM.read_status(paths) or {}
     doc_map = DM.read_map(paths) if status.get("ok") else None
     rel_map = RM.read(paths) if status.get("relationships_ok") else None
-    if not doc_map:
-        return False, "the run's document map could not be made (" + (status.get("error") or "no map file") + ")", \
-            None, None
-    if not rel_map:
-        return False, ("the run's relationship map could not be made ("
-                       + (status.get("relationships_error") or "no map file") + ")"), None, None
-    out = Path(cfg.runtime_root) / OUTBOX / paths.run.name
-    out.mkdir(parents=True, exist_ok=True)
-
-    def keep(outcome, detail=""):
-        P.write_json(out / MAP_OUTBOX, {**doc_map, "outcome": outcome, "detail": detail})
-        P.write_json(out / REL_OUTBOX, {**rel_map, "outcome": outcome, "detail": detail})
-    if not cfg.mission_control_url:
-        keep("prepared")
-        return True, ("Mission Control not connected yet - the document map and relationship map were prepared and "
-                      "saved, not sent"), doc_map, rel_map
-    body, ctype = map_multipart(doc_map, rel_map)
-    try:
-        outcome, detail = send_body(cfg, body, ctype, opener, sleep, "map")
-    except KeyRefused as exc:
-        keep("failed", str(exc))
-        raise
-    keep(outcome, detail)
-    return outcome == "sent", detail, doc_map, rel_map
-
-
-def send_order(cases: list, plan_order: list, doc_map=None) -> list:
-    """THE place that decides how the cases go after the map.  Now: one case per send, in the BAM Report's order.
-    (To send related cases together later: group them here by doc_map['instructions'][id]['group'].)"""
-    rank = {iid: n for n, iid in enumerate(plan_order)}
-    return sorted(cases, key=lambda c: rank.get(c.id, len(rank)))
-
-
-def process(cfg, feed, case, opener=urllib.request.urlopen, sleep=time.sleep) -> tuple:
-    """One case end to end -> (outcome, detail).  Raises KeyRefused."""
-    row = feed.rows.get(case.id) or {}
-    handed = P.read_json(feed.paths.cases / f"{case.id}.json") or {}
-    table = (P.read_json(feed.paths.downloads / f"{case.id}.json") or {}).get("documents_table")
-    meta, files = case_package(row, handed, case.path, table, DM.related_of(getattr(feed, "doc_map", None), case.id),
-                               RM.slice_of(getattr(feed, "rel_map", None), case.id))
-    out = Path(cfg.runtime_root) / OUTBOX / feed.paths.run.name / case.id
-    if not cfg.mission_control_url:
-        save_package(out, meta, "prepared", "Mission Control not connected yet - saved, not sent")
-        return "prepared", "Mission Control not connected yet - the case was prepared and saved, not sent"
-    try:
-        outcome, detail = send_case(cfg, meta, files, opener, sleep)
-    except KeyRefused as exc:
-        save_package(out, meta, "failed", str(exc))
-        raise
-    save_package(out, meta, outcome, detail)
-    return outcome, detail
+    if not doc_map or not rel_map:
+        why = status.get("error") or status.get("relationships_error") or "no map file"
+        return {iid: ("failed", f"the run's document / relationship map could not be made ({why}) - no bundle")
+                for iid in (doc_map or {}).get("instructions") or {}}
+    groups, skipped = B.group(doc_map, in_scope(cfg))
+    results = {iid: ("out_of_scope", why) for iid, why in skipped.items()}
+    for key, iids in groups.items():
+        gid = B.group_id(paths.run.name, *key)
+        why = B.hold_reason(doc_map, iids)
+        if why:
+            for iid in iids:
+                results[iid] = ("held", f"bundle {gid} held (not sent): {why}")
+            continue
+        try:
+            bundle, notes = B.build(paths.run.name, key, iids, doc_map, rel_map, paths.cases_root, out / PREPARED)
+        except Exception as exc:                            # noqa: BLE001 - one bundle never stops the others
+            for iid in iids:
+                results[iid] = ("failed", f"bundle {gid} could not be built ({type(exc).__name__})")
+            continue
+        bad = B.problems(bundle)
+        P.write_json(out / (HELD if bad else BUNDLES) / f"{gid}.json", bundle)
+        size = len(B.body(bundle)) / (1024 * 1024)
+        issues = len(bundle["documentMap"]["fileIssues"])
+        line = (f"bundle {gid}: {len(iids)} instruction(s), {len(bundle['documents'])} document(s), {size:.1f} MB"
+                + (f", {issues} file issue(s) noted for the agents" if issues else "")
+                + (f" - {len(notes)} note(s): " + "; ".join(notes) if notes else ""))
+        for iid in iids:
+            results[iid] = (("failed", f"bundle {gid} failed its checks (saved in 'held', not sent): "
+                             + "; ".join(bad[:5])) if bad else ("prepared", line + " - send it with menu 5"))
+    return results
 
 
 # ---------------------------------------------------------------------------------------------- run --pipeline
@@ -345,113 +189,74 @@ class MissionFeed(S.PipelineFeed):
             S.say("Not ready yet:\n  - " + "\n  - ".join(problems) + "\nFix this in Edge, then press Enter again.")
 
 
-async def pipeline_async(ctx, run_dir: Path, opener=urllib.request.urlopen) -> int:
+async def pipeline_async(ctx, run_dir: Path) -> int:
     cfg, log = ctx.cfg, ctx.log
     stop = S.Stopper()
     feed = MissionFeed(run_dir, ctx, S.local_salt(ctx.rt))
-    feed.doc_map = feed.rel_map = None
     names = names_of(cfg)
     feed.names = {"part1": names["system1"], "part2": names["system2"]}
-    sending = bool(feed.plan.get("send", True))
-    if not sending:
-        feed.third = "  - Mission Control: not part of this run (nothing is sent)\n"
-    elif not cfg.mission_control_url:
-        feed.third = "  - Mission Control: NOT CONNECTED YET - each case is prepared and saved, not sent\n"
+    preparing = bool(feed.plan.get("send", True))
+    feed.third = ("  - Mission Control: each case is prepared, then packed into bundles - nothing is sent now "
+                  "(send them with menu 5)\n" if preparing else "  - Mission Control: not part of this run\n")
+    out = outbox(cfg, feed.paths.run.name)
+    CP.TEMP_DIR = str(Path(cfg.runtime_root) / "tmp")
     done = DL.DoneLog(cfg.runtime_root, "mission-control")
-    results, counts = {}, collections.Counter()
-    refused, code = "", 0
+    results, counts, polled = {}, collections.Counter(), {}
     terminal = S.StdinLines()
     relay = asyncio.ensure_future(feed.relay(log, terminal))
-    pool = concurrent.futures.ThreadPoolExecutor(max(1, int(cfg.mission_control_parallel)))
+    pool = concurrent.futures.ThreadPoolExecutor(PREPARE_CASES)
     loop = asyncio.get_running_loop()
-
-    def record(case, outcome, detail):
-        results[case.key] = (STATES[outcome], detail)
-        counts[outcome] += 1
-        log("mc-" + outcome, case.alias, note=detail)
-        row = feed.rows.get(case.id) or {}
-        try:
-            done.add("system3", case.id, outcome, row.get("account", ""), detail, feed.paths.run.name,
-                     feed.sub_of.get(case.key) or row.get("sub_worktype_csv", ""))
-        except OSError as exc:
-            log("WARNING", case.alias, note=f"the already-done log could not be written: {S.safe_exc(ctx.red, exc)}")
-
+    running = set()
     try:
         await feed.confirm_ready(terminal, log, stop)
-        queue, running = [], {}
-        map_ok, no_map, told = False, "", False       # the map goes first: no case before it was accepted
+        if preparing:
+            for d in (out / PREPARED, Path(CP.TEMP_DIR)):
+                d.mkdir(parents=True, exist_ok=True)
+        told = False
         while True:
             for case in await asyncio.to_thread(feed.poll):
-                if not sending:
+                if not preparing:
                     continue                                # System 1 / 2 only: the case stays ready in CASES_ROOT
                 if case.blocked:
                     feed.control.hold(case.id, case.blocked, "part3")
                     log("held", case.alias, note=case.blocked)
-                else:
-                    queue.append(case)
-            stopping = bool(stop.is_set or feed.stopping() or refused)
-            if queue and not map_ok and not no_map and not stopping:
-                if not feed.closed:                         # System 1 / System 2 still working on other cases
-                    if not told:
-                        told = True
-                        log("mc-waiting", note=f"{len(queue)} case(s) ready - nothing is sent until every case of the "
-                                               "run is settled; then the document map goes first")
-                else:
-                    try:
-                        map_ok, detail, feed.doc_map, feed.rel_map = await loop.run_in_executor(
-                            pool, send_map, cfg, feed.paths, opener)
-                    except KeyRefused as exc:
-                        refused, code, map_ok, detail = str(exc), 3, False, str(exc)
-                        feed.control.stop("part3", str(exc))
-                    except Exception as exc:                # noqa: BLE001 - reported, the cases are not sent
-                        map_ok, detail = False, f"could not be sent: {S.safe_exc(ctx.red, exc)}"
-                    log("mc-map", note=("document map: " + detail) if map_ok else f"document map NOT sent: {detail} - "
-                        "no case is sent this run")
-                    if map_ok:
-                        queue = send_order(queue, feed.wanted, feed.doc_map)
-                    else:
-                        no_map = "not sent - the document map did not reach Mission Control first: " + detail
-                    stopping = bool(stopping or refused)
-            if no_map:
-                for case in queue:
-                    record(case, "failed", no_map)
-                queue.clear()
-            while queue and map_ok and not stopping and len(running) < pool._max_workers:
-                case = queue.pop(0)
-                log("mission-control", case.alias, note="sending to Mission Control" if cfg.mission_control_url
-                    else "preparing the package (not connected yet)")
-                running[loop.run_in_executor(pool, process, cfg, feed, case, opener)] = case
-            if stopping:
-                reason = (refused and "not sent - " + refused) or \
-                         (stop.is_set and "run stopped by you before this case was sent") or feed.stop_reason()
-                for case in queue:
-                    results[case.key] = ("not_sent_stopped", reason)
-                queue.clear()
-            if not running:
-                if not queue and (feed.done or stopping):
-                    break
-                try:
-                    await stop.sleep(1.0)
-                except S.Stopped:
-                    pass
-                continue
-            finished, _ = await asyncio.wait(list(running), timeout=1.0, return_when=asyncio.FIRST_COMPLETED)
-            for fut in finished:
-                case = running.pop(fut)
-                try:
-                    outcome, detail = fut.result()
-                except KeyRefused as exc:
-                    if not refused:
-                        refused, code = str(exc), 3
-                        feed.control.stop("part3", str(exc))
-                        log("safe-stop", case.alias, note=f"{exc} - no further case is sent this run")
-                    record(case, "failed", str(exc))
                     continue
-                except Exception as exc:                    # noqa: BLE001 - one case never stops the others
-                    outcome, detail = "failed", f"could not be prepared or sent: {S.safe_exc(ctx.red, exc)}"
-                record(case, outcome, detail)
+                polled[case.id] = case
+                log("mission-control", case.alias, note="preparing its files for Mission Control")
+                running.add(loop.run_in_executor(pool, prepare_case, feed.paths, case.id, case.path, out / PREPARED,
+                                                 in_scope(cfg)))
+            for f in [f for f in running if f.done()]:
+                running.discard(f)
+                if f.exception():                           # the bundle build prepares that case's files again
+                    log("WARNING", note=f"a case's files could not be prepared now "
+                                        f"({type(f.exception()).__name__}) - retried when its bundle is built")
+            if preparing and polled and not feed.closed and not told:
+                told = True
+                log("mc-waiting", note="the bundles are built once every case of the run is settled")
+            if feed.done and not running:
+                break
+            await stop.sleep(1.0)
+        if preparing and polled and feed.closed and not feed.stopping():
+            log("mc-bundle", note="every case is settled - building the Mission Control bundles")
+            built = await loop.run_in_executor(pool, build_bundles, cfg, feed.paths)
+            for iid, case in polled.items():
+                outcome, detail = built.get(iid, ("failed", "not in the run's document map"))
+                results[case.key] = (STATES[outcome], detail)
+                counts[outcome] += 1
+                log("mc-" + outcome, case.alias, note=detail)
+                if outcome == "prepared":
+                    row = feed.rows.get(iid) or {}
+                    try:
+                        done.add("system3", iid, "prepared", row.get("account", ""), detail, feed.paths.run.name,
+                                 feed.sub_of.get(case.key) or row.get("sub_worktype_csv", ""))
+                    except OSError as exc:
+                        log("WARNING", case.alias, note=f"the already-done log could not be written: "
+                                                        f"{S.safe_exc(ctx.red, exc)}")
+        elif preparing:
+            for case in polled.values():
+                results[case.key] = ("not_sent_stopped", feed.stop_reason())
     except S.Stopped:
-        log("stopped", note="stopped by you: no new cases were sent")
+        log("stopped", note="stopped by you: no bundle was built")
     finally:
         relay.cancel()
         pool.shutdown(wait=True)
@@ -459,9 +264,11 @@ async def pipeline_async(ctx, run_dir: Path, opener=urllib.request.urlopen) -> i
             feed.write_results(results, types.SimpleNamespace(cases={}))
         except Exception as exc:                            # noqa: BLE001 - the daily report still lists every row
             log("WARNING", note=f"part3-results could not be written: {S.safe_exc(ctx.red, exc)}")
-        if sending:
-            S.say("\nMISSION CONTROL  " + (", ".join(f"{k}: {v}" for k, v in sorted(counts.items())) or "no case sent"))
-    return code
+        if preparing:
+            made = len(list((out / BUNDLES).glob("*.json"))) if (out / BUNDLES).is_dir() else 0
+            S.say(f"\nMISSION CONTROL  {made} bundle(s) ready to send (menu 5)  |  "
+                  + (", ".join(f"{k}: {v}" for k, v in sorted(counts.items())) or "no case prepared"))
+    return 0
 
 
 def run_command(args) -> int:
@@ -474,6 +281,218 @@ def run_command(args) -> int:
     return asyncio.run(pipeline_async(ctx, Path(args.pipeline)))
 
 
+# ---------------------------------------------------------------------------------------------- sending (menu 5)
+
+def reference_of(body: bytes) -> str:
+    """Mission Control's run ID, when its answer is JSON with an id-like field."""
+    try:
+        obj = json.loads(body.decode("utf-8", "replace"))
+    except ValueError:
+        return ""
+    if isinstance(obj, dict):
+        for k in ("runId", "run_id", "id", "workflowRunId", "reference", "jobId", "job_id", "requestId"):
+            if obj.get(k):
+                return str(obj[k])[:120]
+    return ""
+
+
+def post(cfg, body: bytes, token: str = "", opener=urllib.request.urlopen) -> tuple:
+    """One POST -> (http status, answer body).  Raises urllib errors / timeouts as they come."""
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if cfg.mission_control_auth == "key":
+        headers[cfg.mission_control_key_header.strip()] = cfg.mission_control_key
+    elif cfg.mission_control_auth == "token":
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(cfg.mission_control_url, data=body, headers=headers, method="POST")
+    with opener(req, timeout=int(cfg.mission_control_timeout)) as resp:
+        return resp.status, resp.read(65536)
+
+
+def send_body(cfg, body: bytes, token: str = "", opener=urllib.request.urlopen, sleep=time.sleep) -> tuple:
+    """One bundle, up to TRIES times -> (outcome sent / failed / uncertain, plain detail, http status, run ID).
+    Raises KeyRefused on 401/403."""
+    last, code = "", ""
+    for n in range(1, TRIES + 1):
+        try:
+            status, answer = post(cfg, body, token, opener)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                raise KeyRefused(f"Mission Control refused the sign-in (HTTP {exc.code}) - the token is wrong or "
+                                 "expired")
+            code = str(exc.code)
+            if exc.code in (408, 429) or exc.code >= 500:
+                last = f"Mission Control was busy or had a problem (HTTP {exc.code})"
+            else:
+                return "failed", f"Mission Control refused this bundle (HTTP {exc.code})", code, ""
+        except (socket.timeout, TimeoutError):
+            return "uncertain", (f"no answer within {cfg.mission_control_timeout} s after sending - the bundle may "
+                                 "have arrived: check Mission Control before sending it again"), NO_ANSWER, ""
+        except urllib.error.URLError as exc:
+            if isinstance(getattr(exc, "reason", None), (socket.timeout, TimeoutError)):
+                return "uncertain", (f"no answer within {cfg.mission_control_timeout} s - the bundle may have "
+                                     "arrived: check Mission Control before sending it again"), NO_ANSWER, ""
+            last = "Mission Control could not be reached (network)"
+        except OSError:
+            last = "Mission Control could not be reached (connection)"
+        else:
+            if 200 <= status < 300:
+                ref = reference_of(answer)
+                return "sent", f"accepted (HTTP {status})" + (f", run {ref}" if ref else ""), str(status), ref
+            return "failed", f"unexpected answer from Mission Control (HTTP {status})", str(status), ""
+        if n < TRIES:
+            sleep(BACKOFF[min(n - 1, len(BACKOFF) - 1)])
+    return "failed", f"{last} - tried {TRIES} times", code, ""
+
+
+def prepared_runs(cfg) -> list:
+    """The runs with bundles ready to send, newest first."""
+    base = Path(cfg.runtime_root) / OUTBOX
+    if not base.is_dir():
+        return []
+    return sorted((d for d in base.iterdir() if (d / BUNDLES).is_dir() and any((d / BUNDLES).glob("*.json"))),
+                  key=lambda d: d.name, reverse=True)
+
+
+def sent_log(out: Path) -> dict:
+    """groupId -> its last sent_log.csv row."""
+    try:
+        with open(out / SENT_LOG, encoding="utf-8", newline="") as fh:
+            return {r["groupId"]: r for r in csv.DictReader(fh)}
+    except FileNotFoundError:
+        return {}
+
+
+def log_send(out: Path, gid: str, run_id: str, status: str) -> None:
+    new = not (out / SENT_LOG).exists()
+    with open(out / SENT_LOG, "a", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh)
+        if new:
+            w.writerow(SENT_COLUMNS)
+        w.writerow([gid, run_id, status, P.now()])
+
+
+def already_sent(row: dict) -> bool:
+    s = str((row or {}).get("httpStatus", ""))
+    return s == NO_ANSWER or (s.isdigit() and 200 <= int(s) < 300)
+
+
+def token_of(cfg, ask=getpass.getpass) -> str:
+    """mission_control_auth = token: MC_TOKEN, else asked without echo.  Never saved, printed or logged."""
+    if cfg.mission_control_auth != "token":
+        return ""
+    token = os.environ.get("MC_TOKEN", "").strip()
+    if token:
+        print("Mission Control token: taken from MC_TOKEN.")
+    else:
+        try:
+            token = ask("Paste the Mission Control token (hidden, never saved), then Enter: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            token = ""
+    return token[7:].strip() if token.lower().startswith("bearer ") else token
+
+
+def ask_run(runs: list, ask=input) -> Path:
+    print("\nPREPARED RUNS (newest first):")
+    shown = runs[:9]
+    for n, d in enumerate(shown, 1):
+        total, sent = len(list((d / BUNDLES).glob("*.json"))), sum(already_sent(r) for r in sent_log(d).values())
+        print(f"  {n}  {d.name}   {total} bundle(s), {sent} sent already")
+    while True:
+        try:
+            answer = ask("Enter = the newest, or its number: ").strip()
+        except EOFError:
+            answer = ""
+        if not answer:
+            return shown[0]
+        if answer.isdigit() and 1 <= int(answer) <= len(shown):
+            return shown[int(answer) - 1]
+        print("  Please press Enter or type a number from the list.")
+
+
+def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=input, ask_secret=getpass.getpass) -> int:
+    cfg = S.load_config()
+    S.context(cfg)                                      # storage rules + write guard
+    problems = S.mission_control_problems(cfg)
+    if problems:
+        print("Mission Control settings - fix in 'Run.cmd setup':\n  - " + "\n  - ".join(problems))
+        return 2
+    if not cfg.mission_control_url:
+        print("Mission Control: no endpoint address yet - add it in setup (menu 6). Nothing was sent.")
+        return 2
+    runs = prepared_runs(cfg)
+    if not runs:
+        print("No prepared bundles yet - run a full run (menu 1) first.")
+        return 0
+    out = ask_run(runs, ask)
+    logged = sent_log(out)
+    files = sorted((out / BUNDLES).glob("*.json"), key=lambda f: f.stat().st_size)   # smallest first
+    todo = [f for f in files if not already_sent(logged.get(f.stem))]
+    unsure = [f.stem for f in files if (logged.get(f.stem) or {}).get("httpStatus") == NO_ANSWER]
+    print(f"\nRun {out.name}: {len(files)} bundle(s), {len(files) - len(todo)} sent already, {len(todo)} to send.")
+    for gid in unsure:
+        print(f"  UNCERTAIN earlier send, not sent again: {gid} - check Mission Control (delete its line in "
+              f"{SENT_LOG} to send it again)")
+    if not todo:
+        return 0
+    token = token_of(cfg, ask_secret)
+    if cfg.mission_control_auth == "token" and not token:
+        print("No token - nothing was sent. Set MC_TOKEN or paste the token when asked.")
+        return 2
+    warn = float(getattr(cfg, "mission_control_warn_mb", 5) or 5)
+    done = DL.DoneLog(cfg.runtime_root, "mission-control")
+    width = max(1, int(cfg.mission_control_parallel))
+    counts, refused = collections.Counter(), ""
+
+    def one(path: Path) -> tuple:
+        bundle = json.loads(path.read_text("utf-8"))
+        body = B.body(bundle)
+        mb = len(body) / (1024 * 1024)
+        note = f"  WARNING: {path.stem} is {mb:.1f} MB (over {warn:g} MB) - sent anyway" if mb > warn else ""
+        try:
+            outcome, detail, status, ref = send_body(cfg, body, token, opener, sleep)
+        except KeyRefused as exc:
+            return bundle, "refused", str(exc), "401/403", "", note
+        return bundle, outcome, detail, status, ref, note
+
+    with concurrent.futures.ThreadPoolExecutor(width) as pool:
+        for start in range(0, len(todo), width):
+            wave = todo[start:start + width]
+            for path, (bundle, outcome, detail, status, ref, note) in zip(wave, pool.map(one, wave)):
+                gid = path.stem
+                if note:
+                    print(note)
+                log_send(out, gid, ref, status)
+                counts[outcome] += 1
+                print(f"  {gid}: {outcome} - {detail}")
+                if outcome == "refused":
+                    refused = detail
+                    continue
+                for i in bundle.get("instructions") or []:
+                    iid = i.get("instructionId", "")
+                    e = (bundle.get("documentMap") or {}).get("instructions", {}).get(iid, {})
+                    try:
+                        done.add("system3", iid, outcome, e.get("client_account_number", ""), f"bundle {gid}: {detail}",
+                                 out.name, e.get("sub_worktype", ""))
+                    except OSError:
+                        print(f"  WARNING: the already-done log could not be written for {iid}")
+            if refused:
+                break
+            if start + width < len(todo):
+                sleep(PAUSE)
+    left = len(todo) - sum(counts[k] for k in ("sent", "uncertain"))
+    print("\nMISSION CONTROL  " + ", ".join(f"{k}: {v}" for k, v in sorted(counts.items())))
+    if refused:
+        print(f"STOPPED: {refused}. {left} bundle(s) not sent yet - set a fresh token (MC_TOKEN, or paste it) and "
+              "choose menu 5 again: bundles already sent are skipped.")
+    try:
+        DL.DoneLog(cfg.runtime_root, "mission-control").write_xlsx(cfg.cases_root, names_of(cfg))
+    except Exception:                                   # noqa: BLE001 - a convenience; the log itself is safe
+        pass
+    return 3 if refused else 0
+
+
+# ---------------------------------------------------------------------------------------------- check / main
+
 def check_command(args, opener=urllib.request.urlopen) -> int:
     """The settings, and (when connected) whether the endpoint answers at all - nothing is sent."""
     cfg = S.load_config()
@@ -481,8 +500,13 @@ def check_command(args, opener=urllib.request.urlopen) -> int:
     if problems:
         print("Mission Control settings - fix in 'Run.cmd setup':\n  - " + "\n  - ".join(problems))
         return 2
+    try:
+        import pypdf  # noqa: F401
+        print("Mission Control: Audit Trail text reading available (pypdf).")
+    except ImportError:
+        print("Mission Control: pypdf is not installed - each Audit Trail will be sent as a document instead of text.")
     if not cfg.mission_control_url:
-        print("Mission Control: not connected yet (no endpoint address) - cases are prepared and saved, not sent.")
+        print("Mission Control: not connected yet (no endpoint address) - bundles are prepared and saved, not sent.")
         return 0
     try:
         with opener(urllib.request.Request(cfg.mission_control_url, method="HEAD"), timeout=15) as resp:
@@ -504,14 +528,17 @@ def main(argv=None) -> int:
             pass
     ap = argparse.ArgumentParser(description="Mission Control - System 3 of the daily review.")
     sub = ap.add_subparsers(dest="command")
-    r = sub.add_parser("run", help="the daily pipeline's System 3 (started by the coordinator)")
+    r = sub.add_parser("run", help="the daily pipeline's System 3: prepare the bundles (started by the coordinator)")
     r.add_argument("--pipeline", metavar="RUN_DIR", required=True)
     r.add_argument("--detail", choices=("minimal", "full"))
+    sub.add_parser("send", help="send the bundles of a prepared run (menu 5)")
     sub.add_parser("check", help="settings + whether the endpoint answers (nothing is sent)")
     args = ap.parse_args(argv)
     try:
         if args.command == "run":
             return run_command(args)
+        if args.command == "send":
+            return send_command(args)
         if args.command == "check":
             return check_command(args)
         ap.print_help()

@@ -497,8 +497,10 @@ AZURE_OUTCOMES = {
 }
 # reviewer = mission_control
 MISSION_OUTCOMES = {
-    "mc_sent": "sent to Mission Control", "mc_prepared": "prepared - Mission Control not connected yet",
+    "mc_sent": "sent to Mission Control", "mc_prepared": "prepared in a Mission Control bundle (send with menu 5)",
     "mc_failed": "NOT sent to Mission Control - failed", "mc_uncertain": "UNCERTAIN send - check Mission Control",
+    "mc_held": "held - its Mission Control bundle is incomplete",
+    "mc_out_of_scope": "not for Mission Control (Sub Worktype not in scope)",
     "not_sent_stopped": "not sent - run stopped", "held": "held",
 }
 READY = "ready - documents and snapshot complete (not sent in this run)"
@@ -511,7 +513,7 @@ REVIEWED = ("sent - Copilot: Correct", "sent - Copilot: Incorrect", "sent - Copi
             "sent to Mission Control")
 EARLIER = ("already sent earlier", "already reviewed earlier", "already done - skipped by your choice",
            "already complete")
-CALM = (READY, WAITING, MISSION_OUTCOMES["mc_prepared"])   # expected outcomes of a partial run: nothing needs you
+CALM = (READY, WAITING, MISSION_OUTCOMES["mc_prepared"], MISSION_OUTCOMES["mc_out_of_scope"])   # expected outcomes of a partial run: nothing needs you
 
 
 def azure_result(paths: Paths, iid: str, since: str = ""):
