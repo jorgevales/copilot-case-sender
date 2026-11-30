@@ -445,6 +445,17 @@ class Trigger(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(json.dumps({"runId": f"RUN-{len(Trigger.got)}", "status": "Pending"}).encode())
 
+    def do_GET(self):                                 # results read back: the run as its trace file wraps it
+        Trigger.reads.append((self.path, self.headers.get("Authorization")))
+        status = Trigger.run_status.pop(0) if Trigger.run_status else "Completed"
+        review = {"instructions": [{"caseId": "C1", "status": "Fail", "findings": []}]}
+        run = {"id": self.path.rsplit("/", 1)[1], "status": status, "error": "agent crashed",
+               "variables": [{"key": "finalOutput", "value": json.dumps({"fileWarning": "none", "review": review})}]}
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps({"run": run, "toolCalls": []}).encode())
+
     def log_message(self, *a):
         pass
 
@@ -512,7 +523,7 @@ def whole_run(base, monkeypatch, capsys, mode, cases, extra=None, argv_extra=())
 
 @pytest.fixture
 def trigger():
-    Trigger.got, Trigger.refuse = [], 0
+    Trigger.got, Trigger.refuse, Trigger.reads, Trigger.run_status = [], 0, [], []
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Trigger)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_address[1]}/trigger"
@@ -559,6 +570,34 @@ def test_a_full_run_prepares_the_bundles_and_menu_5_sends_them(base, monkeypatch
     assert set(done) == {hexid(1), hexid(4)}
     code, out, *_ = whole_run(base, monkeypatch, capsys, "s3", cases, extra)  # everything sent: nothing again
     assert code == 0 and len(Trigger.got) == 1 and "0 to send" in out
+
+
+def test_menu_5_reads_the_results_back_and_offers_a_bundle_that_failed_in_mission_control(base, monkeypatch, capsys,
+                                                                                        trigger):
+    cases = [BH.case(hexid(1), "AB100000"), BH.case(hexid(4), "AB400000", source="Post")]
+    extra = {"mission_control_url": trigger.replace("/trigger", "/api/mission-control/integrations/teams/T-1/"
+                                                                "workflows/W-9/trigger"),
+             "mission_control_read_results": True}
+    code, out, rows, runtime, cases_root = whole_run(base, monkeypatch, capsys, "full", cases, extra,
+                                                     ["--scope", "all"])
+    assert code == 0, out
+    monkeypatch.setenv("MC_TOKEN", "TOKEN-X")
+    Trigger.run_status = ["Failed"]
+    code, out, *_ = whole_run(base, monkeypatch, capsys, "s3", cases, extra)
+    assert code == 0, out
+    assert [p for p, _ in Trigger.reads] == ["/api/mission-control/teams/T-1/workflow-runs/RUN-1"]
+    assert Trigger.reads[0][1] == "Bearer TOKEN-X" and "TOKEN-X" not in out
+    assert "FAILED in Mission Control - agent crashed" in out and "has: run, toolCalls" in out
+    code, out, *_ = whole_run(base, monkeypatch, capsys, "s3", cases, extra)   # offered again, re-sent, reviewed
+    assert code == 0, out
+    assert "failed in MC" in out and "1 to send" in out and "reviewed: Fail 1" in out and len(Trigger.got) == 2
+    assert Trigger.reads[-1][0].endswith("/RUN-2")
+    run_out = next((runtime / MC.OUTBOX).iterdir())
+    assert json.loads(next((run_out / MC.RESULTS).glob("*.json")).read_text("utf-8"))["runId"] == "RUN-2"
+    book = cases_root / f"Mission Control results {run_out.name}.xlsx"
+    assert book.exists() and b"Fail" in zipfile.ZipFile(book).read("xl/sharedStrings.xml")
+    code, out, *_ = whole_run(base, monkeypatch, capsys, "s3", cases, extra)   # all done: nothing sent or read
+    assert code == 0 and "0 to send" in out and len(Trigger.reads) == 2
 
 
 def test_systems_1_and_2_only_prepare_nothing_and_leave_the_cases_ready(base, monkeypatch, capsys, trigger):

@@ -7,7 +7,9 @@ Synthetic data only; files only under SENDER_TEST_ROOT.
 import base64
 import io
 import json
+import urllib.error
 import zipfile
+from xml.dom import minidom
 
 import pytest
 
@@ -227,3 +229,90 @@ def test_the_bundles_are_listed_biggest_first_and_only_the_chosen_ones_returned(
     out = capsys.readouterr().out
     assert out.index("G1") < out.index("G2") < out.index("G0") and "Not understood" in out
     assert MC.ask_bundles(rows, 5, lambda _: "none") == []
+
+
+
+# ---------------------------------------------------------------------------------------------- results read back
+
+URL = "https://mc.example.invalid/api/mission-control/integrations/teams/T-1/workflows/W-9/trigger"
+REVIEW = {"runStatus": "done", "groupId": "G1", "instructions": [
+    {"caseId": "C-1", "status": "Pass", "withinSla": True, "receivedDate": "2026-11-20T09:15:00",
+     "accounts": ["AB1", "AB2"], "comment": "fine", "findings": []},
+    {"caseId": "C-2", "status": "Fail", "withinSla": False, "comment": "wrong & late <sort code>",
+     "findings": [{"label": "Sort code", "expectedValue": "12-34-56", "registerValue": "65-43-21"}]}]}
+
+
+def run_with(status="Completed", **extra):
+    final = json.dumps({"fileWarning": "none", "review": json.dumps(REVIEW)})     # the review encoded twice
+    return {"id": "R-1", "status": status, "variables": [{"key": "finalOutput", "value": final}], **extra}
+
+
+def test_the_read_address_comes_from_the_trigger_address_and_never_trusts_the_run_id():
+    cfg = DU.mc_cfg(mission_control_url=URL)
+    assert MC.run_url(cfg, "079ca4e7-ab16") == ("https://mc.example.invalid/api/mission-control/teams/T-1/"
+                                                "workflow-runs/079ca4e7-ab16")
+    assert MC.run_url(cfg, "R-1/../x") == MC.run_url(cfg, "R 1") == ""
+    assert MC.run_url(DU.mc_cfg(), "R-1") == ""                                   # not the standard address
+    assert MC.S.mission_control_problems(DU.mc_cfg(mission_control_read_results=True)) != []
+    assert MC.S.mission_control_problems(DU.mc_cfg(mission_control_url=URL, mission_control_read_results=True)) == []
+
+
+def test_the_review_is_found_in_the_variable_the_end_node_or_reported_as_a_failure():
+    got = MC.result_of(run_with())
+    assert got["outcome"] == "reviewed" and got["review"] == REVIEW and got["fileWarning"] == "none"
+    end = {"nodeType": "End", "status": "Completed", "nodeLabel": "Return final file",
+           "output": "Workflow ended. Output: " + json.dumps({"fileWarning": "WARNING x", "review": REVIEW})}
+    got = MC.result_of({"status": "Completed", "variables": [], "nodeExecutions": [end]})
+    assert got["outcome"] == "reviewed" and got["fileWarning"] == "WARNING x"
+    got = MC.result_of({"status": "Completed", "variables": [{"key": "technicalFailureOutput", "value": "boom"}]})
+    assert got["outcome"] == "failed" and got["error"] == "technical failure: boom"
+    got = MC.result_of({"status": "Failed", "error": "agent crashed"})
+    assert got["outcome"] == "failed" and got["error"] == "agent crashed"
+
+
+def test_results_are_waited_for_a_fresh_token_asked_and_a_slow_run_left_for_later(base):
+    out = base / "run"
+    out.mkdir()
+    answers = {"R-1": [urllib.error.HTTPError("u", 401, "x", {}, io.BytesIO()),
+                       DU.Resp(200, json.dumps({"run": {"status": "Pending"}, "toolCalls": []}).encode()),
+                       DU.Resp(200, json.dumps({"run": run_with(), "toolCalls": []}).encode())],
+               "R-2": [DU.Resp(200, json.dumps({"status": "Pending"}).encode())] * 9}
+    seen, now = [], [0]
+
+    def opener(req, timeout):
+        seen.append((req.full_url.rsplit("/", 1)[1], req.get_header("Authorization")))
+        a = answers[req.full_url.rsplit("/", 1)[1]].pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+    def sleep(s):
+        now[0] += s
+    pending, tok = {"G1": "R-1", "G2": "R-2"}, {"v": "OLD"}
+    stopped = MC.collect(DU.mc_cfg(mission_control_url=URL), out, pending, tok, lambda _: "Bearer NEW", opener,
+                         sleep, lambda: now[0] * 40)                      # each 15 s look counts as 10 minutes
+    assert stopped == "" and pending == {"G2": "R-2"} and tok["v"] == "NEW"
+    assert ("R-1", "Bearer OLD") in seen and seen[-1][1] == "Bearer NEW"
+    saved = json.loads((out / MC.RESULTS / "G1.json").read_text("utf-8"))
+    assert saved["runId"] == "R-1" and saved["outcome"] == "reviewed" and saved["run"]["id"] == "R-1"
+    assert MC.collect(DU.mc_cfg(mission_control_url=URL), out, {"G3": "R-3"}, {"v": "T"}, lambda _: "",
+                      lambda req, timeout: (_ for _ in ()).throw(urllib.error.HTTPError("u", 403, "x", {}, None)),
+                      sleep, lambda: 0) != ""                              # no fresh token: stops
+
+
+def test_the_results_workbook_is_a_clean_aptos_table_with_what_needs_a_person_first():
+    entries = [{"groupId": "G1", "clientId": "C1", "subWorktype": "Change of Address", "instructionIds": ["i1", "i2"],
+                **MC.result_of(run_with())},
+               {"groupId": "G2", "clientId": "C2", "subWorktype": "Change of Mandate", "instructionIds": ["i3"],
+                "outcome": "failed", "error": "agent crashed"}]
+    z = zipfile.ZipFile(io.BytesIO(MC.RW.build(entries)))
+    for name in z.namelist():                                             # every part is well-formed XML
+        minidom.parseString(z.read(name))
+    styles, strings = z.read("xl/styles.xml").decode(), z.read("xl/sharedStrings.xml").decode()
+    assert 'val="Aptos"' in styles and "Calibri" not in styles and 'sz val="11"' in styles
+    table = z.read("xl/tables/table1.xml").decode()
+    assert 'name="Review"' in table and 'ref="A1:P4"' in table and "TableStyleMedium2" in table
+    assert '<tableColumn id="1" name="Status"/>' in table
+    assert z.read("xl/tables/table2.xml").decode().count("<tableColumn ") == len(MC.RW.FINDINGS)
+    assert strings.index(">Fail<") < strings.index(">MC failed<") < strings.index(">Pass<")
+    assert "wrong &amp; late &lt;sort code&gt;" in strings and "65-43-21" in strings and "agent crashed" in strings

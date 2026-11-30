@@ -41,7 +41,14 @@ Part 3 is the rewrite ("2") of the older "Automatic daily statics review" runner
   `<run>\held`); menu 5 (`mission_control.py send`, `run_pipeline.run_mission_send`) lists a picked run's unsent
   bundles biggest first (MB as sent, docs, instructions), the user picks (`pick`: all / 1,3,5-8 / first N / last N /
   not ... / under|over MB / none) + confirms, token asked AFTER the pick; chosen ones go smallest first, 2 at once, warn >5 MB, `{"triggerInput": json}` + Bearer from MC_TOKEN or a hidden
-  prompt (never saved); 401/403 = stop, rerun resumes via `sent_log.csv`; timeout = uncertain, never auto-resent.
+  prompt (never saved); 401/403 = a fresh hidden token is asked and it goes on (Enter = stop; rerun resumes via
+  `sent_log.csv`); timeout = uncertain, never auto-resent.  `mission_control_read_results` (default False until its use
+  by scripts is approved): GET `.../teams/<team>/workflow-runs/<runId>` (team from the trigger path,
+  `S.RUNS_PATH`; runId must match `SAFE_ID`), one look at earlier runs, send, then poll every 15 s, max 15 min each,
+  Ctrl+C safe; finalOutput var (parsed up to twice) else the "Return final file" End node; Failed / technical failure
+  = failed in MC -> offered again in menu 5; saved `<run>\results\<gid>.json` + `results_workbook.py` ->
+  `CASES_ROOT\Mission Control results <run>.xlsx` (stdlib, Aptos 11, real tables Review + Findings, sorted Fail
+  first). Verdicts never go in the done log.  `keyboard()` guards getpass (Windows NUL claims to be a tty).
   Already-done "1 = skip" expands to the whole bundle (`same_bundle`, BAM Sub Worktype as stand-in). Optional
   packages `OPTIONAL_REQUIREMENTS` (pypdf, pillow) installed by `ensure_dependencies`; failure = warning only.
   Not done: results read-back, real-data approval (B1), long-lived credentials. No Sub Worktype guidance file is

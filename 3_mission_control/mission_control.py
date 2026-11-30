@@ -10,16 +10,20 @@ trigger.  Agreed with the user 2026-11-30:
                                RUNTIME_ROOT\\mission-control\\<run>\\held\\<groupId>.json      failed a check (not sent)
                              It is also the run's console when System 3 is not in the run (menu 2-4): it then only shows
                              the progress and the sign-in step (plan 'send' = false).
-  send                       menu 5: pick a prepared run (Enter = the newest), its bundles go smallest first,
-                             `mission_control_parallel` at a time with a short pause.  Bundles already sent (or with an
-                             uncertain send) in that run's sent_log.csv are skipped, so a run stopped by an expired token
-                             resumes where it stopped.
+  send                       menu 5: pick a prepared run (Enter = the newest), its unsent bundles are listed biggest
+                             first, you choose which (`pick`), they go smallest first, `mission_control_parallel` at a
+                             time with a short pause.  Bundles already sent (or with an uncertain send) in that run's
+                             sent_log.csv are skipped, so a stopped run resumes where it stopped.
+                             With mission_control_read_results (off until approved) it then waits for each review's
+                             final answer (GET .../teams/<team>/workflow-runs/<runId>; results/<groupId>.json + the
+                             CASES_ROOT workbook 'Mission Control results <run>.xlsx'); a bundle that FAILED in Mission
+                             Control is offered again.
   check                      the settings, and whether the endpoint answers at all (nothing is sent)
 
 The send:  POST <mission_control_url>   Content-Type: application/json
            Authorization: Bearer <token>   (mission_control_auth = token: MC_TOKEN, else asked hidden; never saved)
            body {"triggerInput": "<the bundle as ONE JSON string>"}  ->  202 {"runId": ...} (the review is asynchronous)
-  401/403 = stop (a fresh token, then menu 5 again); timeout = uncertain (never re-sent by itself); 5xx/429 retried 3x;
+  401/403 = a fresh token is asked (hidden) and the sending goes on; Enter = stop; timeout = uncertain (never re-sent by itself); 5xx/429 retried 3x;
   other 4xx = failed, the next bundle goes.  sent_log.csv keeps groupId, runId, httpStatus, sentAt (IDs only).
 Nothing here reads the Sub Worktype instructions files: Mission Control's agents already have them.
 """
@@ -33,11 +37,13 @@ import csv
 import getpass
 import json
 import os
+import re
 import socket
 import sys
 import time
 import types
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -54,6 +60,7 @@ from shared import document_map as DM               # noqa: E402
 from shared import relationship_map as RM           # noqa: E402
 import bundles as B                                 # noqa: E402
 import ccla_prepare_documents as CP                 # noqa: E402
+import results_workbook as RW                       # noqa: E402
 
 OUTBOX = "mission-control"                          # RUNTIME_ROOT\mission-control\<run>\...
 PREPARED, BUNDLES, HELD, SENT_LOG = "prepared", "bundles", "held", "sent_log.csv"
@@ -65,6 +72,12 @@ PAUSE = 3                                           # seconds between two waves 
 PREPARE_CASES = 2                                   # cases prepared at the same time (each with CP.WORKERS files)
 EXTRA_PHASES = {"mission-control", "mc-prepared", "mc-held", "mc-failed", "mc-out_of_scope", "mc-bundle", "safe-stop",
                 "mc-waiting"}
+RESULTS = "results"                                 # RUNTIME_ROOT\mission-control\<run>\results\<groupId>.json
+POLL = 15                                           # seconds between two looks at the running reviews
+MAX_WAIT = 15 * 60                                  # a run still not finished after this is left for a later menu 5
+FINAL = ("completed", "failed", "cancelled", "canceled")
+SAFE_ID = re.compile(r"[A-Za-z0-9-]{1,80}")
+READ_LIMIT = 64 * 1024 * 1024
 STATES = {"prepared": "mc_prepared", "held": "mc_held", "failed": "mc_failed", "out_of_scope": "mc_out_of_scope"}
 
 
@@ -296,13 +309,18 @@ def reference_of(body: bytes) -> str:
     return ""
 
 
-def post(cfg, body: bytes, token: str = "", opener=urllib.request.urlopen) -> tuple:
-    """One POST -> (http status, answer body).  Raises urllib errors / timeouts as they come."""
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+def headers_of(cfg, token: str = "") -> dict:
+    headers = {"Accept": "application/json"}
     if cfg.mission_control_auth == "key":
         headers[cfg.mission_control_key_header.strip()] = cfg.mission_control_key
     elif cfg.mission_control_auth == "token":
         headers["Authorization"] = "Bearer " + token
+    return headers
+
+
+def post(cfg, body: bytes, token: str = "", opener=urllib.request.urlopen) -> tuple:
+    """One POST -> (http status, answer body).  Raises urllib errors / timeouts as they come."""
+    headers = {**headers_of(cfg, token), "Content-Type": "application/json"}
     req = urllib.request.Request(cfg.mission_control_url, data=body, headers=headers, method="POST")
     with opener(req, timeout=int(cfg.mission_control_timeout)) as resp:
         return resp.status, resp.read(65536)
@@ -383,11 +401,43 @@ def token_of(cfg, ask=getpass.getpass) -> str:
     token = os.environ.get("MC_TOKEN", "").strip()
     if token:
         print("Mission Control token: taken from MC_TOKEN.")
-    else:
-        try:
-            token = ask("Paste the Mission Control token (hidden, never saved), then Enter: ").strip()
-        except (EOFError, KeyboardInterrupt):
-            token = ""
+        return bare(token)
+    return secret(ask, "Paste the Mission Control token (hidden, never saved), then Enter: ")
+
+
+def fresh_token(cfg, ask=getpass.getpass) -> str:
+    """After a 401/403 (the token lasts about 5 minutes): a new one, asked without echo; "" = stop."""
+    if cfg.mission_control_auth != "token":
+        return ""
+    return secret(ask, "Mission Control refused the token (expired?). Paste a fresh one (hidden), or Enter to stop: ")
+
+
+def secret(ask, prompt: str) -> str:
+    if ask is getpass.getpass and not keyboard():           # no keyboard: getpass would wait on the console
+        return ""
+    try:
+        return bare(ask(prompt))
+    except (EOFError, KeyboardInterrupt):
+        return ""
+
+
+def keyboard() -> bool:
+    """True when stdin is a real console (on Windows the NUL device also claims to be a terminal)."""
+    try:
+        if not sys.stdin or not sys.stdin.isatty():
+            return False
+        if os.name != "nt":
+            return True
+        import ctypes
+        import msvcrt
+        mode = ctypes.c_ulong()
+        return bool(ctypes.windll.kernel32.GetConsoleMode(msvcrt.get_osfhandle(sys.stdin.fileno()), ctypes.byref(mode)))
+    except Exception:                                   # noqa: BLE001 - unsure = no keyboard (never hang)
+        return False
+
+
+def bare(token: str) -> str:
+    token = str(token or "").strip()
     return token[7:].strip() if token.lower().startswith("bearer ") else token
 
 
@@ -461,12 +511,12 @@ def pick(text: str, sizes: list):
     return [i for i in range(n) if (i in chosen) != leave_out]
 
 
-def ask_bundles(rows: list, warn: float, ask=input) -> list:
+def ask_bundles(rows: list, warn: float, ask=input, marks=None) -> list:
     """Shows the bundles biggest first (size, documents, instructions) and returns the paths chosen."""
     print("\nBUNDLES TO SEND (biggest first):")
     print(f"  {'#':>3}  {'size':>8}  {'docs':>5}  {'instr':>5}  bundle")
     for n, (f, mb, docs, ins) in enumerate(rows, 1):
-        flag = f"   over {warn:g} MB" if mb > warn else ""
+        flag = (f"   over {warn:g} MB" if mb > warn else "") + (f"   {marks[f]}" if f in (marks or {}) else "")
         print(f"  {n:>3}  {mb:>5.2f} MB  {docs:>5}  {ins:>5}  {f.stem}{flag}")
     print(f"  total {sum(r[1] for r in rows):.2f} MB in {len(rows)} bundle(s)")
     while True:
@@ -488,7 +538,8 @@ def ask_bundles(rows: list, warn: float, ask=input) -> list:
             return [rows[i][0] for i in chosen]
 
 
-def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=input, ask_secret=getpass.getpass) -> int:
+def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=input, ask_secret=getpass.getpass,
+                 clock=time.monotonic) -> int:
     cfg = S.load_config()
     S.context(cfg)                                      # storage rules + write guard
     problems = S.mission_control_problems(cfg)
@@ -504,28 +555,61 @@ def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=inpu
         return 0
     out = ask_run(runs, ask)
     logged = sent_log(out)
+    read = getattr(cfg, "mission_control_read_results", False) is True
+    results = load_results(out) if read else {}
+    mc_failed = {g for g, r in results.items() if r.get("outcome") == "failed"
+                 and r.get("runId") == (logged.get(g) or {}).get("runId")}
     files = sorted((out / BUNDLES).glob("*.json"), key=lambda f: f.stat().st_size)   # smallest first
-    todo = [f for f in files if not already_sent(logged.get(f.stem))]
+    todo = [f for f in files if not already_sent(logged.get(f.stem)) or f.stem in mc_failed]
+    pending = {g: r["runId"] for g, r in logged.items() if read and already_sent(r) and r.get("runId")
+               and (results.get(g) or {}).get("runId") != r["runId"]}
     unsure = [f.stem for f in files if (logged.get(f.stem) or {}).get("httpStatus") == NO_ANSWER]
-    print(f"\nRun {out.name}: {len(files)} bundle(s), {len(files) - len(todo)} sent already, {len(todo)} to send.")
+    print(f"\nRun {out.name}: {len(files)} bundle(s), {len(files) - len(todo)} sent already, {len(todo)} to send."
+          + (f"  {len(pending)} result(s) to collect." if pending else ""))
     for gid in unsure:
         print(f"  UNCERTAIN earlier send, not sent again: {gid} - check Mission Control (delete its line in "
               f"{SENT_LOG} to send it again)")
-    if not todo:
+    if not todo and not pending:
         return 0
     warn = float(getattr(cfg, "mission_control_warn_mb", 5) or 5)
-    chosen = set(ask_bundles(bundle_rows(todo), warn, ask))
+    marks = {f: "failed in MC" for f in todo if f.stem in mc_failed}
+    chosen = set(ask_bundles(bundle_rows(todo), warn, ask, marks) if todo else ())
     todo = [f for f in todo if f in chosen]                # still smallest first
-    if not todo:
+    if not todo and not pending:
         print("Nothing chosen - nothing was sent.")
         return 0
     token = token_of(cfg, ask_secret)                      # asked after the choice: the token lasts about 5 minutes
     if cfg.mission_control_auth == "token" and not token:
         print("No token - nothing was sent. Set MC_TOKEN or paste the token when asked.")
         return 2
+    tok, stopped = {"v": token}, ""
+    if pending:                                         # earlier sends: one look each before sending more
+        print(f"\nCollecting {len(pending)} earlier result(s)...")
+        stopped = collect(cfg, out, pending, tok, ask_secret, opener, sleep, clock, once=True)
+    if todo and not stopped:
+        stopped = send_bundles(cfg, out, todo, tok, warn, ask_secret, opener, sleep, pending if read else None)
+    if read and pending and not stopped:
+        stopped = collect(cfg, out, pending, tok, ask_secret, opener, sleep, clock)
+    if stopped:
+        print(f"STOPPED: {stopped}. Set a fresh token (MC_TOKEN, or paste it) and choose menu 5 again: bundles "
+              "already sent are skipped" + (", results not read yet are collected." if read else "."))
+    if read:
+        path = RW.save(cfg.cases_root, out.name, result_entries(out, pending))
+        print(f"Results workbook: {path}" if path else "WARNING: the results workbook could not be written "
+              f"(the results are kept in {out / RESULTS}).")
+    try:
+        DL.DoneLog(cfg.runtime_root, "mission-control").write_xlsx(cfg.cases_root, names_of(cfg))
+    except Exception:                                   # noqa: BLE001 - a convenience; the log itself is safe
+        pass
+    return 3 if stopped else 0
+
+
+def send_bundles(cfg, out: Path, todo: list, tok: dict, warn: float, ask_secret, opener, sleep, pending) -> str:
+    """Sends `todo` in waves.  A refused token -> a fresh one is asked and the refused bundles go again.  Each sent
+    bundle's runId goes into `pending` (when results are read).  -> "" or why the sending stopped."""
     done = DL.DoneLog(cfg.runtime_root, "mission-control")
     width = max(1, int(cfg.mission_control_parallel))
-    counts, refused = collections.Counter(), ""
+    counts, stopped, queue = collections.Counter(), "", list(todo)
 
     def one(path: Path) -> tuple:
         bundle = json.loads(path.read_text("utf-8"))
@@ -533,24 +617,27 @@ def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=inpu
         mb = len(body) / (1024 * 1024)
         note = f"  WARNING: {path.stem} is {mb:.1f} MB (over {warn:g} MB) - sent anyway" if mb > warn else ""
         try:
-            outcome, detail, status, ref = send_body(cfg, body, token, opener, sleep)
+            outcome, detail, status, ref = send_body(cfg, body, tok["v"], opener, sleep)
         except KeyRefused as exc:
             return bundle, "refused", str(exc), "401/403", "", note
         return bundle, outcome, detail, status, ref, note
 
     with concurrent.futures.ThreadPoolExecutor(width) as pool:
-        for start in range(0, len(todo), width):
-            wave = todo[start:start + width]
+        while queue:
+            wave, queue = queue[:width], queue[width:]
+            again = []
             for path, (bundle, outcome, detail, status, ref, note) in zip(wave, pool.map(one, wave)):
                 gid = path.stem
                 if note:
                     print(note)
                 log_send(out, gid, ref, status)
-                counts[outcome] += 1
                 print(f"  {gid}: {outcome} - {detail}")
                 if outcome == "refused":
-                    refused = detail
+                    again.append(path)
                     continue
+                counts[outcome] += 1
+                if outcome == "sent" and ref and pending is not None:
+                    pending[gid] = ref
                 for i in bundle.get("instructions") or []:
                     iid = i.get("instructionId", "")
                     e = (bundle.get("documentMap") or {}).get("instructions", {}).get(iid, {})
@@ -559,20 +646,175 @@ def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=inpu
                                  out.name, e.get("sub_worktype", ""))
                     except OSError:
                         print(f"  WARNING: the already-done log could not be written for {iid}")
-            if refused:
-                break
-            if start + width < len(todo):
+            if again:
+                fresh = fresh_token(cfg, ask_secret)
+                if not fresh:
+                    counts["refused"] += len(again)
+                    stopped = f"Mission Control refused the token - {len(again) + len(queue)} bundle(s) not sent yet"
+                    break
+                tok["v"], queue = fresh, again + queue
+            elif queue:
                 sleep(PAUSE)
-    left = len(todo) - sum(counts[k] for k in ("sent", "uncertain"))
     print("\nMISSION CONTROL  " + ", ".join(f"{k}: {v}" for k, v in sorted(counts.items())))
-    if refused:
-        print(f"STOPPED: {refused}. {left} bundle(s) not sent yet - set a fresh token (MC_TOKEN, or paste it) and "
-              "choose menu 5 again: bundles already sent are skipped.")
+    return stopped
+
+
+# ---------------------------------------------------------------------------------------------- results (menu 5)
+# GET <server>/api/mission-control/teams/<team>/workflow-runs/<runId>: the team from the trigger address, same token.
+# Only with mission_control_read_results (off until its use by scripts is approved).  The answer holds customer data:
+# kept only in RUNTIME_ROOT\mission-control\<run>\results\<groupId>.json and the results workbook in CASES_ROOT.
+
+def run_url(cfg, run_id: str) -> str:
+    u = urllib.parse.urlsplit(cfg.mission_control_url)
+    m = S.RUNS_PATH.search(u.path)
+    if not m or not SAFE_ID.fullmatch(str(run_id)):     # the runId comes from the server: never trusted in a URL
+        return ""
+    return urllib.parse.urlunsplit((u.scheme, u.netloc,
+                                    f"{u.path[:m.start()]}/teams/{m.group(1)}/workflow-runs/{run_id}", "", ""))
+
+
+def get_run(cfg, run_id: str, token: str, opener=urllib.request.urlopen) -> tuple:
+    """-> (http status, parsed answer or None).  Raises KeyRefused on 401/403, urllib/OS errors as they come."""
+    url = run_url(cfg, run_id)
+    if not url:
+        return 404, None
+    req = urllib.request.Request(url, headers=headers_of(cfg, token), method="GET")
     try:
-        DL.DoneLog(cfg.runtime_root, "mission-control").write_xlsx(cfg.cases_root, names_of(cfg))
-    except Exception:                                   # noqa: BLE001 - a convenience; the log itself is safe
-        pass
-    return 3 if refused else 0
+        with opener(req, timeout=int(cfg.mission_control_timeout)) as resp:
+            return resp.status, json.loads(resp.read(READ_LIMIT).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise KeyRefused(f"Mission Control refused the sign-in (HTTP {exc.code})")
+        return exc.code, None
+
+
+def parsed(value, times: int = 2):
+    """JSON kept as text (once or twice) -> the object; anything else as it is."""
+    for _ in range(times):
+        if not isinstance(value, str):
+            break
+        try:
+            value = json.loads(value)
+        except ValueError:
+            break
+    return value
+
+
+def result_of(run: dict) -> dict:
+    """A finished run -> {outcome reviewed / failed, runStatus, fileWarning, review, error}."""
+    status = str(run.get("status") or "")
+    variables = {v.get("key"): v.get("value") for v in run.get("variables") or [] if isinstance(v, dict)}
+    failed = {"outcome": "failed", "runStatus": status, "fileWarning": "", "review": None}
+    if status.lower() != "completed":
+        return {**failed, "error": str(run.get("error") or f"run {status}")[:2000]}
+    final = variables.get("finalOutput")
+    if not final:                                       # fallback: the 'Return final file' End node's text
+        for node in run.get("nodeExecutions") or []:
+            if (isinstance(node, dict) and node.get("nodeType") == "End" and str(node.get("status")).lower() ==
+                    "completed" and "return final file" in str(node.get("nodeLabel", "")).lower()):
+                final = str(node.get("output") or "").split("Output:", 1)[-1].strip()
+    final = parsed(final)
+    review = parsed(final.get("review")) if isinstance(final, dict) else None
+    if isinstance(review, dict):
+        return {"outcome": "reviewed", "runStatus": status, "fileWarning": str(final.get("fileWarning") or "none"),
+                "review": review, "error": ""}
+    tech = variables.get("technicalFailureOutput")
+    return {**failed, "error": ("technical failure: " + str(tech)[:2000]) if tech else "finished without a result"}
+
+
+def load_results(out: Path) -> dict:
+    found = {}
+    for f in (out / RESULTS).glob("*.json"):
+        try:
+            found[f.stem] = json.loads(f.read_text("utf-8"))
+        except (OSError, ValueError):
+            pass
+    return found
+
+
+def save_result(out: Path, gid: str, run_id: str, result: dict, run: dict) -> None:
+    (out / RESULTS).mkdir(exist_ok=True)
+    tmp = out / RESULTS / f".{gid}.tmp"
+    tmp.write_text(json.dumps({"groupId": gid, "runId": run_id, "collectedAt": P.now(), **result, "run": run},
+                              ensure_ascii=False, indent=1), "utf-8")
+    os.replace(tmp, out / RESULTS / f"{gid}.json")
+
+
+def collect(cfg, out: Path, pending: dict, tok: dict, ask_secret, opener, sleep, clock, once: bool = False) -> str:
+    """Reads each pending run (groupId -> runId) every POLL s until it is finished, saves it and takes it out of
+    `pending`.  Still running after MAX_WAIT, or Ctrl+C -> left in `pending` (collected by a later menu 5).
+    once = one look each, no waiting.  -> "" or why it stopped (the token was refused and no fresh one given)."""
+    if not once:
+        print(f"\nWaiting for {len(pending)} Mission Control result(s) - checked every {POLL} s, about a minute each. "
+              "Ctrl+C stops waiting (they are collected by a later menu 5).")
+    start, misses, gave_up, shown = {g: clock() for g in pending}, collections.Counter(), set(), False
+    try:
+        while set(pending) - gave_up:
+            for gid, run_id in list(pending.items()):
+                if gid in gave_up:
+                    continue
+                try:
+                    code, answer = get_run(cfg, run_id, tok["v"], opener)
+                except KeyRefused:
+                    fresh = fresh_token(cfg, ask_secret)
+                    if not fresh:
+                        return "Mission Control refused the token while reading results"
+                    tok["v"] = fresh
+                    continue
+                except (urllib.error.URLError, OSError, ValueError):
+                    code, answer = 0, None
+                if code == 404:
+                    misses[gid] += 1
+                    if misses[gid] >= 3:
+                        print(f"  {gid}: run {run_id} not found (HTTP 404) - not read")
+                        del pending[gid]
+                    continue
+                run = answer.get("run") if isinstance(answer, dict) and isinstance(answer.get("run"), dict) else answer
+                if code == 200 and isinstance(run, dict):
+                    if not shown:                       # the shape is not verified yet: its keys only, never data
+                        shown = True
+                        print(f"  (Mission Control's answer has: {', '.join(sorted(map(str, answer)))})")
+                    if str(run.get("status", "")).lower() in FINAL:
+                        result = result_of(run)
+                        save_result(out, gid, run_id, result, run)
+                        del pending[gid]
+                        print(f"  {gid}: {verdict_line(result)}")
+                        continue
+                if not once and clock() - start.get(gid, clock()) > MAX_WAIT:
+                    print(f"  {gid}: still running after {MAX_WAIT // 60} minutes - collected by a later menu 5")
+                    gave_up.add(gid)
+            if once or not set(pending) - gave_up:
+                break
+            sleep(POLL)
+    except KeyboardInterrupt:
+        print("\nStopped waiting - the results not read yet are collected by a later menu 5.")
+    return ""
+
+
+def verdict_line(result: dict) -> str:
+    if result["outcome"] != "reviewed":
+        return f"FAILED in Mission Control - {result['error'][:200]} (menu 5 offers it again)"
+    n = collections.Counter(str(i.get("status", "?")) for i in result["review"].get("instructions") or []
+                            if isinstance(i, dict))
+    return "reviewed: " + (", ".join(f"{k} {v}" for k, v in sorted(n.items())) or "no instruction listed")
+
+
+def result_entries(out: Path, pending: dict) -> list:
+    """The results workbook's rows: each bundle with a result of its latest send, or still running."""
+    logged, results, entries = sent_log(out), load_results(out), []
+    for f in sorted((out / BUNDLES).glob("*.json")):
+        gid, run_id = f.stem, (logged.get(f.stem) or {}).get("runId")
+        r = results.get(gid) if (results.get(gid) or {}).get("runId") == run_id else None
+        if not r and gid not in pending:
+            continue
+        try:
+            b = json.loads(f.read_text("utf-8"))
+        except (OSError, ValueError):
+            b = {}
+        entries.append({"groupId": gid, "clientId": b.get("clientId", ""), "subWorktype": b.get("subWorktype", ""),
+                        "instructionIds": [i.get("instructionId", "") for i in b.get("instructions") or []],
+                        **(r or {"outcome": "running", "error": "still running in Mission Control"})})
+    return entries
 
 
 # ---------------------------------------------------------------------------------------------- check / main
@@ -589,6 +831,8 @@ def check_command(args, opener=urllib.request.urlopen) -> int:
         print("Mission Control: Audit Trail text reading available (pypdf).")
     except ImportError:
         print("Mission Control: pypdf is not installed - each Audit Trail will be sent as a document instead of text.")
+    print("Mission Control: results are " + ("read back after sending." if cfg.mission_control_read_results is True
+                                               else "not read back (setting off until its use is approved)."))
     if not cfg.mission_control_url:
         print("Mission Control: not connected yet (no endpoint address) - bundles are prepared and saved, not sent.")
         return 0

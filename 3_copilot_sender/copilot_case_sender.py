@@ -404,6 +404,7 @@ DEFAULTS = {
     "mission_control_timeout": 120,   # seconds to wait for Mission Control to accept one bundle
     "mission_control_parallel": 2,    # bundles sent at the same time (menu 5)
     "mission_control_warn_mb": 5,     # a bundle bigger than this is warned about (still sent; the real limit is unknown)
+    "mission_control_read_results": False,   # menu 5 reads each run's final answer back (off until its use is approved)
     # Sub Worktypes packed into Mission Control bundles (System 1's labels, compared loosely); others are not sent
     "mission_control_in_scope": ["Change of Signature", "Change of Correspondent", "Change of Mandate",
                                  "Change of Bank Details", "Change of Address"],
@@ -528,6 +529,9 @@ def ask_mission_control(cur: dict) -> None:
     scope = ask_text("  Sub Worktypes sent to Mission Control (comma-separated)",
                      ", ".join(cur.get("mission_control_in_scope") or DEFAULTS["mission_control_in_scope"]))
     cur["mission_control_in_scope"] = [s.strip() for s in scope.split(",") if s.strip()]
+    read = ask_text("  Read each review's result back after sending (yes/no; only once its use is approved)",
+                    "yes" if cur.get("mission_control_read_results") else "no").strip().lower()
+    cur["mission_control_read_results"] = read in ("y", "yes")
     if cur["mission_control_auth"] == "key":
         cur["mission_control_key_header"] = ask_text("  Name of the header that carries the key",
                                                      cur.get("mission_control_key_header") or "api-key")
@@ -535,6 +539,9 @@ def ask_mission_control(cur: dict) -> None:
     else:                                         # no key kept on disk when it is not used
         cur["mission_control_key"] = ""
     print(f"  Key: {'set' if cur.get('mission_control_key') else 'not set'}")
+
+
+RUNS_PATH = re.compile(r"/integrations/teams/([A-Za-z0-9-]+)/workflows/[A-Za-z0-9-]+/trigger/?$")
 
 
 def mission_control_problems(cfg) -> list:
@@ -560,6 +567,11 @@ def mission_control_problems(cfg) -> list:
     scope = getattr(cfg, "mission_control_in_scope", None)
     if not isinstance(scope, list) or not scope or not all(isinstance(s, str) and s.strip() for s in scope):
         out.append("mission_control_in_scope must be a list of Sub Worktype names")
+    if not isinstance(getattr(cfg, "mission_control_read_results", False), bool):
+        out.append("mission_control_read_results must be true or false")
+    elif cfg.mission_control_read_results and url and not RUNS_PATH.search(urlparse(url).path):
+        out.append("mission_control_read_results needs the workflow's standard trigger address "
+                   "(.../integrations/teams/<team>/workflows/<workflow>/trigger)")
     mb = getattr(cfg, "mission_control_warn_mb", 5)
     if isinstance(mb, bool) or not isinstance(mb, (int, float)) or mb <= 0:
         out.append("mission_control_warn_mb must be a number above 0")

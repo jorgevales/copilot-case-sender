@@ -8,6 +8,7 @@
 |---|---|
 | `mission_control.py` | `run --pipeline` (menu 1: prepares, never sends), `send` (menu 5), `check` (menu 7) |
 | `bundles.py` | Groups the instructions, builds each bundle, checks it before it may be sent |
+| `results_workbook.py` | `Mission Control results <run>.xlsx` from the results read back |
 | `ccla_prepare_documents.py` | Turns each case file into the entries the workflow expects (also usable on its own: `python ccla_prepare_documents.py <file> ...`) |
 
 ## The two steps
@@ -38,8 +39,29 @@
      real limit is not known yet.
    - **The token** (`mission_control_auth = token`, the default) is taken from `MC_TOKEN` if it is set, else you
      paste it when asked. It is hidden, never saved, never printed. A pasted `Bearer ` prefix is removed.
-   - **HTTP 401/403** (token wrong or expired, which happens after about 5 minutes) **stops** the sending. Set a fresh
-     token and choose menu 5 again: bundles already sent are skipped.
+   - **HTTP 401/403** (token wrong or expired, which happens after about 5 minutes): you are asked for a fresh token
+     (hidden) and the sending, or the reading of results, goes on where it stopped. Enter with no token stops; choose
+     menu 5 again later: bundles already sent are skipped, results not read yet are collected.
+3. **Results (setting `mission_control_read_results`, off by default).** Turn it on in setup only once the use of
+   the read address by scripts is approved. Menu 5 then also brings each review's final answer back:
+   - first one look at the runs sent earlier without a result, then the sending, then every 15 s a look at each sent
+     run until it is `Completed` / `Failed` / `Cancelled` (about a minute each). A run still going after 15 minutes,
+     or when you press Ctrl+C, is collected by a later menu 5. Three "not found" answers (404) in a row: given up.
+   - the address: `GET .../api/mission-control/teams/<team>/workflow-runs/<runId>`, the server and team taken from the
+     trigger address (it must be the standard `.../integrations/teams/<team>/workflows/<workflow>/trigger`), the same
+     token. The first answer's top-level keys (never data) are shown, because the shape is not verified yet.
+   - the review: the `finalOutput` variable, else the `Return final file` End node's text. A run that `Failed`, or
+     that took the technical-failure route, is **failed in MC**: menu 5 lists it again (marked) so you can re-send it.
+   - saved: `RUNTIME_ROOT\mission-control\<run>\results\<groupId>.json` (the review and the whole run) and
+     **`CASES_ROOT\Mission Control results <run>.xlsx`**, rewritten at the end of every menu 5 (open in Excel -> a
+     time-stamped copy beside it). Aptos 11, two Excel tables:
+     - **Review**: one row per instruction, those that need a person first (Fail, MC failed, Review, Still running,
+       Pass): status coloured, case, client, work type, accounts, received / completed, within SLA (No in red),
+       processor, authoriser, comment, number of findings, challenger note, file check (a warning in amber: someone
+       must read that file by hand), date checked, bundle.
+     - **Findings**: one row per finding: case, status, finding, expected value, register value, client, work type.
+   - Customer data: it stays on the approved storage; never committed or uploaded. The already-done log still only
+     says "sent".
 
 ## Which instructions go together
 
@@ -102,7 +124,7 @@ Authorization: Bearer <token>
 {"triggerInput": "<the bundle as ONE JSON string>"}      ->  202 {"runId": ..., "status": "Pending"}
 ```
 
-The review is asynchronous: no result comes back here. `RUNTIME_ROOT\mission-control\<run>\sent_log.csv` keeps
+The review is asynchronous: its result is read back later only with `mission_control_read_results` (step 3). `RUNTIME_ROOT\mission-control\<run>\sent_log.csv` keeps
 `groupId, runId, httpStatus, sentAt` (IDs only). Every instruction of a sent bundle goes in the already-done log.
 
 | Outcome | Meaning |
@@ -110,7 +132,7 @@ The review is asynchronous: no result comes back here. `RUNTIME_ROOT\mission-con
 | sent | Mission Control accepted it (2xx); its `runId` is logged |
 | uncertain | no answer in time after sending: it may have arrived. It is never re-sent by itself; check Mission Control, then delete its line in `sent_log.csv` to send it again |
 | failed | refused (4xx) or unreachable after 3 tries; the next bundle goes |
-| refused | 401/403: sending stops (fresh token, then menu 5 again) |
+| refused | 401/403 and no fresh token given: sending stops (menu 5 again later) |
 
 ## Daily report (menu 1)
 
@@ -132,5 +154,6 @@ system drive. `.msg` e-mails need `extract_msg`, which is not installed. Without
 
 ## Not done yet
 
-- Reading the review results back (no API confirmed yet).
-- Approval to send real customer data, and long-lived credentials: see the brief's blockers.
+- Approval for scripts to use the read address (until then `mission_control_read_results` stays off), approval to
+  send real customer data, and long-lived credentials (a service account): see the brief's blockers.
+- The read answer's shape is taken from a downloaded run trace, not yet from a real GET.
