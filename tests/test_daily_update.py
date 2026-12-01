@@ -617,7 +617,7 @@ def test_menu_5_reads_the_results_back_and_offers_a_bundle_that_failed_in_missio
     assert code == 0, out
     assert [p for p, _ in Trigger.reads] == ["/api/mission-control/teams/T-1/workflow-runs/RUN-1"]
     assert Trigger.reads[0][1] == "Bearer TOKEN-X" and "TOKEN-X" not in out
-    assert "FAILED in Mission Control - agent crashed" in out and "has: run, toolCalls" in out
+    assert "FAILED in Mission Control - agent crashed" in out and "has: run, toolCalls" not in out   # no debugging noise
     code, out, *_ = whole_run(base, monkeypatch, capsys, "s3", cases, extra)   # offered again, re-sent, reviewed
     assert code == 0, out
     assert "failed in MC" in out and "1 to send" in out and "reviewed: Fail 1" in out and len(Trigger.got) == 2

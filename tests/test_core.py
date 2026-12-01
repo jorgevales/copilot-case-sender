@@ -212,15 +212,15 @@ def test_minimal_console_shows_only_the_essentials_and_the_real_id_never_reaches
     red = S.Redactor()
     red.ids["case-aaa111"] = "a" * 32
     minimal = S.Log(env.rt, red, "minimal", True)
-    minimal("queue", note="5 instruction(s) queued")
+    minimal("pipeline", note="5 instruction(s) queued")
     minimal("uploading", "case-aaa111", expected=4)
     minimal("upload-progress", "case-aaa111", observed=2)
     minimal("start", "case-aaa111", queue="1/5", attachments=4)
-    minimal("submitted", "case-aaa111")
+    minimal("stopped", "case-aaa111", note="run stopped")
     out = capsys.readouterr().out
-    assert "uploading" not in out and "upload-progress" not in out
-    assert "5 instruction(s) queued" in out and "attachments=4" in out and "submitted" in out
-    assert out.count("a" * 32) == 2                                     # shown on the start and submitted lines
+    assert "uploading" not in out and "upload-progress" not in out and "note=" not in out
+    assert "run  " in out and "5 instruction(s) queued" in out and "attachments=4" in out and "run stopped" in out
+    assert out.count("a" * 32) == 2                                     # shown on the start and stopped lines
     log_text = minimal.file.read_text("utf-8")
     assert "a" * 32 not in log_text and "uploading" in log_text         # the log file keeps every step, without the ID
     full = S.Log(None, red, "full", False)

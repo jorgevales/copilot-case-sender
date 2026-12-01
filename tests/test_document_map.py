@@ -550,7 +550,7 @@ def test_a_system1_line_shows_the_real_instruction_id_on_the_console_but_not_in_
     log.file = base / "events.txt"
     log("system1", show_id=iid, note=f"{iid} NOT downloaded: copied from {other}")
     shown = capsys.readouterr().out
-    assert f"note={iid} NOT downloaded: copied from <id>" in shown          # only the line's own case is shown
+    assert f"System 1        {iid} NOT downloaded: copied from <id>" in shown   # only the line's own case is shown
     filed = (base / "events.txt").read_text("utf-8")
     assert iid not in filed and "<id> NOT downloaded" in filed
     quiet = S.Log(None, S.Redactor(), "full", show_ids=False)              # the setting off: <id> as before

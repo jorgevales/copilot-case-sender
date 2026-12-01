@@ -761,11 +761,13 @@ def use_colour() -> bool:
 
 
 # What the "minimal" console shows: the queue, the case being sent, its result, and anything the user must act on.
-MINIMAL_PHASES = {"queue", "start", "startup", "submitted", "submitted_partial", "submission_uncertain", "preflight_blocked",
-                  "failed_exhausted", "WARNING", "at-limit", "attempt-failed", "deferred", "released", "paused",
-                  "stopped", "login", "session", "model", "reconnect", "recovered", "dependencies", "fixup", "resubmit",
-                  "result_correct", "result_incorrect", "result_inconclusive", "result_invalid", "response_timeout",
-                  "refused_chat_blocked", "system1", "system2", "handover", "pipeline"}         # pipeline: Part 1 / Part 2 / hand-over progress
+MINIMAL_PHASES = {"start", "startup", "WARNING", "paused", "stopped", "dependencies",
+                  "system1", "system2", "handover", "pipeline"}         # pipeline: Part 1 / Part 2 / hand-over progress
+PHASE_LABELS = {"system1": "System 1", "system2": "System 2", "handover": "hand-over", "pipeline": "run",
+                "system1-detail": "System 1", "system2-detail": "System 2", "handover-detail": "hand-over",
+                "mission-control": "Mission Control", "mc-prepared": "bundle ready", "mc-held": "bundle held",
+                "mc-failed": "bundle failed", "mc-out_of_scope": "not in scope", "mc-bundle": "bundles",
+                "mc-waiting": "waiting", "safe-stop": "stopping", "dependencies": "setup"}   # what the console shows
 
 
 class Log:
@@ -792,16 +794,17 @@ class Log:
             shown_fields = {k: (self.redact(re.sub(re.escape(show_id), mark, v, flags=re.I)).replace(mark, show_id)
                                 if isinstance(v, str) else v) for k, v in fields.items()}
         fields = {k: (self.redact(v) if isinstance(v, str) else v) for k, v in fields.items()}
-        line = " ".join(f"{k}={v}" for k, v in (shown_fields or fields).items())
+        given = shown_fields or fields                # plain text: the note itself, other values as key=value
+        line = " - ".join(x for x in (str(given.get("note") or ""),
+                                      " ".join(f"{k}={v}" for k, v in given.items() if k != "note")) if x)
         shown = self.redact.ids.get(alias) if self.show_ids else None
         if shown:
-            line = f"{line} instruction={shown}".strip()
-        text = f"[{datetime.datetime.now():%H:%M:%S}] {alias or '-':<12} {phase:<18} {line}".rstrip()
-        shade = {"submitted": "42;97",            # white text on green: sent successfully
-                 "submitted_partial": "43;30",    # black on yellow: sent, but some files were left out
-                 "WARNING": "43;30", "result_correct": "42;97", "result_incorrect": "41;97",
-                 "result_inconclusive": "43;30", "result_invalid": "41;97", "response_timeout": "43;30",
-                 "refused_chat_blocked": "41;97"}.get(phase)
+            line = f"{line} ({shown})".strip()
+        label = PHASE_LABELS.get(phase, phase.replace("_", " ").replace("-", " "))
+        text = (f"[{datetime.datetime.now():%H:%M}] {label:<15} " + (f"{alias}  " if alias and not shown else "")
+                + line).rstrip()
+        shade = {"WARNING": "43;30", "held": "43;30", "mc-held": "43;30", "mc-failed": "41;97", "stopped": "41;97",
+                 "mc-prepared": "42;97"}.get(phase)  # yellow = needs a look, red = failed, green = ready
         if shade and use_colour():
             text = f"\x1b[{shade}m {text} \x1b[0m"
         if self.detail == "full" or phase in MINIMAL_PHASES:

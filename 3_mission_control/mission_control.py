@@ -886,12 +886,46 @@ def bare(token: str) -> str:
     return token[7:].strip() if token.lower().startswith("bearer ") else token
 
 
+COLOURS = {"fail": "41;97", "review": "43;30", "pass": "42;97", "warn": "43;30"}   # red / yellow / green (user)
+
+
+def paint(text: str, kind: str) -> str:
+    """A highlighted line: red = failed, yellow = review / warning, green = passed or nothing to review."""
+    return f"\x1b[{COLOURS[kind]}m {text} \x1b[0m" if kind in COLOURS and S.use_colour() else text
+
+
+def run_label(name: str) -> str:
+    """'20261201-171018-f1c7' -> '1 Dec 2026, 17:10' (the folder name when it is not a run name)."""
+    m = re.match(r"(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})", name)
+    if not m:
+        return name
+    months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+    y, mo, d, h, mi = m.groups()
+    return f"{int(d)} {months[int(mo) - 1]} {y}, {h}:{mi}"
+
+
+def bundle_label(gid: str, index: dict | None = None) -> str:
+    """A bundle as people read it: 'C1 - Change of Address' (the groupId when the index does not know it)."""
+    s_ = (index or {}).get(gid) or {}
+    return f"{s_['clientId']} - {s_['subWorktype']}" if s_.get("clientId") and s_.get("subWorktype") else gid
+
+
+def verdict_kind(result: dict) -> str:
+    """fail / review / pass for the colour of a result line."""
+    if result.get("outcome") != "reviewed":
+        return "fail"
+    found = {str(i.get("status", "")).strip().lower() for i in (result.get("review") or {}).get("instructions") or []
+             if isinstance(i, dict)}
+    return "fail" if found & {"fail", "failed", "incorrect"} else "review" if found - {"pass", "passed", "correct", ""} \
+        else "pass"
+
+
 def ask_run(runs: list, ask=input) -> Path:
-    print("\nPREPARED RUNS (newest first):")
+    print("\nPrepared runs (newest first):")
     shown = runs[:9]
     for n, d in enumerate(shown, 1):
         total, sent = len(list((d / BUNDLES).glob("*.json"))), sum(already_sent(r) for r in sent_log(d).values())
-        print(f"  {n}  {d.name}   {total} bundle(s), {sent} sent already")
+        print(f"  {n}  {run_label(d.name):<20} {total} bundle(s), {sent} sent")
     while True:
         try:
             answer = ask("Enter = the newest, or its number: ").strip()
@@ -965,13 +999,13 @@ def pick(text: str, sizes: list):
     return [i for i in range(n) if (i in chosen) != leave_out]
 
 
-def ask_bundles(rows: list, warn: float, ask=input, marks=None) -> list:
+def ask_bundles(rows: list, warn: float, ask=input, marks=None, index=None) -> list:
     """Shows the bundles biggest first (size, documents, instructions) and returns the paths chosen."""
-    print("\nBUNDLES TO SEND (biggest first):")
-    print(f"  {'#':>3}  {'size':>8}  {'docs':>5}  {'instr':>5}  bundle")
+    print("\nBundles to send (biggest first):")
+    print(f"  {'#':>3}  {'size':>8}  {'docs':>4}  {'cases':>5}  customer - Sub Worktype")
     for n, (f, mb, docs, ins) in enumerate(rows, 1):
         flag = (f"   over {warn:g} MB" if mb > warn else "") + (f"   {marks[f]}" if f in (marks or {}) else "")
-        print(f"  {n:>3}  {mb:>5.2f} MB  {docs:>5}  {ins:>5}  {f.stem}{flag}")
+        print(f"  {n:>3}  {mb:>5.2f} MB  {docs:>4}  {ins:>5}  {bundle_label(f.stem, index)}{flag}")
     print(f"  total {sum(r[1] for r in rows):.2f} MB in {len(rows)} bundle(s)")
     while True:
         try:
@@ -1052,8 +1086,8 @@ def send_run(cfg, out: Path, whole: bool, args, opener, sleep, ask, ask_secret, 
     pending = {g: r["runId"] for g, r in logged.items() if already_sent(r) and r.get("runId")
                and (results.get(g) or {}).get("runId") != r["runId"]}
     unsure = [f.stem for f in files if (logged.get(f.stem) or {}).get("httpStatus") == NO_ANSWER]
-    print(f"\nRun {out.name}: {len(files)} bundle(s), {len(files) - len(todo)} sent already, {len(todo)} to send."
-          + (f"  {len(pending)} result(s) to collect." if pending else ""))
+    print(f"\nRun of {run_label(out.name)}: {len(files)} bundle(s) - {len(files) - len(todo)} sent, {len(todo)} to send"
+          + (f", {len(pending)} result(s) to collect" if pending else ""))
     for gid in unsure:
         print(f"  UNCERTAIN earlier send, not sent again: {gid} - check Mission Control (delete its line in "
               f"{SENT_LOG} to send it again)")
@@ -1062,7 +1096,7 @@ def send_run(cfg, out: Path, whole: bool, args, opener, sleep, ask, ask_secret, 
     warn = float(getattr(cfg, "mission_control_warn_mb", 5) or 5)
     marks = {f: "failed in MC" for f in todo if f.stem in mc_failed}
     index = bundle_index(out, todo) if todo else {}
-    chosen = set(todo if whole else ask_bundles(bundle_rows(todo, index), warn, ask, marks) if todo else ())
+    chosen = set(todo if whole else ask_bundles(bundle_rows(todo, index), warn, ask, marks, index) if todo else ())
     todo = [f for f in todo if f in chosen]                # still smallest first
     if not todo and not pending:
         print("Nothing chosen - nothing was sent.")
@@ -1157,13 +1191,14 @@ def send_bundles(cfg, out: Path, todo: list, tok: dict, warn: float, width: int,
                     done.add_many(rows)
                 except OSError:
                     print(f"  WARNING: the already-done log could not be written for bundle {gid}")
-        print(f"  {gid}: {outcome} - {detail}" + (f" - {len(failed)} file(s) could not be converted" if failed else "")
-              + f" ({clock() - t0:.0f} s)")
+        line = (f"  {bundle_label(gid, index)}: " + ("sent" if outcome == "sent" else f"{outcome} - {detail}")
+                + (f", {len(failed)} file(s) could not be converted" if failed else "") + f" ({clock() - t0:.0f} s)")
+        print(line if outcome == "sent" and not failed else paint(line.strip(), "fail" if outcome != "sent" else "warn"))
         return outcome
 
     with concurrent.futures.ThreadPoolExecutor(max(1, width)) as pool:
         counts = collections.Counter(pool.map(one, todo))
-    print("\nMISSION CONTROL  " + ", ".join(f"{k}: {v}" for k, v in sorted(counts.items())))
+    print("\nSent: " + ", ".join(f"{v} {k}" for k, v in sorted(counts.items())))
     left = counts["refused"] + counts["not sent"]
     return f"Mission Control refused the token - {left} bundle(s) not sent yet" if tok.get("stop") else ""
 
@@ -1404,7 +1439,7 @@ def test_bundle(cfg, path: Path, opener, sleep, ask_secret, clock) -> int:
     result = with_failures(result_of(run), failed, gid, out)
     saved = out / f"{gid}.test-result.json"
     P.write_json(saved, {"groupId": gid, "runId": ref, "testedAt": P.now(), **result, "run": run})
-    print(f"  {gid}: {verdict_line(result)} ({clock() - t0:.0f} s in all)\n  saved: {saved}")
+    print(paint(f"{gid}: {verdict_line(result)} ({clock() - t0:.0f} s in all)", verdict_kind(result)) + f"\n  saved: {saved}")
     return 0
 
 
@@ -1512,7 +1547,8 @@ def collect(cfg, out: Path, pending: dict, tok: dict, ask_secret, opener, sleep,
     elif not once:
         print(f"\nWaiting for {len(pending)} Mission Control result(s) - checked every {POLL} s, about a minute each. "
               "Ctrl+C stops waiting (they are collected by a later menu 5).")
-    start, misses, gave_up, shown = {}, collections.Counter(), set(), False
+    start, misses, gave_up = {}, collections.Counter(), set()
+    labels = P.read_json(out / INDEX) or {}
     odd = set()
 
     def look(item):
@@ -1546,9 +1582,6 @@ def collect(cfg, out: Path, pending: dict, tok: dict, ask_secret, opener, sleep,
                     continue
                 run = unwrap(answer)
                 if code == 200 and isinstance(run, dict):
-                    if not shown:                       # the shape is not verified yet: its keys only, never data
-                        shown = True
-                        print(f"  (Mission Control's answer has: {', '.join(sorted(map(str, answer)))})")
                     status = str(run.get("status", ""))
                     if status.lower() not in KNOWN and status not in odd:
                         odd.add(status)
@@ -1559,7 +1592,7 @@ def collect(cfg, out: Path, pending: dict, tok: dict, ask_secret, opener, sleep,
                         save_result(out, gid, run_id, result, run)
                         with LOCK:
                             pending.pop(gid, None)
-                        print(f"  {gid}: {verdict_line(result)}")
+                        print(paint(f"{bundle_label(gid, labels)}: {verdict_line(result)}", verdict_kind(result)))
                         continue
                 if not once and clock() - start.get(gid, clock()) > MAX_WAIT:
                     print(f"  {gid}: still running after {MAX_WAIT // 60} minutes - collected by a later menu 5")
