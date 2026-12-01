@@ -16,6 +16,15 @@ once. Once System 1 + 2 are done and the bundles are built, every bundle of the 
 read, with no more questions (`send --run <run> --all`; the tokens go to that process's environment only, never a
 file). A stopped run sends nothing: use menu 5. Menu 5 does the same refresh test the moment the tokens are given.
 
+**Token file** (user, 2026-12-01, no pasting): `mission_control_tokens.txt` in this folder (beside
+`sender_config.json`; git-ignored - VDI only). Two lines: `access_token=...` and `refresh_token=...` (also accepted:
+`Access token: ...`, the OAuth JSON answer, or just the two tokens on two lines; `#` lines are notes). Menu 1 and
+menu 5 read it and run the refresh test IN THE BACKGROUND the moment they open, while you answer the other
+questions; nothing is asked. A renewed pair is written back to the file, so the next run starts fresh. When a token
+is refused: a highlighted ALERT line (no sound), the file is re-read, the refresh is tried by the script itself (with
+the file's refresh token when it changed), then a new access token from the file; only then you are asked (paste,
+or update the file and press Enter). A token once refused is never tried again. No file = the old questions.
+
 **Speed for ~1000 instructions** (user, 2026-12-01). Workers side by side: bundles (`mission_control_parallel`,
 default 4; menu 5 asks), document conversions for all bundles together (`mission_control_convert_parallel`, 6),
 results read (`mission_control_read_parallel`, 8) - and results are read WHILE the bundles are still being sent.

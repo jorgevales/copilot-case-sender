@@ -374,7 +374,7 @@ def run_mission_send() -> int:
     return MC.main(["send"])
 
 
-def ask_send_too(cfg, plan: dict, ask=ask_line, ask_secret=None):
+def ask_send_too(cfg, plan: dict, ask=ask_line, ask_secret=None, early=None):
     """Menu 1 with Mission Control (user, 2026-12-01): send the bundles at the end of this same run?  If yes, BOTH tokens
     are asked now, before any retrieval, and the refresh is tested at once (which route renews the token).
     -> (tokens or None, bundles at once)."""
@@ -388,8 +388,8 @@ def ask_send_too(cfg, plan: dict, ask=ask_line, ask_secret=None):
                  "(send later with menu 5): ", "n").lower()
     if answer in ("n", "no"):
         return None, 0
-    print("Mission Control sign-in - asked now so everything can be sent when the bundles are ready:")
-    tok = MC.sign_in(cfg, ask_secret or MC.shown_input)
+    print("Mission Control sign-in - now, so everything can be sent when the bundles are ready:")
+    tok = MC.finish_sign_in(early, cfg, ask_secret or MC.shown_input)   # the token file's, tested in the background
     if tok is None:
         print("  No token - this run only prepares the bundles (send them later with menu 5).")
         return None, 0
@@ -400,7 +400,8 @@ def ask_send_too(cfg, plan: dict, ask=ask_line, ask_secret=None):
 def run_mission_send_all(paths: P.Paths, tok: dict, width: int) -> int:
     """The end of menu 1 'send too': every bundle of this run, no questions.  The tokens go to that process only
     (its environment, never a file); with the AUTOMATIC route it renews them itself."""
-    env = {**os.environ, "MC_TOKEN": tok.get("v", ""), "MC_REFRESH_TOKEN": tok.get("refresh", "")}
+    env = dict(os.environ) if tok.get("file") else \
+        {**os.environ, "MC_TOKEN": tok.get("v", ""), "MC_REFRESH_TOKEN": tok.get("refresh", "")}   # file: read there
     print("\nSending this run's bundles to Mission Control ...\n", flush=True)
     return subprocess.call([sys.executable, "-B", "-E", "-s", str(MISSION_SCRIPT), "send", "--run", paths.run.name,
                             "--all", "--width", str(width)], env=env)
@@ -428,6 +429,11 @@ def run_mode(cfg, mode: str, args) -> int:
     ctx = sender.context(cfg)                       # validates paths, storage rules (nothing on the system drive)
     if mode == "s3" and reviewer == "mission_control":   # menu 5: the bundles a full run saved (no BAM Report)
         return run_mission_send()
+    early = None                                    # menu 1 + token file: tokens read and refresh tested NOW, in the
+    if mode == "full" and reviewer == "mission_control" and cfg.mission_control_url:   # background (user, 2026-12-01)
+        sys.path.insert(0, str(MISSION_SCRIPT.parent))
+        import mission_control as MC                # noqa: E402
+        early = MC.early_sign_in(cfg)
     if "1" in systems or "2" in systems or ("3" in systems and reviewer == "copilot"):
         sender.ensure_dependencies(cfg, ctx.rt, ctx.log)
     if "3" in systems and (reviewer == "azure" or (reviewer == "copilot" and cfg.completion_mode == "json_result")):
@@ -486,7 +492,7 @@ def run_mode(cfg, mode: str, args) -> int:
     if not any(c["needs"] in ("download", "send") for c in plan["cases"]):
         print("\nNothing to do in this run.")
         return finish(paths, plan, control, 0, cfg=cfg, log=log)
-    tok, width = ask_send_too(cfg, plan) if reviewer == "mission_control" else (None, 0)
+    tok, width = ask_send_too(cfg, plan, early=early) if reviewer == "mission_control" else (None, 0)
     if tok is not None:
         plan["mc_send_after"] = True                # the Mission Control console says so on its banner
         P.write_json(paths.plan, plan)

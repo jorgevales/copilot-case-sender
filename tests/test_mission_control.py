@@ -452,3 +452,66 @@ def test_a_bundle_too_big_for_memory_is_listed_by_its_size_and_never_crashes_men
     monkeypatch.setattr(Path, "read_text", read_text)
     rows = MC.bundle_rows(MC.bundle_files(out))
     assert [(r[0].stem, r[2], r[3]) for r in rows] == [("G-huge", "?", "?")] and rows[0][1] > 0
+
+
+
+def test_the_token_file_is_read_in_every_accepted_form(base):
+    f = base / "t.txt"
+    f.write_text("# my note\naccess_token=Bearer AAA.BBB.CCC\nrefresh_token = RRR\n", "utf-8")
+    assert MC.tokens_from_file(f) == {"v": "AAA.BBB.CCC", "refresh": "RRR"}
+    f.write_text("Access token: AAA\nRefresh token: RRR\n", "utf-8")
+    assert MC.tokens_from_file(f) == {"v": "AAA", "refresh": "RRR"}
+    f.write_text(json.dumps({"access_token": "AAA", "refresh_token": "RRR", "expires_in": 300}), "utf-8")
+    assert MC.tokens_from_file(f) == {"v": "AAA", "refresh": "RRR"}
+    f.write_text("AAA\nRRR\n", "utf-8")
+    assert MC.tokens_from_file(f) == {"v": "AAA", "refresh": "RRR"}
+
+
+def test_the_token_file_is_used_in_the_background_and_a_renewed_pair_is_written_back(base, monkeypatch, capsys):
+    f = base / MC.TOKEN_FILE
+    f.write_text("access_token=OLD\nrefresh_token=R1\n", "utf-8")
+    monkeypatch.setattr(MC, "token_file", lambda: f)
+
+    def opener(req, timeout):
+        return DU.Resp(200, json.dumps({"access_token": "NEW", "refresh_token": "R2"}).encode())
+    cfg = DU.mc_cfg(mission_control_token_url="https://login.example.invalid/token", mission_control_client_id="C")
+    early = MC.early_sign_in(cfg, opener)
+    assert early and capsys.readouterr().out == ""                         # nothing shown while you answer questions
+    tok = MC.finish_sign_in(early, cfg, ask=lambda p: pytest.fail("not asked"))
+    assert tok["v"] == "NEW" and tok["refresh"] == "R2" and "ROUTE: AUTOMATIC" in capsys.readouterr().out
+    assert MC.tokens_from_file(f) == {"v": "NEW", "refresh": "R2"}          # the next run starts with fresh ones
+
+
+def test_a_refused_token_alerts_rereads_the_file_and_refreshes_by_itself(base, monkeypatch, capsys):
+    f = base / MC.TOKEN_FILE
+    f.write_text("access_token=OLD\nrefresh_token=R-DEAD\n", "utf-8")
+    tok = {"v": "OLD", "refresh": "R-DEAD", "file": str(f)}
+    tried = []
+
+    def refreshed(cfg, t, opener=None):
+        tried.append(t["refresh"])
+        return "FRESH" if t["refresh"] == "R-NEW" else ""
+    monkeypatch.setattr(MC, "refreshed", refreshed)
+    calls = []
+
+    def call(t):
+        calls.append(t)
+        if t == "OLD":
+            raise MC.KeyRefused("401")
+        return "ok"
+    f.write_text("access_token=OLD\nrefresh_token=R-NEW\n", "utf-8")       # you updated the refresh token meanwhile
+    assert MC.with_token(DU.mc_cfg(), tok, lambda p: pytest.fail("not asked"), call) == "ok"
+    assert calls == ["OLD", "FRESH"] and tried == ["R-NEW"]
+    shown = capsys.readouterr().out
+    assert "ALERT" in shown and "Mission Control refused the token" in shown and "\a" not in shown   # no beep
+    tok = {"v": "FRESH", "refresh": "R-NEW", "file": str(f), "refused": {"OLD"}}
+    monkeypatch.setattr(MC, "refreshed", lambda cfg, t, opener=None: "")
+    answers = iter([""])
+
+    def ask(p):                                         # Enter after you put a new access token in the file
+        f.write_text("access_token=TYPED-IN-FILE\n", "utf-8")
+        return next(answers)
+    calls.clear()
+    assert MC.with_token(DU.mc_cfg(), tok, ask, lambda t: (calls.append(t), (_ for _ in ()).throw(MC.KeyRefused("x"))
+                                                          if t == "FRESH" else "ok")[1]) == "ok"
+    assert calls == ["FRESH", "TYPED-IN-FILE"]

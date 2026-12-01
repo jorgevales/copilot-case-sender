@@ -526,11 +526,11 @@ def token_of(cfg, ask=shown_input) -> str:
         return ""
     token = os.environ.get("MC_TOKEN", "").strip()
     if token:
-        print("Mission Control token: taken from MC_TOKEN" + describe(bare(token), ends=False) + ".")
+        out("Mission Control token: taken from MC_TOKEN" + describe(bare(token), ends=False) + ".")
         return bare(token)
     token = secret(ask, "Paste the Mission Control token (shown, never saved), then Enter: ")
     if token:
-        print("  Token received: " + describe(token))
+        out("  Token received: " + describe(token))
     return token
 
 
@@ -541,18 +541,133 @@ def refresh_of(cfg, ask=shown_input) -> str:
         return ""
     token = os.environ.get("MC_REFRESH_TOKEN", "").strip()
     if token:
-        print(f"Refresh token: taken from MC_REFRESH_TOKEN ({len(token)} characters).")
+        out(f"Refresh token: taken from MC_REFRESH_TOKEN ({len(token)} characters).")
         return bare(token)
     token = secret(ask, "Paste the REFRESH token too (shown, never saved), or Enter to skip: ")
     if token:
-        print(f"  Refresh token received: {len(token)} characters, starts {token[:6]}... ends ...{token[-6:]}")
+        out(f"  Refresh token received: {len(token)} characters, starts {token[:6]}... ends ...{token[-6:]}")
     return token
+
+
+TOKEN_FILE = "mission_control_tokens.txt"            # beside sender_config.json; git-ignored, VDI only
+_OUT = threading.local()
+
+
+def out(text: str) -> None:
+    """print(), or kept for later while the sign-in runs in the background (shown when it is joined)."""
+    buf = getattr(_OUT, "buf", None)
+    if buf is None:
+        print(text)
+    else:
+        buf.append(text)
+
+
+def token_file() -> Path:
+    return PROJECT / TOKEN_FILE
+
+
+def tokens_from_file(path: Path) -> dict:
+    """{"v": access token, "refresh": refresh token} from the token file (user, 2026-12-01: no pasting).  Accepted:
+    access_token=... / refresh_token=... lines (':' works too, '#' lines are notes), an OAuth JSON answer
+    ({"access_token": ..., "refresh_token": ...}), or just two lines: access token, then refresh token."""
+    text = path.read_text("utf-8-sig").strip()
+    if text.startswith("{"):
+        try:
+            j = json.loads(text)
+            return {"v": bare(j.get("access_token", "")), "refresh": str(j.get("refresh_token") or "").strip()}
+        except ValueError:
+            return {}
+    found, loose = {}, []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        cut = min([i for i in (line.find("="), line.find(":")) if i > 0] or [-1])
+        key = line[:cut].strip().lower().replace(" ", "_").replace("-", "_") if cut > 0 else ""
+        if key in ("access_token", "access", "token", "bearer", "mc_token"):
+            found["v"] = bare(line[cut + 1:])
+        elif key in ("refresh_token", "refresh", "mc_refresh_token"):
+            found["refresh"] = line[cut + 1:].strip()
+        else:
+            loose.append(line)
+    if "v" not in found and loose:
+        found["v"] = bare(loose.pop(0))
+    if "refresh" not in found and loose:
+        found["refresh"] = loose.pop(0)
+    return {"v": found.get("v", ""), "refresh": found.get("refresh", "")}
+
+
+def save_tokens(tok: dict) -> None:
+    """A renewed pair goes back into the token file (it came from there), so the next run starts with fresh ones."""
+    path = tok.get("file")
+    if not path:
+        return
+    try:
+        tmp = Path(path).with_name("." + TOKEN_FILE + ".tmp")
+        tmp.write_text(f"# Mission Control tokens - VDI only, never committed. Renewed by the script {P.now()}.\n"
+                       f"access_token={tok.get('v', '')}\nrefresh_token={tok.get('refresh', '')}\n", "utf-8")
+        os.replace(tmp, path)
+    except Exception as exc:                            # noqa: BLE001 - the run goes on with the tokens in memory
+        out(f"  WARNING: the renewed tokens could not be written back to {TOKEN_FILE} ({type(exc).__name__})")
+
+
+def file_sign_in(cfg, opener=urllib.request.urlopen):
+    """The tokens from the token file + the refresh test -> tok, or None when there is no usable file."""
+    path = token_file()
+    if cfg.mission_control_auth != "token" or not path.is_file():
+        return None
+    try:
+        found = tokens_from_file(path)
+    except OSError as exc:
+        out(f"  {TOKEN_FILE} could not be read ({type(exc).__name__}) - the token is asked instead")
+        return None
+    if not found.get("v"):
+        out(f"  {TOKEN_FILE} has no access token (a line access_token=...) - the token is asked instead")
+        return None
+    out(f"Mission Control tokens: taken from {TOKEN_FILE}" + describe(found["v"], ends=False)
+        + (", with a refresh token" if found.get("refresh") else ", no refresh token"))
+    tok = {**found, "file": str(path)}
+    route_test(cfg, tok, opener)
+    return tok
+
+
+def early_sign_in(cfg, opener=urllib.request.urlopen):
+    """Starts file_sign_in in the background at once (menu 1 / menu 5 open), while you answer the other questions.
+    -> a handle for finish_sign_in, or None (no token file: the tokens are asked when needed)."""
+    if cfg.mission_control_auth != "token" or not token_file().is_file():
+        return None
+    box = {}
+
+    def work():
+        _OUT.buf = box["lines"] = []
+        try:
+            box["tok"] = file_sign_in(cfg, opener)
+        except Exception as exc:                        # noqa: BLE001 - never lost: the token is asked instead
+            box["lines"].append(f"  The token file could not be used ({type(exc).__name__}) - the token is asked")
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    return t, box
+
+
+def finish_sign_in(early, cfg, ask=shown_input, ask_refresh=True):
+    """The background sign-in's tokens (its lines shown now), else asked as before."""
+    if early:
+        t, box = early
+        t.join()
+        for line in box.get("lines") or []:
+            print(line)
+        if box.get("tok"):
+            return box["tok"]
+    return sign_in(cfg, ask, ask_refresh)
 
 
 def sign_in(cfg, ask=shown_input, ask_refresh=True, opener=urllib.request.urlopen):
     """Both tokens, then the REFRESH TEST at once (user, 2026-12-01: menu 1 before any retrieval, and menu 5) to know
     which route renews the token: AUTOMATIC (the refresh worked; its new token is used) or MANUAL (paste a fresh one
-    when it expires).  -> {"v": token, "refresh": ...}; None = no token given."""
+    when it expires).  The token file comes first (no question).  -> {"v": token, "refresh": ...}; None = no token."""
+    tok = file_sign_in(cfg, opener)
+    if tok:
+        return tok
     token = token_of(cfg, ask)
     if cfg.mission_control_auth == "token" and not token:
         return None
@@ -566,27 +681,94 @@ def route_test(cfg, tok: dict, opener=urllib.request.urlopen) -> str:
     if cfg.mission_control_auth != "token":
         return ""
     if tok.get("refresh"):
-        print("  Testing the refresh token now ...")
+        out("  Testing the refresh token now ...")
         new = refreshed(cfg, tok, opener)
         if new:
             tok["v"] = new
-            print("  ROUTE: AUTOMATIC - the refresh works; the token is renewed by itself whenever it expires.")
+            out("  ROUTE: AUTOMATIC - the refresh works; the token is renewed by itself whenever it expires.")
             return "automatic"
-        tok["refresh"] = ""
-        print("  ROUTE: MANUAL - the refresh did not work (reason above): when the token expires you will be asked "
-              "to paste a fresh one.")
+        out("  ROUTE: MANUAL - the refresh did not work (reason above). When the token expires the script alerts you, "
+            "re-reads the token file and tries the refresh again before asking.")
     else:
-        print("  ROUTE: MANUAL - no refresh token: when the token expires you will be asked to paste a fresh one.")
+        out("  ROUTE: MANUAL - no refresh token: when the token expires you will be asked to paste a fresh one.")
     return "manual"
 
 
-def fresh_token(cfg, ask=shown_input) -> str:
-    """After a 401/403 (the token lasts about 5 minutes) and no working refresh token: a new one, pasted; "" = stop."""
+def alert(text: str) -> None:
+    """A highlighted line (black on yellow when the console shows colours; no sound - user, 2026-12-01)."""
+    bar = "!" * 96
+    line = f" {text} "
+    if S.use_colour():
+        line = f"\x1b[43;30m{line}\x1b[0m"
+    out(f"\n{bar}\n{line}\n{bar}")
+
+
+def renew(cfg, tok: dict, used: str, ask_secret) -> str:
+    """The token was refused (user, 2026-12-01): ALERT (beep + highlighted line), re-read the token file, try the
+    refresh itself (the file's refresh token when it changed, else the one in memory), then a new access token from
+    the file, and only then ask.  -> the new access token, "" = stop."""
+    alert(f"ALERT {time.strftime('%H:%M:%S')}: Mission Control refused the token (expired?). Re-reading "
+          + (TOKEN_FILE if tok.get("file") else "nothing (no token file)") + " and trying the refresh ...")
+    refused = tok.setdefault("refused", set())          # never offered again (the file may still hold an old one)
+    refused.add(used)
+    for attempt in (1, 2):                              # 2 = after you updated the file and pressed Enter
+        found = {}
+        if tok.get("file"):
+            try:
+                found = tokens_from_file(Path(tok["file"]))
+            except OSError:
+                found = {}
+            if found.get("refresh") and found["refresh"] != tok.get("refresh"):
+                tok["refresh"] = found["refresh"]
+                out(f"  New refresh token found in {TOKEN_FILE}.")
+        if tok.get("refresh"):
+            new = refreshed(cfg, tok)
+            if new:
+                return new
+        if found.get("v") and found["v"] not in refused:
+            out(f"  New access token found in {TOKEN_FILE}" + describe(found["v"], ends=False))
+            return found["v"]
+        if attempt == 2:
+            return ""
+        where = f", or update {TOKEN_FILE} and press Enter" if tok.get("file") else ""
+        token = secret(ask_secret, f"  Could not renew it. Paste a fresh token (shown){where}, or Enter to stop: ")
+        if token:
+            out("  Token received: " + describe(token))
+            return token
+        if not tok.get("file"):
+            return ""
+
+
+def file_token(tok: dict, used: str) -> str:
+    """A NEW access token put in the token file meanwhile (its refresh token too) -> it; "" = nothing new there."""
+    if not tok.get("file"):
+        return ""
+    try:
+        found = tokens_from_file(Path(tok["file"]))
+    except OSError:
+        return ""
+    if not found.get("v") or found["v"] == used:
+        return ""
+    tok["refresh"] = found.get("refresh") or tok.get("refresh", "")
+    out("  New token found in " + TOKEN_FILE + describe(found["v"], ends=False))
+    return found["v"]
+
+
+def fresh_token(cfg, ask=shown_input, tok: dict | None = None, used: str = "") -> str:
+    """After a 401/403 (the token lasts about 5 minutes) and no working refresh token: a new one from the token file,
+    else pasted (or put in the file, then Enter); "" = stop."""
     if cfg.mission_control_auth != "token":
         return ""
-    token = secret(ask, "Mission Control refused the token (expired?). Paste a fresh one (shown), or Enter to stop: ")
+    tok = tok or {}
+    token = file_token(tok, used)
     if token:
-        print("  Token received: " + describe(token))
+        return token
+    where = f", or update {TOKEN_FILE} and press Enter" if tok.get("file") else ""
+    token = secret(ask, f"Mission Control refused the token (expired?). Paste a fresh one (shown){where}, or Enter "
+                        "to stop: ")
+    if not token:
+        return file_token(tok, used)
+    out("  Token received: " + describe(token))
     return token
 
 
@@ -649,7 +831,7 @@ def refreshed(cfg, tok: dict, opener=urllib.request.urlopen) -> str:
     client = str(getattr(cfg, "mission_control_client_id", "") or "").strip() or str(
         c.get("azp") or c.get("appid") or c.get("client_id") or "")
     if not url or not client:
-        print("  Refresh token not used: " + ("the token address is unknown - set mission_control_token_url in setup"
+        out("  Refresh token not used: " + ("the token address is unknown - set mission_control_token_url in setup"
                                               if not url else "the client ID is unknown - set mission_control_client_id"))
         return ""
     tok["token_url"] = url
@@ -671,16 +853,17 @@ def refreshed(cfg, tok: dict, opener=urllib.request.urlopen) -> str:
             why = f"{err.get('error', '')}: {str(err.get('error_description', '')).splitlines()[0][:200]}"
         except Exception:                               # noqa: BLE001
             why = ""
-        print(f"  Refresh token refused (HTTP {exc.code}) {why}".rstrip())
+        out(f"  Refresh token refused (HTTP {exc.code}) {why}".rstrip())
         return ""
     except Exception as exc:                            # noqa: BLE001 - network: the token is asked instead
-        print(f"  Refresh token: the token address could not be reached ({type(exc).__name__})")
+        out(f"  Refresh token: the token address could not be reached ({type(exc).__name__})")
         return ""
     new = str(answer.get("access_token") or "")
     if new and answer.get("refresh_token"):
         tok["refresh"] = str(answer["refresh_token"])
     if new:
-        print("  Token renewed automatically with the refresh token: " + describe(new))
+        out("  Token renewed automatically with the refresh token: " + describe(new, ends=False).lstrip(", "))
+        save_tokens({**tok, "v": new})
     return new
 
 
@@ -843,6 +1026,7 @@ def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=inpu
             return test_bundle(cfg, Path(args.bundle), opener, sleep, ask_secret, clock)
         finally:
             close_files()
+    early = early_sign_in(cfg)                          # token file: read + refresh test NOW, in the background
     whole = bool(getattr(args, "all", False))          # menu 1 "send too": no question, every unsent bundle
     runs = prepared_runs(cfg)
     if getattr(args, "run", None):
@@ -853,12 +1037,12 @@ def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=inpu
         return 0
     out = runs[0] if getattr(args, "run", None) else ask_run(runs, ask)
     try:
-        return send_run(cfg, out, whole, args, opener, sleep, ask, ask_secret, clock)
+        return send_run(cfg, out, whole, args, opener, sleep, ask, ask_secret, clock, early)
     finally:
         close_files()
 
 
-def send_run(cfg, out: Path, whole: bool, args, opener, sleep, ask, ask_secret, clock) -> int:
+def send_run(cfg, out: Path, whole: bool, args, opener, sleep, ask, ask_secret, clock, early=None) -> int:
     CONV_STARTED.pop(str(out), None)                    # read from conversion_log.csv once, then kept in memory
     logged = sent_log(out)
     results = load_results(out)
@@ -886,7 +1070,7 @@ def send_run(cfg, out: Path, whole: bool, args, opener, sleep, ask, ask_secret, 
         return 0
     width = (max(1, int(getattr(args, "width", 0) or cfg.mission_control_parallel)) if whole
              else ask_width(max(1, int(cfg.mission_control_parallel)), len(todo), ask))
-    tok = sign_in(cfg, ask_secret, ask_refresh=not whole)  # asked after the choices; then the refresh test
+    tok = finish_sign_in(early, cfg, ask_secret, ask_refresh=not whole)   # the file's (tested already), else asked
     if tok is None:
         print("No token - nothing was sent. Set MC_TOKEN or paste the token when asked.")
         return 2
@@ -1001,7 +1185,7 @@ def with_token(cfg, tok: dict, ask_secret, call):
                 if tok.get("stop"):
                     raise
                 if tok["v"] == used:
-                    fresh = (refreshed(cfg, tok) if tok.get("refresh") else "") or fresh_token(cfg, ask_secret)
+                    fresh = renew(cfg, tok, used, ask_secret) if cfg.mission_control_auth == "token" else ""
                     if not fresh:
                         tok["stop"] = True
                         raise

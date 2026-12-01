@@ -735,7 +735,7 @@ def test_the_refresh_is_tested_when_the_tokens_are_given_and_picks_the_route(mon
     answers = iter(["ACCESS", "RT-BAD"])
     monkeypatch.setattr(MC, "refreshed", lambda cfg, tok, opener=None: "")
     tok = MC.sign_in(mc_cfg(), ask=lambda p: next(answers))
-    assert tok == {"v": "ACCESS", "refresh": ""} and "ROUTE: MANUAL" in capsys.readouterr().out
+    assert tok == {"v": "ACCESS", "refresh": "RT-BAD"} and "ROUTE: MANUAL" in capsys.readouterr().out   # kept: retried on expiry
     assert MC.sign_in(mc_cfg(), ask=lambda p: "") is None                  # no token: nothing sent
     RP = TP.load("run_pipeline", "orchestrator/run_pipeline.py")
     plan = {"mode": "full", "reviewer": "mission_control"}

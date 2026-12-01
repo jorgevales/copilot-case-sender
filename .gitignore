@@ -27,3 +27,7 @@ graphify-out/
 tests/azure_synthetic/_downloads/
 tests/azure_synthetic/_generated/
 tests/azure_synthetic/.synthetic-venv/
+
+# Mission Control tokens (VDI only, menu 1 / menu 5 read them): never committed
+mission_control_tokens.txt
+.mission_control_tokens.txt.tmp
