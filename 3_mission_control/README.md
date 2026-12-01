@@ -6,7 +6,15 @@
 
 | File | What it does |
 |---|---|
-| `mission_control.py` | `run --pipeline` (menu 1: prepares, never sends), `send` (menu 5), `check` (menu 7) |
+| `mission_control.py` | `run --pipeline` (menu 1: prepares), `send` (menu 5; `send --run <name> --all` = menu 1 "send too"), `check` (menu 7) |
+
+**Menu 1 can send too** (user, 2026-12-01). Right after the plan, before any retrieval starts: "Send the bundles to
+Mission Control at the end of this run too? Enter = yes, n = prepare only". Yes = both tokens are pasted now (shown),
+the **refresh is tested at once** and the route printed — `ROUTE: AUTOMATIC` (the refresh worked; the token renews
+itself) or `ROUTE: MANUAL` (no / refused refresh token: paste a fresh token when asked) — and how many bundles at
+once. Once System 1 + 2 are done and the bundles are built, every bundle of the run is converted, sent and its result
+read, with no more questions (`send --run <run> --all`; the tokens go to that process's environment only, never a
+file). A stopped run sends nothing: use menu 5. Menu 5 does the same refresh test the moment the tokens are given.
 | `bundles.py` | Groups the instructions, builds each bundle, checks it before it may be sent |
 | `results_workbook.py` | `Mission Control results <run>.xlsx` from the results read back |
 | `ccla_prepare_documents.py` | Turns each case file into the entries the workflow expects (also usable on its own: `python ccla_prepare_documents.py <file> ...`) |

@@ -226,8 +226,11 @@ async def pipeline_async(ctx, run_dir: Path) -> int:
     names = names_of(cfg)
     feed.names = {"part1": names["system1"], "part2": names["system2"]}
     preparing = bool(feed.plan.get("send", True))
-    feed.third = ("  - Mission Control: each case is prepared, then packed into bundles - nothing is sent now "
-                  "(send them with menu 5)\n" if preparing else "  - Mission Control: not part of this run\n")
+    after = bool(feed.plan.get("mc_send_after"))
+    feed.third = (("  - Mission Control: each case is prepared, then packed into bundles - SENT at the end of this run "
+                   "(tokens already given)\n" if after else
+                   "  - Mission Control: each case is prepared, then packed into bundles - nothing is sent now "
+                   "(send them with menu 5)\n") if preparing else "  - Mission Control: not part of this run\n")
     out = outbox(cfg, feed.paths.run.name)
     CP.TEMP_DIR = str(Path(cfg.runtime_root) / "tmp")
     done = DL.DoneLog(cfg.runtime_root, "mission-control")
@@ -296,7 +299,8 @@ async def pipeline_async(ctx, run_dir: Path) -> int:
             log("WARNING", note=f"part3-results could not be written: {S.safe_exc(ctx.red, exc)}")
         if preparing:
             made = len(list((out / BUNDLES).glob("*.json"))) if (out / BUNDLES).is_dir() else 0
-            S.say(f"\nMISSION CONTROL  {made} bundle(s) ready to send (menu 5)  |  "
+            S.say(f"\nMISSION CONTROL  {made} bundle(s) ready to send "
+                  + ("(sent next)" if after else "(menu 5)") + "  |  "
                   + (", ".join(f"{k}: {v}" for k, v in sorted(counts.items())) or "no case prepared"))
     return 0
 
@@ -468,6 +472,37 @@ def refresh_of(cfg, ask=shown_input) -> str:
     if token:
         print(f"  Refresh token received: {len(token)} characters, starts {token[:6]}... ends ...{token[-6:]}")
     return token
+
+
+def sign_in(cfg, ask=shown_input, ask_refresh=True, opener=urllib.request.urlopen):
+    """Both tokens, then the REFRESH TEST at once (user, 2026-12-01: menu 1 before any retrieval, and menu 5) to know
+    which route renews the token: AUTOMATIC (the refresh worked; its new token is used) or MANUAL (paste a fresh one
+    when it expires).  -> {"v": token, "refresh": ...}; None = no token given."""
+    token = token_of(cfg, ask)
+    if cfg.mission_control_auth == "token" and not token:
+        return None
+    tok = {"v": token, "refresh": refresh_of(cfg, ask if ask_refresh else None)}
+    route_test(cfg, tok, opener)
+    return tok
+
+
+def route_test(cfg, tok: dict, opener=urllib.request.urlopen) -> str:
+    """-> "automatic" / "manual" (printed).  A refresh that fails is not tried again later (its reason is shown)."""
+    if cfg.mission_control_auth != "token":
+        return ""
+    if tok.get("refresh"):
+        print("  Testing the refresh token now ...")
+        new = refreshed(cfg, tok, opener)
+        if new:
+            tok["v"] = new
+            print("  ROUTE: AUTOMATIC - the refresh works; the token is renewed by itself whenever it expires.")
+            return "automatic"
+        tok["refresh"] = ""
+        print("  ROUTE: MANUAL - the refresh did not work (reason above): when the token expires you will be asked "
+              "to paste a fresh one.")
+    else:
+        print("  ROUTE: MANUAL - no refresh token: when the token expires you will be asked to paste a fresh one.")
+    return "manual"
 
 
 def fresh_token(cfg, ask=shown_input) -> str:
@@ -721,11 +756,15 @@ def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=inpu
         return 2
     if getattr(args, "bundle", None):
         return test_bundle(cfg, Path(args.bundle), opener, sleep, ask_secret, clock)
+    whole = bool(getattr(args, "all", False))          # menu 1 "send too": no question, every unsent bundle
     runs = prepared_runs(cfg)
+    if getattr(args, "run", None):
+        runs = [d for d in runs if d.name == args.run]
     if not runs:
-        print("No prepared bundles yet - run a full run (menu 1) first.")
+        print("No prepared bundles " + (f"in run {args.run}." if getattr(args, "run", None)
+                                         else "yet - run a full run (menu 1) first."))
         return 0
-    out = ask_run(runs, ask)
+    out = runs[0] if getattr(args, "run", None) else ask_run(runs, ask)
     logged = sent_log(out)
     results = load_results(out)
     mc_failed = {g for g, r in results.items() if r.get("outcome") == "failed"
@@ -744,17 +783,18 @@ def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=inpu
         return 0
     warn = float(getattr(cfg, "mission_control_warn_mb", 5) or 5)
     marks = {f: "failed in MC" for f in todo if f.stem in mc_failed}
-    chosen = set(ask_bundles(bundle_rows(todo), warn, ask, marks) if todo else ())
+    chosen = set(todo if whole else ask_bundles(bundle_rows(todo), warn, ask, marks) if todo else ())
     todo = [f for f in todo if f in chosen]                # still smallest first
     if not todo and not pending:
         print("Nothing chosen - nothing was sent.")
         return 0
-    width = ask_width(max(1, int(cfg.mission_control_parallel)), len(todo), ask)
-    token = token_of(cfg, ask_secret)                      # asked after the choices
-    if cfg.mission_control_auth == "token" and not token:
+    width = (max(1, int(getattr(args, "width", 0) or cfg.mission_control_parallel)) if whole
+             else ask_width(max(1, int(cfg.mission_control_parallel)), len(todo), ask))
+    tok = sign_in(cfg, ask_secret, ask_refresh=not whole)  # asked after the choices; then the refresh test
+    if tok is None:
         print("No token - nothing was sent. Set MC_TOKEN or paste the token when asked.")
         return 2
-    tok, stopped = {"v": token, "refresh": refresh_of(cfg, ask_secret)}, ""
+    stopped = ""
     if pending:                                         # earlier sends: one look each before sending more
         print(f"\nCollecting {len(pending)} earlier result(s)...")
         stopped = collect(cfg, out, pending, tok, ask_secret, opener, sleep, clock, once=True)
@@ -1007,11 +1047,10 @@ def test_bundle(cfg, path: Path, opener, sleep, ask_secret, clock) -> int:
     bundle = json.loads(path.read_text("utf-8"))
     out = path.parent.parent if path.parent.name == BUNDLES else path.parent
     gid = bundle.get("groupId") or path.stem
-    token = token_of(cfg, ask_secret)
-    if cfg.mission_control_auth == "token" and not token:
+    tok, t0 = sign_in(cfg, ask_secret), clock()
+    if tok is None:
         print("No token - nothing was sent. Set MC_TOKEN or paste the token when asked.")
         return 2
-    tok, t0 = {"v": token, "refresh": refresh_of(cfg, ask_secret)}, clock()
     try:
         review, failed = converted_bundle(cfg, out, bundle, tok, ask_secret, opener, sleep, clock)
         print(f"  {gid}: {len(bundle.get('documents') or [])} file(s), {len(failed)} could not be converted "
@@ -1237,6 +1276,10 @@ def main(argv=None) -> int:
     r.add_argument("--detail", choices=("minimal", "full"))
     s = sub.add_parser("send", help="convert + send the bundles of a prepared run and read the results (menu 5)")
     s.add_argument("--bundle", metavar="FILE", help="test: convert, send and read ONE ready bundle file (no run records)")
+    s.add_argument("--run", metavar="NAME", help="this prepared run (no run question)")
+    s.add_argument("--all", action="store_true", help="every unsent bundle, no questions (menu 1 'send too'; tokens "
+                   "from MC_TOKEN / MC_REFRESH_TOKEN)")
+    s.add_argument("--width", type=int, default=0, help="bundles at once with --all (0 = mission_control_parallel)")
     t = sub.add_parser("test-bundle", help="the same as send --bundle FILE (Run.cmd test-bundle \"<file>\")")
     t.add_argument("bundle", metavar="FILE")
     sub.add_parser("check", help="settings + whether the endpoint answers (nothing is sent)")

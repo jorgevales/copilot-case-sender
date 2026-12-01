@@ -371,6 +371,38 @@ def run_mission_send() -> int:
     return subprocess.call([sys.executable, "-B", "-E", "-s", str(MISSION_SCRIPT), "send"])
 
 
+def ask_send_too(cfg, plan: dict, ask=ask_line, ask_secret=None):
+    """Menu 1 with Mission Control (user, 2026-12-01): send the bundles at the end of this same run?  If yes, BOTH tokens
+    are asked now, before any retrieval, and the refresh is tested at once (which route renews the token).
+    -> (tokens or None, bundles at once)."""
+    if plan.get("mode") != "full" or plan.get("reviewer") != "mission_control" or not cfg.mission_control_url:
+        return None, 0
+    sys.path.insert(0, str(MISSION_SCRIPT.parent))
+    import mission_control as MC                    # noqa: E402  (its imports are already on the path)
+    if ask is ask_line and not MC.keyboard():       # no keyboard (scripted run): prepare only, as before
+        return None, 0
+    answer = ask("\nSend the bundles to Mission Control at the end of this run too? Enter = yes, n = prepare only "
+                 "(send later with menu 5): ", "n").lower()
+    if answer in ("n", "no"):
+        return None, 0
+    print("Mission Control sign-in - asked now so everything can be sent when the bundles are ready:")
+    tok = MC.sign_in(cfg, ask_secret or MC.shown_input)
+    if tok is None:
+        print("  No token - this run only prepares the bundles (send them later with menu 5).")
+        return None, 0
+    width = MC.ask_width(max(1, int(cfg.mission_control_parallel)), 999, lambda p: ask(p, ""))
+    return tok, width
+
+
+def run_mission_send_all(paths: P.Paths, tok: dict, width: int) -> int:
+    """The end of menu 1 'send too': every bundle of this run, no questions.  The tokens go to that process only
+    (its environment, never a file); with the AUTOMATIC route it renews them itself."""
+    env = {**os.environ, "MC_TOKEN": tok.get("v", ""), "MC_REFRESH_TOKEN": tok.get("refresh", "")}
+    print("\nSending this run's bundles to Mission Control ...\n", flush=True)
+    return subprocess.call([sys.executable, "-B", "-E", "-s", str(MISSION_SCRIPT), "send", "--run", paths.run.name,
+                            "--all", "--width", str(width)], env=env)
+
+
 def run_sender(paths: P.Paths, detail, script: Path) -> int:
     """System 3 in THIS console (its questions and the Enter).  Ctrl+C belongs to it: the first press stops it safely."""
     cmd = [sys.executable, "-B", "-E", "-s", str(script), "run", "--pipeline", str(paths.run)]
@@ -451,6 +483,10 @@ def run_mode(cfg, mode: str, args) -> int:
     if not any(c["needs"] in ("download", "send") for c in plan["cases"]):
         print("\nNothing to do in this run.")
         return finish(paths, plan, control, 0, cfg=cfg, log=log)
+    tok, width = ask_send_too(cfg, plan) if reviewer == "mission_control" else (None, 0)
+    if tok is not None:
+        plan["mc_send_after"] = True                # the Mission Control console says so on its banner
+        P.write_json(paths.plan, plan)
     procs = {}
     if plan["parts"]["part1"] or plan["parts"]["part2"]:
         shown = " and ".join(names[f"system{s}"] for s in "12" if plan["parts"][f"part{s}"])
@@ -497,6 +533,11 @@ def run_mode(cfg, mode: str, args) -> int:
         pass
     if procs:                                       # the systems Edge was used: no pointer may stay in its tabs
         sweep_pointer(cfg, procs, control)
+    if tok is not None:
+        if code == 0 and control.feed_closed() and not control.stopped():
+            run_mission_send_all(paths, tok, width)
+        else:
+            print("\nMission Control: nothing sent (the run did not finish) - send the bundles with menu 5.")
     return finish(paths, plan, control, code, edge_offset, cfg=cfg, log=log)
 
 

@@ -486,7 +486,7 @@ class Trigger(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def whole_run(base, monkeypatch, capsys, mode, cases, extra=None, argv_extra=()):
+def whole_run(base, monkeypatch, capsys, mode, cases, extra=None, argv_extra=(), send_too=False):
     cases_root, runtime = base / "cases", base / "runtime"
     cases_root.mkdir(exist_ok=True)
     runtime.mkdir(exist_ok=True)
@@ -532,6 +532,15 @@ def whole_run(base, monkeypatch, capsys, mode, cases, extra=None, argv_extra=())
         print(done.stdout + done.stderr)
         return done.returncode
     monkeypatch.setattr(R, "run_mission_send", mission_send)
+    if send_too:                                      # menu 1 "send too": tokens given up front, the send's text into capsys
+        monkeypatch.setattr(R, "ask_send_too", lambda cfg, plan, **k: ({"v": "TOKEN-X", "refresh": ""}, 1)
+                            if plan.get("mode") == "full" else (None, 0))
+        run = subprocess.run
+        def call(cmd, env=None, **k):
+            done = run(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+            print(done.stdout + done.stderr)
+            return done.returncode
+        monkeypatch.setattr(R.subprocess, "call", call)
     try:
         code = R.main(["--report", str(report), "--mode", mode, *argv_extra])
     finally:
@@ -714,3 +723,35 @@ def test_an_expired_token_is_renewed_with_the_refresh_token_and_shown_when_paste
     tok = {"v": "OLD", "refresh": "RT"}
     assert MC.with_token(mc_cfg(), tok, lambda p: pytest.fail("not asked"), call) == "ok"
     assert calls == ["OLD", "FROM-REFRESH"] and tok["v"] == "FROM-REFRESH"
+
+
+def test_the_refresh_is_tested_when_the_tokens_are_given_and_picks_the_route(monkeypatch, capsys):
+    monkeypatch.delenv("MC_TOKEN", raising=False)
+    monkeypatch.delenv("MC_REFRESH_TOKEN", raising=False)
+    answers = iter(["ACCESS", "RT-1"])
+    monkeypatch.setattr(MC, "refreshed", lambda cfg, tok, opener=None: "RENEWED")
+    tok = MC.sign_in(mc_cfg(), ask=lambda p: next(answers))
+    assert tok == {"v": "RENEWED", "refresh": "RT-1"} and "ROUTE: AUTOMATIC" in capsys.readouterr().out
+    answers = iter(["ACCESS", "RT-BAD"])
+    monkeypatch.setattr(MC, "refreshed", lambda cfg, tok, opener=None: "")
+    tok = MC.sign_in(mc_cfg(), ask=lambda p: next(answers))
+    assert tok == {"v": "ACCESS", "refresh": ""} and "ROUTE: MANUAL" in capsys.readouterr().out
+    assert MC.sign_in(mc_cfg(), ask=lambda p: "") is None                  # no token: nothing sent
+    RP = TP.load("run_pipeline", "orchestrator/run_pipeline.py")
+    plan = {"mode": "full", "reviewer": "mission_control"}
+    assert RP.ask_send_too(mc_cfg(), plan, ask=lambda p, d="": "n") == (None, 0)
+    answers = iter(["ACCESS", ""])
+    tok, width = RP.ask_send_too(mc_cfg(), plan, ask=lambda p, d="": "", ask_secret=lambda p: next(answers))
+    assert tok == {"v": "ACCESS", "refresh": ""} and width == 1
+    assert RP.ask_send_too(mc_cfg(), {**plan, "mode": "s12"}, ask=lambda p, d="": pytest.fail("not asked")) == (None, 0)
+
+
+def test_menu_1_can_send_everything_at_the_end_with_the_tokens_given_up_front(base, monkeypatch, capsys, trigger):
+    cases = [BH.case(hexid(1), "AB100000"), BH.case(hexid(4), "AB400000", source="Post")]
+    monkeypatch.delenv("MC_TOKEN", raising=False)
+    code, out, *_ = whole_run(base, monkeypatch, capsys, "full", cases, dict(trigger), ["--scope", "all"],
+                              send_too=True)
+    assert code == 0, out
+    assert "SENT at the end of this run" in out and "(sent next)" in out and "Sending this run's bundles" in out
+    assert len(Trigger.got) == 1 and Trigger.got[0][1] == "Bearer TOKEN-X" and "ROUTE: MANUAL" in out
+    assert "reviewed" in out and "Which ones?" not in out                  # no questions: every bundle went
