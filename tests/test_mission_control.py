@@ -252,9 +252,12 @@ def test_the_read_address_comes_from_the_trigger_address_and_never_trusts_the_ru
     assert MC.run_url(cfg, "079ca4e7-ab16") == ("https://mc.example.invalid/api/mission-control/teams/T-1/"
                                                 "workflow-runs/079ca4e7-ab16")
     assert MC.run_url(cfg, "R-1/../x") == MC.run_url(cfg, "R 1") == ""
-    assert MC.run_url(DU.mc_cfg(), "R-1") == ""                                   # not the standard address
-    assert MC.S.mission_control_problems(DU.mc_cfg(mission_control_read_results=True)) != []
-    assert MC.S.mission_control_problems(DU.mc_cfg(mission_control_url=URL, mission_control_read_results=True)) == []
+    odd = DU.mc_cfg(mission_control_url="https://mc.example.invalid/trigger")
+    assert MC.run_url(odd, "R-1") == ""                                             # not the standard address
+    assert any("standard trigger address" in p for p in MC.S.mission_control_problems(odd))
+    assert MC.S.mission_control_problems(DU.mc_cfg()) == []
+    assert any("mission_control_convert_url is not set" in p
+               for p in MC.S.mission_control_problems(DU.mc_cfg(mission_control_convert_url="")))
 
 
 def test_the_review_is_found_in_the_variable_the_end_node_or_reported_as_a_failure():
@@ -290,7 +293,7 @@ def test_results_are_waited_for_a_fresh_token_asked_and_a_slow_run_left_for_late
         now[0] += s
     pending, tok = {"G1": "R-1", "G2": "R-2"}, {"v": "OLD"}
     stopped = MC.collect(DU.mc_cfg(mission_control_url=URL), out, pending, tok, lambda _: "Bearer NEW", opener,
-                         sleep, lambda: now[0] * 40)                      # each 15 s look counts as 10 minutes
+                         sleep, lambda: now[0] * 40)                      # each 4 s look counts as about 3 minutes
     assert stopped == "" and pending == {"G2": "R-2"} and tok["v"] == "NEW"
     assert ("R-1", "Bearer OLD") in seen and seen[-1][1] == "Bearer NEW"
     saved = json.loads((out / MC.RESULTS / "G1.json").read_text("utf-8"))
@@ -316,3 +319,91 @@ def test_the_results_workbook_is_a_clean_aptos_table_with_what_needs_a_person_fi
     assert z.read("xl/tables/table2.xml").decode().count("<tableColumn ") == len(MC.RW.FINDINGS)
     assert strings.index(">Fail<") < strings.index(">MC failed<") < strings.index(">Pass<")
     assert "wrong &amp; late &lt;sort code&gt;" in strings and "65-43-21" in strings and "agent crashed" in strings
+
+
+# ---------------------------------------------------------------------------------------------- converting (menu 5)
+
+class FakeMC:
+    """POST to the conversion workflow (W-C) -> CONV-n, to the review (W-9) -> RUN-n; GET -> the finished run."""
+
+    def __init__(self, fail=()):
+        self.posts, self.gets, self.fail = [], [], set(fail)
+
+    def __call__(self, req, timeout):
+        if req.get_method() == "POST":
+            obj = json.loads(json.loads(req.data)["triggerInput"])
+            self.posts.append((req.full_url.split("/workflows/")[1].split("/")[0], obj))
+            kind = "CONV" if "/W-C/" in req.full_url else "RUN"
+            n = sum(1 for k, _ in self.posts if (k == "W-C") == (kind == "CONV"))
+            return DU.Resp(202, json.dumps({"runId": f"{kind}-{n}"}).encode())
+        run_id = req.full_url.rsplit("/", 1)[1]
+        self.gets.append(run_id)
+        if run_id.startswith("CONV-"):
+            doc = [o for k, o in self.posts if k == "W-C"][int(run_id[5:]) - 1] if run_id != "CONV-OLD" else \
+                {"documentId": "D3", "instructionId": "i2"}
+            did = doc["documentId"]
+            run = {"status": "Failed" if did in self.fail else "Completed", "variables": [{
+                "key": "convertedDocument",
+                "value": f"=== DOCUMENT {did} ===\ninstructionId: {doc['instructionId']}\ntext of {did}"}]}
+        else:
+            run = run_with()
+        return DU.Resp(200, json.dumps(run).encode())
+
+
+def entry(did, iid, name):
+    return {"documentId": did, "instructionId": iid, "fileName": name, "fileType": "application/pdf",
+            "uploadedAt": "", "mapOriginLabel": "unknown", "contentBase64": base64.b64encode(b"%PDF").decode()}
+
+
+BUNDLE = {"groupId": "G1", "instructions": [
+    {"instructionId": "i1", "documents": [{"documentId": "D1", "fileName": "D1_a.pdf"},
+                                          {"documentId": "D2", "fileName": "D2_mail.eml"}]},
+    {"instructionId": "i2", "documents": [{"documentId": "D1", "fileName": "D1_a.pdf"},
+                                          {"documentId": "D3", "fileName": "D3_x.png"}]}],
+    "documents": [entry("D1", "i1", "D1_a.pdf"), entry("D2", "i1", "D2_mail.eml"), entry("D2-ATT1", "i1", "scan.pdf"),
+                  entry("D1", "i2", "D1_a.pdf"), entry("D3", "i2", "D3_x.png")]}
+
+
+def test_each_document_is_converted_once_embedded_per_instruction_and_a_failure_tried_again(base):
+    cfg, mc = DU.mc_cfg(), FakeMC(fail={"D3"})
+    review, failed = MC.converted_bundle(cfg, base, BUNDLE, {"v": "T"}, None, mc, lambda s: None, lambda: 0)
+    assert [o["documentId"] for k, o in mc.posts] == ["D1", "D2", "D2-ATT1", "D3"] and failed == ["D3"]
+    assert review["documents"] == [] and "contentBase64" not in json.dumps(review)
+    i1, i2 = ({d["documentId"]: d for d in i["documents"]} for i in review["instructions"])
+    assert list(i1) == ["D1", "D2", "D2-ATT1"] and i1["D2-ATT1"]["fileName"] == "scan.pdf"   # attachment: own entry
+    assert "instructionId: i1\ntext of D1" in i1["D1"]["markdown"] and "instructionId: i2\ntext of D1" in i2["D1"]["markdown"]
+    assert i2["D3"]["markdown"] == MC.failed_note(entry("D3", "i2", "D3_x.png"))
+    assert i2["D3"]["markdown"].splitlines()[-2] == "conversion: " + MC.FAILED_TEXT
+    assert sorted(p.name for p in (base / MC.CONVERTED).iterdir()) == ["D1.md", "D2-ATT1.md", "D2.md"]
+    MC.converted_bundle(cfg, base, BUNDLE, {"v": "T"}, None, mc, lambda s: None, lambda: 0)
+    assert [o["documentId"] for k, o in mc.posts][4:] == ["D3"]               # cached ones never again; D3 retried
+    log = (base / MC.CONVERSION_LOG).read_text("utf-8")
+    assert "text of" not in log and "D3,CONV-4,Failed - " not in log and ",Failed," in log
+
+
+def test_a_conversion_started_earlier_is_read_again_never_started_twice(base):
+    MC.log_conversion(base, "G1", "D3", "CONV-OLD", "started", 0)            # the earlier menu 5 stopped here
+    mc = FakeMC()
+    _, failed = MC.converted_bundle(DU.mc_cfg(), base, BUNDLE, {"v": "T"}, None, mc, lambda s: None, lambda: 0)
+    assert "D3" not in [o["documentId"] for k, o in mc.posts] and "CONV-OLD" in mc.gets and failed == []
+
+
+def test_the_test_bundle_option_leaves_no_run_record(base, monkeypatch):
+    run = base / "run"
+    (run / MC.BUNDLES).mkdir(parents=True)
+    path = run / MC.BUNDLES / "G1.json"
+    path.write_text(json.dumps(BUNDLE), "utf-8")
+    monkeypatch.setenv("MC_TOKEN", "T")
+    mc = FakeMC(fail={"D3"})
+    assert MC.test_bundle(DU.mc_cfg(), path, mc, lambda s: None, None, lambda: 0) == 0
+    saved = json.loads((run / "G1.test-result.json").read_text("utf-8"))
+    assert saved["runId"] == "RUN-1" and saved["fileWarning"] == MC.FILE_WARNING and saved["conversionFailures"] == ["D3"]
+    assert saved["review"] == REVIEW                                          # the review itself is never changed
+    assert not (run / MC.SENT_LOG).exists() and not (run / MC.RESULTS).exists() and not (run / MC.FAILURES).exists()
+
+
+def test_how_many_bundles_at_once_is_asked_with_the_setting_as_enter():
+    answers = iter(["x", "3"])
+    assert MC.ask_width(1, 5, lambda _: next(answers)) == 3
+    assert MC.ask_width(2, 5, lambda _: "") == 2 and MC.ask_width(1, 2, lambda _: "9") == 2
+    assert MC.ask_width(4, 1, lambda _: pytest.fail("not asked")) == 1

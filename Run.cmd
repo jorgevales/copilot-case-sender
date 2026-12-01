@@ -9,6 +9,8 @@ rem   Run.cmd check       validate everything without sending (add --browser to 
 rem                       reviewer it also checks that Azure answers
 rem   Run.cmd plan        dry run of what is in CASES_ROOT now
 rem   Run.cmd send-only   Part 3 alone: send the case folders already in CASES_ROOT (general review guidance)
+rem   Run.cmd test-bundle "<bundle file>"   Mission Control test: convert, send and read ONE ready bundle
+rem                       (no run records written; the answer is saved as <run>\<groupId>.test-result.json)
 rem   Run.cmd azure-test  LAPTOP ONLY: the Azure reviewer on made-up cases + accuracy report (--case-model, --limit)
 rem Keep this folder together on S:.  The only thing asked here is where python.exe is (saved once in local_python.cmd,
 rem never committed).
@@ -40,6 +42,7 @@ if /i "%~1"=="setup" set "TARGET=%~dp03_copilot_sender\copilot_case_sender.py"
 if /i "%~1"=="check" set "TARGET=%~dp03_copilot_sender\copilot_case_sender.py"
 if /i "%~1"=="plan" set "TARGET=%~dp03_copilot_sender\copilot_case_sender.py"
 if /i "%~1"=="send-only" set "TARGET=%~dp03_copilot_sender\copilot_case_sender.py"
+if /i "%~1"=="test-bundle" set "TARGET=%~dp03_mission_control\mission_control.py"
 if /i "%~1"=="azure-test" set "TARGET=%~dp0orchestrator\azure_test.py"
 "%SENDER_PY%" -B -E -s "%TARGET%" %*
 set "SENDER_EXIT=%ERRORLEVEL%"

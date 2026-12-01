@@ -20,7 +20,7 @@
    - `RUNTIME_ROOT\mission-control\<run>\bundles\<groupId>.json`: ready to send;
    - `RUNTIME_ROOT\mission-control\<run>\held\<groupId>.json`: failed a check; never sent.
 2. **Menu 5 sends.** Pick a prepared run (Enter = the newest). The bundles not sent yet are listed **biggest
-   first**: number, size (as sent, MB), documents, instructions, bundle name, and a mark when over the warning size.
+   first**: number, size of its files (MB), documents, instructions, bundle name, and a mark when over the warning size.
    Then choose which to send:
 
    | Type | Sends |
@@ -32,26 +32,57 @@
    | `under 5` / `over 5` | those up to / above 5 MB |
    | `none` | nothing |
 
-   You confirm the choice (Enter = yes, `n` = choose again). Only then is the token asked, so its 5 minutes start
-   at the send. The chosen bundles go **smallest first**, `mission_control_parallel` at a time (default 2), with a
-   short pause. The ones not chosen stay ready for the next menu 5. No BAM Report question.
-   - A bundle bigger than `mission_control_warn_mb` (default 5 MB) is warned about but still sent. The endpoint's
-     real limit is not known yet.
+   You confirm the choice (Enter = yes, `n` = choose again). Then: **How many bundles at once?** (Enter = the setting
+   `mission_control_parallel`, default 1; try more on the VDI to learn Mission Control's limits). Only then is the
+   token asked. The chosen bundles go **smallest first**. The ones not chosen stay ready for the next menu 5. No BAM
+   Report question.
+   - **Each bundle (since 2026-12-01)**: Mission Control cannot run the conversion workflow from inside the review
+     workflow, so this script connects the two:
+     1. every unique `documentId` of the bundle goes, one file at a time, to the **conversion workflow** (setting
+        `mission_control_convert_url`) as one object `{documentId, instructionId, fileName, fileType, uploadedAt,
+        mapOriginLabel, contentBase64}`; the run is read every 4 s (max 15 minutes) and its `convertedDocument`
+        variable is the text;
+     2. a run that `Failed`, has no text, says `CONVERSION FAILED`, or is not finished in 15 minutes gets the
+        workflow's own note, written here (`=== DOCUMENT <id> ===` header, `conversion: CONVERSION FAILED - ...`);
+     3. the WHOLE text goes into `instructions[i].documents[j].markdown` of every instruction that lists that
+        document; for another instruction only its header line `instructionId: ...` changes. E-mail attachments
+        (`<id>-ATT<n>`) and an Audit Trail sent as a document (`AUDIT-<id>`) get their own entry in their
+        instruction's `documents`;
+     4. the top-level `documents` is sent as `[]`: no file content ever goes to the review workflow;
+     5. the review is sent, and the next bundle starts. Every review is read at the end (step 3).
+   - Converted text is kept only in `RUNTIME_ROOT\mission-control\<run>\converted\<documentId>.md` (never in a
+     log), so a document is converted once per run, even when several bundles hold it. A failed conversion is not
+     kept: the next menu 5 tries it again. `conversion_log.csv` beside `sent_log.csv` keeps groupId, documentId,
+     runId, status, seconds (IDs only). A conversion started earlier and never finished (stopped, refused token) is
+     read again by its runId, never started twice.
+   - A bundle whose files are bigger than `mission_control_warn_mb` (default 5 MB) is warned about but still sent.
    - **The token** (`mission_control_auth = token`, the default) is taken from `MC_TOKEN` if it is set, else you
      paste it when asked. It is hidden, never saved, never printed. A pasted `Bearer ` prefix is removed.
-   - **HTTP 401/403** (token wrong or expired, which happens after about 5 minutes): you are asked for a fresh token
-     (hidden) and the sending, or the reading of results, goes on where it stopped. Enter with no token stops; choose
-     menu 5 again later: bundles already sent are skipped, results not read yet are collected.
-3. **Results (setting `mission_control_read_results`, off by default).** Turn it on in setup only once the use of
-   the read address by scripts is approved. Menu 5 then also brings each review's final answer back:
-   - first one look at the runs sent earlier without a result, then the sending, then every 15 s a look at each sent
-     run until it is `Completed` / `Failed` / `Cancelled` (about a minute each). A run still going after 15 minutes,
-     or when you press Ctrl+C, is collected by a later menu 5. Three "not found" answers (404) in a row: given up.
+   - **HTTP 401/403** (token wrong or expired; it now lasts while you stay signed in to Mission Control): you are
+     asked ONCE for a fresh token (hidden), whichever bundle met it, and the work goes on where it stopped (started
+     runs are read again, never re-sent). Enter with no token stops; choose menu 5 again later: bundles already sent
+     are skipped, conversions already done are reused, results not read yet are collected.
+   - **Test one bundle:** `Run.cmd test-bundle "<path of a bundles\<groupId>.json file>"` (same as
+     `mission_control.py send --bundle <file>`): convert, send and read that one bundle, with IDs, statuses and
+     timings on screen. Its answer is saved as `<run>\<groupId>.test-result.json`; nothing else is written (no
+     sent_log, already-done log, results or workbook), so the bundle still counts as not sent. Converted text is
+     cached as usual.
+3. **Results** (always, since 2026-12-01: the flows used are already approved). Menu 5 brings each review's final
+   answer back:
+   - first one look at the runs sent earlier without a result, then the sending, then every 4 s a look at each sent
+     run until it is `Completed` / `Failed` / `Cancelled`. Any other status is shown once and waited on. A run still
+     going after 10 minutes, or when you press Ctrl+C, is collected by a later menu 5. Three "not found" answers
+     (404) in a row: given up.
    - the address: `GET .../api/mission-control/teams/<team>/workflow-runs/<runId>`, the server and team taken from the
      trigger address (it must be the standard `.../integrations/teams/<team>/workflows/<workflow>/trigger`), the same
      token. The first answer's top-level keys (never data) are shown, because the shape is not verified yet.
    - the review: the `finalOutput` variable, else the `Return final file` End node's text. A run that `Failed`, or
      that took the technical-failure route, is **failed in MC**: menu 5 lists it again (marked) so you can re-send it.
+   - **file warning**: the review workflow now always returns `none`. When any conversion of the bundle failed, this
+     script sets `fileWarning` to `WARNING - one or more files could not be read. See the 'Unreadable file' findings
+     and check those files manually before relying on this review.` and adds `conversionFailures` (documentIds);
+     `review` is never changed. A failed document without an `Unreadable file` finding in the review is a **check
+     failure**: a `CHECK FAILURE` line on screen and in `conversion_log.csv`.
    - saved: `RUNTIME_ROOT\mission-control\<run>\results\<groupId>.json` (the review and the whole run) and
      **`CASES_ROOT\Mission Control results <run>.xlsx`**, rewritten at the end of every menu 5 (open in Excel -> a
      time-stamped copy beside it). Aptos 11, two Excel tables:
@@ -90,7 +121,9 @@ run's day), `documentMap`, `groupMap`, `instructions`, `documents`, `registerSna
   Trail PDF's text, page by page), `documents` (metadata only: `documentId`, `fileName`, `uploadedAt`,
   `mapOriginLabel` = `customer_likely` / `processor_likely` / `unknown`).
 - `documents[]`: one entry per (instruction, document): the same `documentId` twice when two instructions of the
-  bundle hold it, each copy with its own `instructionId`. The file content is in `contentBase64` here only.
+  bundle hold it, each copy with its own `instructionId`. The file content is in `contentBase64` here only. This is
+  the SAVED bundle: menu 5 sends these entries to the conversion workflow, and the review gets `documents: []` with
+  the converted text in `instructions[].documents[].markdown`.
   `fileType` is one of the values the workflow routes on. Images are wrapped in a PDF; with LibreOffice installed,
   old Office files are converted; `.eml` is turned into text plus one entry per attachment. Anything else is sent as
   it is (the workflow then marks it CONVERSION FAILED).
@@ -124,7 +157,7 @@ Authorization: Bearer <token>
 {"triggerInput": "<the bundle as ONE JSON string>"}      ->  202 {"runId": ..., "status": "Pending"}
 ```
 
-The review is asynchronous: its result is read back later only with `mission_control_read_results` (step 3). `RUNTIME_ROOT\mission-control\<run>\sent_log.csv` keeps
+Both workflows are asynchronous: each run is read back by GET (step 3). `RUNTIME_ROOT\mission-control\<run>\sent_log.csv` keeps
 `groupId, runId, httpStatus, sentAt` (IDs only). Every instruction of a sent bundle goes in the already-done log.
 
 | Outcome | Meaning |
@@ -154,6 +187,6 @@ system drive. `.msg` e-mails need `extract_msg`, which is not installed. Without
 
 ## Not done yet
 
-- Approval for scripts to use the read address (until then `mission_control_read_results` stays off), approval to
+- Approval to
   send real customer data, and long-lived credentials (a service account): see the brief's blockers.
 - The read answer's shape is taken from a downloaded run trace, not yet from a real GET.

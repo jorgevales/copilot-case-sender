@@ -76,9 +76,10 @@ stay in your local, git-ignored `sender_config.json`.
 - In a **full run with Mission Control** (since 2026-11-30) **nothing is sent**. Each case's files are prepared the
   moment it is complete; once System 1 and System 2 have finished **every** case, the run's cases are packed into
   **bundles** and saved (see `3_mission_control/README.md`). **Menu 5** lists them biggest first (size and number of
-  documents), lets you choose all, some or specific ones, and sends those with a fresh token (it lasts about 5 minutes; when it
-  expires you are asked for a new one). With the setting `mission_control_read_results` on (off until approved) it
-  then waits for each review's final answer and writes `CASES_ROOT\Mission Control results <run>.xlsx`. With **Copilot / Azure** each case still goes **the moment** its documents and snapshot are complete.
+  documents), lets you choose all, some or specific ones and how many go side by side, then (since 2026-12-01) converts
+  each document through Mission Control's conversion workflow, puts the text into the bundle, sends the review (no file
+  content) and waits for each review's final answer: `CASES_ROOT\Mission Control results <run>.xlsx`. A refused token
+  asks for a new one. With **Copilot / Azure** each case still goes **the moment** its documents and snapshot are complete.
   A case that fails is reported in plain words and the run goes on with the next one.
 - **System 1 only / System 2 only**: what the other system already made is used. A case is moved into CASES_ROOT (ready
   for System 3) as soon as both halves exist; the rest is reported as **not complete yet** (not a problem). Without

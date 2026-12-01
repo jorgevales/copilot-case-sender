@@ -39,12 +39,23 @@ Part 3 is the rewrite ("2") of the older "Automatic daily statics review" runner
   improved: `prepare_many`, locked/damaged checks, temp under RUNTIME_ROOT\tmp). Menu 1 PREPARES only (per case as
   handed over, cached per Document ID in `<run>\prepared`; bundles saved FULL in `<run>\bundles` / failed checks in
   `<run>\held`); menu 5 (`mission_control.py send`, `run_pipeline.run_mission_send`) lists a picked run's unsent
-  bundles biggest first (MB as sent, docs, instructions), the user picks (`pick`: all / 1,3,5-8 / first N / last N /
-  not ... / under|over MB / none) + confirms, token asked AFTER the pick; chosen ones go smallest first, 2 at once, warn >5 MB, `{"triggerInput": json}` + Bearer from MC_TOKEN or a hidden
-  prompt (never saved); 401/403 = a fresh hidden token is asked and it goes on (Enter = stop; rerun resumes via
-  `sent_log.csv`); timeout = uncertain, never auto-resent.  `mission_control_read_results` (default False until its use
-  by scripts is approved): GET `.../teams/<team>/workflow-runs/<runId>` (team from the trigger path,
-  `S.RUNS_PATH`; runId must match `SAFE_ID`), one look at earlier runs, send, then poll every 15 s, max 15 min each,
+  bundles biggest first (MB of files, docs, instructions), the user picks (`pick`: all / 1,3,5-8 / first N / last N /
+  not ... / under|over MB / none) + confirms, then `ask_width` "how many bundles at once" (Enter = `mission_control_parallel`,
+  default 1; user tests MC limits live), token asked AFTER; chosen ones go smallest first, warn >5 MB, `{"triggerInput": json}` + Bearer from MC_TOKEN or a hidden
+  prompt (never saved); 401/403 = `with_token`: ONE fresh hidden token for all running bundles, the refused call made
+  again (Enter = stop; rerun resumes via `sent_log.csv` / `conversion_log.csv`); timeout = uncertain, never auto-resent.
+  **Conversion by the script (user, 2026-12-01; MC can't run the conversion workflow inside the review's file loop):**
+  `converted_bundle` = each unique documentId -> `convert_one` (POST `mission_control_convert_url` single-file object,
+  GET every 4 s, max 15 min; Failed / no `convertedDocument` / "CONVERSION FAILED" / timeout -> `failed_note`), text
+  cached `<run>\converted\<id>.md` (successes only: failures retried; `DOC_LOCKS` = once across parallel bundles;
+  a `started` row in conversion_log.csv = re-read, never re-POSTed); WHOLE text into instructions[].documents[].markdown
+  (`for_instruction` changes only the `instructionId:` line), ATT/AUDIT entries appended to their instruction,
+  top-level `documents: []`; failures in `conversion_failures.json` -> `with_failures`: fixed `FILE_WARNING` +
+  `conversionFailures`, review untouched, no "Unreadable file" finding = CHECK FAILURE (console + conversion_log only).
+  `Run.cmd test-bundle <file>` = `send --bundle` (`test_bundle`): no run records, `<run>\<gid>.test-result.json`.
+  Results ALWAYS read now (`mission_control_read_results` removed: flows approved): GET `.../teams/<team>/workflow-runs/<runId>`
+  (team from the trigger path, both addresses must match `S.RUNS_PATH`; runId must match `SAFE_ID`), one look at
+  earlier runs, send, then poll every 4 s, max 10 min each,
   Ctrl+C safe; finalOutput var (parsed up to twice) else the "Return final file" End node; Failed / technical failure
   = failed in MC -> offered again in menu 5; saved `<run>\results\<gid>.json` + `results_workbook.py` ->
   `CASES_ROOT\Mission Control results <run>.xlsx` (stdlib, Aptos 11, real tables Review + Findings, sorted Fail

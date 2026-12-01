@@ -397,14 +397,14 @@ DEFAULTS = {
     # Endpoints and keys live ONLY in the git-ignored sender_config.json; reports and check show a key as "set" / "not set".
     "reviewer": "mission_control",    # "mission_control" = 3_mission_control (send each case to the company workflow);
                                       # "copilot" = Edge + Microsoft 365 Copilot (this script); "azure" = 3_azure_reviewer
-    "mission_control_url": "",        # the workflow's /trigger endpoint (https://...); "" = not connected yet: bundles only saved
+    "mission_control_url": "",        # the REVIEW workflow's /trigger endpoint (https://...); "" = not connected yet: bundles only saved
+    "mission_control_convert_url": "",   # the CONVERSION workflow's /trigger endpoint: each document is converted first (menu 5)
     "mission_control_auth": "token",  # "token" (Bearer: MC_TOKEN or pasted at send time, never saved), "key" or "none"
     "mission_control_key": "",        # SECRET: never printed, never in a report
     "mission_control_key_header": "api-key",
     "mission_control_timeout": 120,   # seconds to wait for Mission Control to accept one bundle
-    "mission_control_parallel": 2,    # bundles sent at the same time (menu 5)
+    "mission_control_parallel": 1,    # bundles worked on at the same time (menu 5 asks; Enter there = this)
     "mission_control_warn_mb": 5,     # a bundle bigger than this is warned about (still sent; the real limit is unknown)
-    "mission_control_read_results": False,   # menu 5 reads each run's final answer back (off until its use is approved)
     # Sub Worktypes packed into Mission Control bundles (System 1's labels, compared loosely); others are not sent
     "mission_control_in_scope": ["Change of Signature", "Change of Correspondent", "Change of Mandate",
                                  "Change of Bank Details", "Change of Address"],
@@ -521,17 +521,19 @@ def ask_mission_control(cur: dict) -> None:
     """Part 3 = Mission Control: its endpoint (empty = not connected yet) and how to sign in to it."""
     print("\nMISSION CONTROL - the run's cases are packed into bundles (one customer + one Sub Worktype each) for the\n"
           "  company workflow; a full run prepares them, menu 5 sends them.  Leave the address empty until you have it.")
-    cur["mission_control_url"] = ask_text("  Mission Control trigger address (https://...; Enter = not connected yet)",
+    cur["mission_control_url"] = ask_text("  Mission Control REVIEW trigger address (https://...; Enter = not connected yet)",
                                           cur.get("mission_control_url") or "", True)
+    cur["mission_control_convert_url"] = ask_text("  Mission Control CONVERSION trigger address (https://...)",
+                                                  cur.get("mission_control_convert_url") or "", True)
+    value = ask_text("  Bundles worked on at the same time (menu 5 asks each time; this is its Enter answer)",
+                     str(cur.get("mission_control_parallel") or 1))
+    cur["mission_control_parallel"] = int(value) if value.strip().isdigit() else value
     auth = ask_text("  How to sign in: token (asked at send time, or MC_TOKEN), key, or none",
                     cur.get("mission_control_auth") or "token").strip().lower()
     cur["mission_control_auth"] = auth if auth in ("none", "key", "token") else "token"
     scope = ask_text("  Sub Worktypes sent to Mission Control (comma-separated)",
                      ", ".join(cur.get("mission_control_in_scope") or DEFAULTS["mission_control_in_scope"]))
     cur["mission_control_in_scope"] = [s.strip() for s in scope.split(",") if s.strip()]
-    read = ask_text("  Read each review's result back after sending (yes/no; only once its use is approved)",
-                    "yes" if cur.get("mission_control_read_results") else "no").strip().lower()
-    cur["mission_control_read_results"] = read in ("y", "yes")
     if cur["mission_control_auth"] == "key":
         cur["mission_control_key_header"] = ask_text("  Name of the header that carries the key",
                                                      cur.get("mission_control_key_header") or "api-key")
@@ -548,11 +550,19 @@ def mission_control_problems(cfg) -> list:
     """Problems of the Mission Control settings (labels only: never the address or the key in the text)."""
     out = []
     url = str(getattr(cfg, "mission_control_url", "") or "")
-    if url:
-        u = urlparse(url)
+    convert = str(getattr(cfg, "mission_control_convert_url", "") or "")
+    if url and not convert:
+        out.append("mission_control_convert_url is not set (every document is converted before its review is sent)")
+    for key, value in (("mission_control_url", url), ("mission_control_convert_url", convert)):
+        if not value:
+            continue
+        u = urlparse(value)
         local = (u.hostname or "") in ("127.0.0.1", "localhost")
         if not u.netloc or not (u.scheme == "https" or (u.scheme == "http" and local)):
-            out.append("mission_control_url must be an https:// address")
+            out.append(f"{key} must be an https:// address")
+        elif not RUNS_PATH.search(u.path):          # the runs are read back through the team in this address
+            out.append(f"{key} must be the workflow's standard trigger address "
+                       "(.../integrations/teams/<team>/workflows/<workflow>/trigger)")
     if getattr(cfg, "mission_control_auth", "none") not in ("none", "key", "token"):
         out.append("mission_control_auth must be 'token', 'key' or 'none'")
     elif cfg.mission_control_auth == "key":
@@ -567,11 +577,6 @@ def mission_control_problems(cfg) -> list:
     scope = getattr(cfg, "mission_control_in_scope", None)
     if not isinstance(scope, list) or not scope or not all(isinstance(s, str) and s.strip() for s in scope):
         out.append("mission_control_in_scope must be a list of Sub Worktype names")
-    if not isinstance(getattr(cfg, "mission_control_read_results", False), bool):
-        out.append("mission_control_read_results must be true or false")
-    elif cfg.mission_control_read_results and url and not RUNS_PATH.search(urlparse(url).path):
-        out.append("mission_control_read_results needs the workflow's standard trigger address "
-                   "(.../integrations/teams/<team>/workflows/<workflow>/trigger)")
     mb = getattr(cfg, "mission_control_warn_mb", 5)
     if isinstance(mb, bool) or not isinstance(mb, (int, float)) or mb <= 0:
         out.append("mission_control_warn_mb must be a number above 0")
@@ -1103,7 +1108,8 @@ def register_redactions(red: Redactor, cfg, policy: PathPolicy | None) -> None:
               "edge_executable": "EDGE_EXECUTABLE", "node_executable": "NODE_EXECUTABLE",
               "dependency_directory": "DEPENDENCY_DIR", "approved_root": "APPROVED_ROOT",
               "approved_unc_root": "APPROVED_UNC_ROOT", "driver_cache_dir": "DRIVER_CACHE_DIR", "guidance_dir": "GUIDANCE_DIR",
-              "bam_reports_dir": "BAM_REPORTS_DIR", "mission_control_url": "MISSION_CONTROL_ENDPOINT"}
+              "bam_reports_dir": "BAM_REPORTS_DIR", "mission_control_url": "MISSION_CONTROL_ENDPOINT",
+              "mission_control_convert_url": "MISSION_CONTROL_CONVERSION_ENDPOINT"}
     for key, label in labels.items():
         red.add(getattr(cfg, key, ""), label)
     for key, label in (("system1_name", "System 1"), ("system2_name", "System 2")):   # your names stay off shared logs
