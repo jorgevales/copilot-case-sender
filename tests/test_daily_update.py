@@ -742,7 +742,7 @@ def test_the_refresh_is_tested_when_the_tokens_are_given_and_picks_the_route(mon
     assert RP.ask_send_too(mc_cfg(), plan, ask=lambda p, d="": "n") == (None, 0)
     answers = iter(["ACCESS", ""])
     tok, width = RP.ask_send_too(mc_cfg(), plan, ask=lambda p, d="": "", ask_secret=lambda p: next(answers))
-    assert tok == {"v": "ACCESS", "refresh": ""} and width == 1
+    assert tok == {"v": "ACCESS", "refresh": ""} and width == 4                # Enter = mission_control_parallel
     assert RP.ask_send_too(mc_cfg(), {**plan, "mode": "s12"}, ask=lambda p, d="": pytest.fail("not asked")) == (None, 0)
 
 

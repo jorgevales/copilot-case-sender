@@ -367,7 +367,7 @@ BUNDLE = {"groupId": "G1", "instructions": [
 def test_each_document_is_converted_once_embedded_per_instruction_and_a_failure_tried_again(base):
     cfg, mc = DU.mc_cfg(), FakeMC(fail={"D3"})
     review, failed = MC.converted_bundle(cfg, base, BUNDLE, {"v": "T"}, None, mc, lambda s: None, lambda: 0)
-    assert [o["documentId"] for k, o in mc.posts] == ["D1", "D2", "D2-ATT1", "D3"] and failed == ["D3"]
+    assert sorted(o["documentId"] for k, o in mc.posts) == ["D1", "D2", "D2-ATT1", "D3"] and failed == ["D3"]   # side by side
     assert review["documents"] == [] and "contentBase64" not in json.dumps(review)
     i1, i2 = ({d["documentId"]: d for d in i["documents"]} for i in review["instructions"])
     assert list(i1) == ["D1", "D2", "D2-ATT1"] and i1["D2-ATT1"]["fileName"] == "scan.pdf"   # attachment: own entry
@@ -407,3 +407,32 @@ def test_how_many_bundles_at_once_is_asked_with_the_setting_as_enter():
     assert MC.ask_width(1, 5, lambda _: next(answers)) == 3
     assert MC.ask_width(2, 5, lambda _: "") == 2 and MC.ask_width(1, 2, lambda _: "9") == 2
     assert MC.ask_width(4, 1, lambda _: pytest.fail("not asked")) == 1
+
+
+@pytest.fixture(autouse=True)
+def _close_mission_control_logs():
+    yield
+    MC.close_files()                                  # menu 5 keeps its CSV logs open; a test leaves none behind
+    MC.CONV_STARTED.clear()
+
+
+def test_menu_5_lists_the_bundles_from_the_index_without_opening_them(base):
+    out = base / "run"
+    (out / MC.BUNDLES).mkdir(parents=True)
+    (out / MC.BUNDLES / "G-big.json").write_text("not read" * 100, "utf-8")     # unreadable: proves it is not opened
+    (out / MC.BUNDLES / "G-old.json").write_text(json.dumps({"documents": [1], "instructions": [{"instructionId": "i9"}],
+                                                             "clientId": "C9"}), "utf-8")
+    (out / MC.INDEX).write_text(json.dumps({"G-big": MC.summary_of({"documents": [1, 2], "instructions": [
+        {"instructionId": "i1"}], "clientId": "C1"}, 7.5)}), "utf-8")
+    files = MC.bundle_files(out)
+    assert [f.stem for f in files] == ["G-old", "G-big"]                       # smallest first
+    rows = MC.bundle_rows(files)
+    assert [(r[0].stem, r[2], r[3]) for r in rows] == [("G-big", 2, 1), ("G-old", 1, 1)] and rows[0][1] == 7.5
+    assert json.loads((out / MC.INDEX).read_text("utf-8"))["G-old"]["clientId"] == "C9"   # added once, then reused
+
+
+def test_the_already_done_log_takes_a_whole_bundle_in_one_write(base):
+    log = MC.DL.DoneLog(base, "mission-control")
+    log.add_many([("system3", "i1", "sent", "A1", "bundle G", "run", "Change of Address"),
+                  ("system3", "i2", "sent", "A2", "bundle G", "run", "Change of Address")])
+    assert set(log.done_before(["i1", "i2", "i3"], ["system3"])) == {"i1", "i2"}

@@ -407,7 +407,9 @@ DEFAULTS = {
     "mission_control_client_id": "",  # "" = the access token's own client ID (azp / appid)
     "mission_control_scope": "",      # "" = the access token's own scopes
     "mission_control_timeout": 120,   # seconds to wait for Mission Control to accept one bundle
-    "mission_control_parallel": 1,    # bundles worked on at the same time (menu 5 asks; Enter there = this)
+    "mission_control_parallel": 4,    # bundles worked on at the same time (menu 5 asks; Enter there = this)
+    "mission_control_convert_parallel": 6,   # documents converted at the same time, all bundles together
+    "mission_control_read_parallel": 8,      # results read at the same time (while the bundles are still being sent)
     "mission_control_warn_mb": 5,     # a bundle bigger than this is warned about (still sent; the real limit is unknown)
     # Sub Worktypes packed into Mission Control bundles (System 1's labels, compared loosely); others are not sent
     "mission_control_in_scope": ["Change of Signature", "Change of Correspondent", "Change of Mandate",
@@ -1035,6 +1037,7 @@ class Log:
         self.redact, self.file, self.detail, self.show_ids = redact, None, detail, show_ids
         self.events, self.errors, self.console = [], [], []        # in-memory copies for the run report: REAL values, never printed or filed
         self.held, self._lock = None, threading.Lock()              # held: console lines kept back while a question waits for you
+        self._fh, self._fh_path, self._file_lock = None, None, threading.Lock()   # the open event log (see __call__)
         if rt:
             self.file = rt.logs / f"events-{datetime.datetime.now():%Y%m%d-%H%M%S}.txt"   # one JSON event per line; .txt so Copilot accepts it as an attachment
 
@@ -1065,10 +1068,16 @@ class Log:
         if self.detail == "full" or phase in MINIMAL_PHASES:
             self.say(text)
         if self.file:
-            try:
-                with open(self.file, "a", encoding="utf-8") as fh:
-                    fh.write(json.dumps({"ts": now(), "phase": phase, "case": alias, **fields}) + "\n")
+            try:  # the file stays OPEN (opening it on S: for every line made each console line slow); flushed per line
+                with self._file_lock:
+                    if getattr(self, "_fh", None) is None or self._fh_path != self.file:
+                        if getattr(self, "_fh", None) is not None:
+                            self._fh.close()
+                        self._fh, self._fh_path = open(self.file, "a", encoding="utf-8"), self.file
+                    self._fh.write(json.dumps({"ts": now(), "phase": phase, "case": alias, **fields}) + "\n")
+                    self._fh.flush()
             except OSError:
+                self._fh = None
                 pass  # logging must never decide whether a case is sent; the journal is what matters
 
 

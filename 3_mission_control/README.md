@@ -15,6 +15,16 @@ itself) or `ROUTE: MANUAL` (no / refused refresh token: paste a fresh token when
 once. Once System 1 + 2 are done and the bundles are built, every bundle of the run is converted, sent and its result
 read, with no more questions (`send --run <run> --all`; the tokens go to that process's environment only, never a
 file). A stopped run sends nothing: use menu 5. Menu 5 does the same refresh test the moment the tokens are given.
+
+**Speed for ~1000 instructions** (user, 2026-12-01). Workers side by side: bundles (`mission_control_parallel`,
+default 4; menu 5 asks), document conversions for all bundles together (`mission_control_convert_parallel`, 6),
+results read (`mission_control_read_parallel`, 8) - and results are read WHILE the bundles are still being sent.
+Bundles are built 6 at a time at the end of menu 1. Menu 5 never opens the big bundle files to list them: their
+summaries are in `<run>\bundle_index.json` (a bundle missing there is read once and added). The CSV logs stay open
+for the whole menu 5 (one open on S:, flushed per row), conversion_log.csv is read once (not before every document),
+the already-done log takes a bundle in one write, and the console's event log file stays open. A conversion is looked
+at after 1, 2, 3 s, then every 4 s. Menu 5 runs inside the menu's own Python (no second start from S:). A pasted token
+is echoed in one go.
 | `bundles.py` | Groups the instructions, builds each bundle, checks it before it may be sent |
 | `results_workbook.py` | `Mission Control results <run>.xlsx` from the results read back |
 | `ccla_prepare_documents.py` | Turns each case file into the entries the workflow expects (also usable on its own: `python ccla_prepare_documents.py <file> ...`) |

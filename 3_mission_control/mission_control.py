@@ -92,6 +92,11 @@ FAILED_TEXT = ("CONVERSION FAILED - this file type could not be converted or the
 FILE_WARNING = ("WARNING - one or more files could not be read. See the 'Unreadable file' findings and check those "
                 "files manually before relying on this review.")
 LOCK = threading.Lock()                             # the token, the logs and conversion_failures.json
+FILE_LOCK = threading.Lock()                        # the open CSV logs, the conversion memory, the conversion slots
+OPEN_FILES, CONV_STARTED, SLOTS = {}, {}, {}        # path -> open log; run -> {documentId: runId}; "convert" -> limit
+INDEX = "bundle_index.json"                         # RUNTIME_ROOT\mission-control\<run>\bundle_index.json (summaries)
+BUILD_WORKERS = 6                                   # bundles built side by side at the end of menu 1
+READ_WORKERS = 8                                    # bundle files read side by side when the index lacks them
 DOC_LOCKS = {}                                      # documentId -> lock: shared by two running bundles = converted once
 SAFE_ID = re.compile(r"[A-Za-z0-9-]{1,80}")
 READ_LIMIT = 64 * 1024 * 1024
@@ -149,30 +154,67 @@ def build_bundles(cfg, paths: P.Paths) -> dict:
                 for iid in (doc_map or {}).get("instructions") or {}}
     groups, skipped = B.group(doc_map, in_scope(cfg))
     results = {iid: ("out_of_scope", why) for iid, why in skipped.items()}
-    for key, iids in groups.items():
+    index = {}
+
+    def one(key, iids):                                     # bundles are built side by side (BUILD_WORKERS)
         gid = B.group_id(paths.run.name, *key)
         why = B.hold_reason(doc_map, iids)
         if why:
-            for iid in iids:
-                results[iid] = ("held", f"bundle {gid} held (not sent): {why}")
-            continue
+            return {iid: ("held", f"bundle {gid} held (not sent): {why}") for iid in iids}
         try:
             bundle, notes = B.build(paths.run.name, key, iids, doc_map, rel_map, paths.cases_root, out / PREPARED)
         except Exception as exc:                            # noqa: BLE001 - one bundle never stops the others
-            for iid in iids:
-                results[iid] = ("failed", f"bundle {gid} could not be built ({type(exc).__name__})")
-            continue
+            return {iid: ("failed", f"bundle {gid} could not be built ({type(exc).__name__})") for iid in iids}
         bad = B.problems(bundle)
         P.write_json(out / (HELD if bad else BUNDLES) / f"{gid}.json", bundle)
         size = len(B.body(bundle)) / (1024 * 1024)
+        if not bad:
+            index[gid] = summary_of(bundle, size)
         issues = len(bundle["documentMap"]["fileIssues"])
         line = (f"bundle {gid}: {len(iids)} instruction(s), {len(bundle['documents'])} document(s), {size:.1f} MB"
                 + (f", {issues} file issue(s) noted for the agents" if issues else "")
                 + (f" - {len(notes)} note(s): " + "; ".join(notes) if notes else ""))
-        for iid in iids:
-            results[iid] = (("failed", f"bundle {gid} failed its checks (saved in 'held', not sent): "
-                             + "; ".join(bad[:5])) if bad else ("prepared", line + " - send it with menu 5"))
+        return {iid: (("failed", f"bundle {gid} failed its checks (saved in 'held', not sent): " + "; ".join(bad[:5]))
+                      if bad else ("prepared", line + " - send it with menu 5")) for iid in iids}
+
+    with concurrent.futures.ThreadPoolExecutor(BUILD_WORKERS) as pool:
+        for part in pool.map(lambda kv: one(*kv), list(groups.items())):
+            results.update(part)
+    if index:
+        P.write_json(out / INDEX, {**(P.read_json(out / INDEX) or {}), **index})
     return results
+
+
+def summary_of(bundle: dict, mb: float) -> dict:
+    """What menu 5 shows of a bundle, kept in <run>\\bundle_index.json so the big bundle files are never opened just to
+    list them (user, 2026-12-01: ~1000 instructions a run)."""
+    return {"mb": round(mb, 3), "documents": len(bundle.get("documents") or []), "clientId": bundle.get("clientId", ""),
+            "subWorktype": bundle.get("subWorktype", ""),
+            "instructionIds": [i.get("instructionId", "") for i in bundle.get("instructions") or []]}
+
+
+def bundle_index(out: Path, files: list) -> dict:
+    """groupId -> summary for `files`: from the index; a bundle missing there (built before it existed) is read once,
+    side by side, and added to it."""
+    index = P.read_json(out / INDEX) or {}
+    missing = [f for f in files if f.stem not in index]
+
+    def read(f):
+        try:
+            b = json.loads(f.read_text("utf-8"))
+            return f.stem, summary_of(b, len(B.body(b)) / (1024 * 1024))
+        except (OSError, ValueError):
+            return f.stem, None
+    if missing:
+        with concurrent.futures.ThreadPoolExecutor(READ_WORKERS) as pool:
+            found = {g: s for g, s in pool.map(read, missing) if s}
+        if found:
+            index.update(found)
+            try:
+                P.write_json(out / INDEX, index)
+            except OSError:
+                pass
+    return index
 
 
 # ---------------------------------------------------------------------------------------------- run --pipeline
@@ -401,13 +443,32 @@ def sent_log(out: Path) -> dict:
         return {}
 
 
+def append_row(path: Path, columns: list, row: list) -> None:
+    """One CSV row, the file kept OPEN for the whole menu 5 (opening a file on S: for every row was slow); flushed at
+    once, so the row is on disk even if the window is closed.  close_files() at the end."""
+    with FILE_LOCK:
+        fh = OPEN_FILES.get(str(path))
+        if fh is None:
+            new = not path.exists()
+            fh = OPEN_FILES[str(path)] = open(path, "a", encoding="utf-8", newline="")
+            if new:
+                csv.writer(fh).writerow(columns)
+        csv.writer(fh).writerow(row)
+        fh.flush()
+
+
+def close_files() -> None:
+    with FILE_LOCK:
+        for fh in OPEN_FILES.values():
+            try:
+                fh.close()
+            except OSError:
+                pass
+        OPEN_FILES.clear()
+
+
 def log_send(out: Path, gid: str, run_id: str, status: str) -> None:
-    new = not (out / SENT_LOG).exists()
-    with open(out / SENT_LOG, "a", encoding="utf-8", newline="") as fh:
-        w = csv.writer(fh)
-        if new:
-            w.writerow(SENT_COLUMNS)
-        w.writerow([gid, run_id, status, P.now()])
+    append_row(out / SENT_LOG, SENT_COLUMNS, [gid, run_id, status, P.now()])
 
 
 def already_sent(row: dict) -> bool:
@@ -421,28 +482,33 @@ def shown_input(prompt: str = "") -> str:
     if os.name != "nt":
         return input(prompt)
     import msvcrt
-    for ch in prompt:
-        msvcrt.putwch(ch)
+    sys.stdout.write(prompt)
+    sys.stdout.flush()
     typed = []
     while True:
-        ch = msvcrt.getwch()
-        if ch in "\r\n":
-            msvcrt.putwch("\r")
-            msvcrt.putwch("\n")
-            return "".join(typed)
-        if ch == "\x03":
-            raise KeyboardInterrupt
-        if ch == "\b":
-            if typed:
-                typed.pop()
-                for c in "\b \b":
-                    msvcrt.putwch(c)
-            continue
-        if ch in ("\x00", "\xe0"):                          # arrow / function key: its second half is skipped
-            msvcrt.getwch()
-            continue
-        typed.append(ch)
-        msvcrt.putwch(ch)
+        echo, keys = [], [msvcrt.getwch()]
+        while msvcrt.kbhit():                               # a paste arrives as a burst: take it all, echo it ONCE
+            keys.append(msvcrt.getwch())                    # (one key at a time crawled on the VDI console)
+        it = iter(keys)
+        for ch in it:
+            if ch in "\r\n":
+                sys.stdout.write("".join(echo) + "\n")
+                sys.stdout.flush()
+                return "".join(typed)
+            if ch == "\x03":
+                raise KeyboardInterrupt
+            if ch == "\b":
+                if typed:
+                    typed.pop()
+                    echo.append("\b \b")
+            elif ch in ("\x00", "\xe0"):                    # arrow / function key: its second half is skipped
+                if next(it, None) is None:
+                    msvcrt.getwch()
+            else:
+                typed.append(ch)
+                echo.append(ch)
+        sys.stdout.write("".join(echo))
+        sys.stdout.flush()
 
 
 def token_of(cfg, ask=shown_input) -> str:
@@ -651,17 +717,25 @@ PICK_HELP = ("Which ones?  Enter = all  |  1,3,5-8  |  first 3  |  last 3  |  no
              "over 5  |  none")
 
 
-def bundle_rows(files: list) -> list:
-    """(path, MB as sent, documents, instructions) of each bundle, biggest first."""
+def bundle_rows(files: list, index: dict | None = None) -> list:
+    """(path, MB as sent, documents, instructions) of each bundle, biggest first (from the index: no bundle opened)."""
+    index = bundle_index(files[0].parent.parent, files) if index is None and files else (index or {})
     rows = []
     for f in files:
-        try:
-            b = json.loads(f.read_text("utf-8"))
-            rows.append((f, len(B.body(b)) / (1024 * 1024), len(b.get("documents") or []),
-                         len(b.get("instructions") or [])))
-        except (OSError, ValueError):
-            rows.append((f, f.stat().st_size / (1024 * 1024), "?", "?"))
+        s = index.get(f.stem)
+        rows.append((f, s["mb"], s["documents"], len(s["instructionIds"])) if s
+                    else (f, f.stat().st_size / (1024 * 1024), "?", "?"))
     return sorted(rows, key=lambda r: r[1], reverse=True)
+
+
+def bundle_files(out: Path) -> list:
+    """The run's bundle files, smallest first (sizes come with the folder listing: no extra look per file)."""
+    try:
+        with os.scandir(out / BUNDLES) as it:
+            found = [(e.stat().st_size, e.path) for e in it if e.name.endswith(".json") and e.is_file()]
+    except FileNotFoundError:
+        return []
+    return [Path(p) for _, p in sorted(found)]
 
 
 def pick(text: str, sizes: list):
@@ -755,7 +829,10 @@ def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=inpu
         print("Mission Control: no endpoint address yet - add it in setup (menu 6). Nothing was sent.")
         return 2
     if getattr(args, "bundle", None):
-        return test_bundle(cfg, Path(args.bundle), opener, sleep, ask_secret, clock)
+        try:
+            return test_bundle(cfg, Path(args.bundle), opener, sleep, ask_secret, clock)
+        finally:
+            close_files()
     whole = bool(getattr(args, "all", False))          # menu 1 "send too": no question, every unsent bundle
     runs = prepared_runs(cfg)
     if getattr(args, "run", None):
@@ -765,11 +842,19 @@ def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=inpu
                                          else "yet - run a full run (menu 1) first."))
         return 0
     out = runs[0] if getattr(args, "run", None) else ask_run(runs, ask)
+    try:
+        return send_run(cfg, out, whole, args, opener, sleep, ask, ask_secret, clock)
+    finally:
+        close_files()
+
+
+def send_run(cfg, out: Path, whole: bool, args, opener, sleep, ask, ask_secret, clock) -> int:
+    CONV_STARTED.pop(str(out), None)                    # read from conversion_log.csv once, then kept in memory
     logged = sent_log(out)
     results = load_results(out)
     mc_failed = {g for g, r in results.items() if r.get("outcome") == "failed"
                  and r.get("runId") == (logged.get(g) or {}).get("runId")}
-    files = sorted((out / BUNDLES).glob("*.json"), key=lambda f: f.stat().st_size)   # smallest first
+    files = bundle_files(out)                           # smallest first
     todo = [f for f in files if not already_sent(logged.get(f.stem)) or f.stem in mc_failed]
     pending = {g: r["runId"] for g, r in logged.items() if already_sent(r) and r.get("runId")
                and (results.get(g) or {}).get("runId") != r["runId"]}
@@ -783,7 +868,8 @@ def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=inpu
         return 0
     warn = float(getattr(cfg, "mission_control_warn_mb", 5) or 5)
     marks = {f: "failed in MC" for f in todo if f.stem in mc_failed}
-    chosen = set(todo if whole else ask_bundles(bundle_rows(todo), warn, ask, marks) if todo else ())
+    index = bundle_index(out, todo) if todo else {}
+    chosen = set(todo if whole else ask_bundles(bundle_rows(todo, index), warn, ask, marks) if todo else ())
     todo = [f for f in todo if f in chosen]                # still smallest first
     if not todo and not pending:
         print("Nothing chosen - nothing was sent.")
@@ -798,9 +884,20 @@ def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=inpu
     if pending:                                         # earlier sends: one look each before sending more
         print(f"\nCollecting {len(pending)} earlier result(s)...")
         stopped = collect(cfg, out, pending, tok, ask_secret, opener, sleep, clock, once=True)
-    if todo and not stopped:
-        stopped = send_bundles(cfg, out, todo, tok, warn, width, ask_secret, opener, sleep, clock, pending)
-    if pending and not stopped:
+    if todo and not stopped:                            # results are read WHILE the bundles are sent (user, 2026-12-01)
+        sending, box = threading.Event(), {}
+        sending.set()
+        reader = threading.Thread(target=lambda: box.setdefault("r", collect(
+            cfg, out, pending, tok, ask_secret, opener, sleep, clock, sending=sending)), daemon=True)
+        reader.start()
+        try:
+            stopped = send_bundles(cfg, out, todo, tok, warn, width, ask_secret, opener, sleep, clock, pending, index)
+        finally:
+            sending.clear()
+        while reader.is_alive():
+            reader.join(0.5)                            # short joins: Ctrl+C still reaches this thread
+        stopped = stopped or box.get("r", "")
+    elif pending and not stopped:
         stopped = collect(cfg, out, pending, tok, ask_secret, opener, sleep, clock)
     if stopped:
         print(f"STOPPED: {stopped}. Set a fresh token (MC_TOKEN, or paste it) and choose menu 5 again: bundles "
@@ -817,17 +914,19 @@ def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=inpu
 
 
 def send_bundles(cfg, out: Path, todo: list, tok: dict, warn: float, width: int, ask_secret, opener, sleep, clock,
-                 pending: dict) -> str:
-    """Each bundle: its documents converted (one at a time), then its review sent; `width` bundles side by side,
-    smallest first.  Each sent bundle's runId goes into `pending`.  -> "" or why the sending stopped."""
+                 pending: dict, index: dict | None = None) -> str:
+    """Each bundle: its documents converted (side by side, see convert_slots), then its review sent; `width` bundles
+    side by side, smallest first.  Each sent bundle's runId goes into `pending`.  -> "" or why the sending stopped."""
     done = DL.DoneLog(cfg.runtime_root, "mission-control")
+    index = index or {}
 
     def one(path: Path) -> str:
         if tok.get("stop"):                                 # the token was refused and no fresh one given
             return "not sent"
         gid, t0, failed = path.stem, clock(), []
         bundle = json.loads(path.read_text("utf-8"))
-        mb = len(B.body(bundle)) / (1024 * 1024)
+        mb = (index.get(gid) or {}).get("mb")
+        mb = len(B.body(bundle)) / (1024 * 1024) if mb is None else mb
         if mb > warn:
             print(f"  WARNING: {gid} has {mb:.1f} MB of files (over {warn:g} MB) - sent anyway")
         try:
@@ -842,15 +941,17 @@ def send_bundles(cfg, out: Path, todo: list, tok: dict, warn: float, width: int,
             log_send(out, gid, ref, status)
             if outcome == "sent" and ref:
                 pending[gid] = ref
-            if outcome != "refused":
+            if outcome != "refused":                        # the bundle's lines in ONE write (was one per instruction)
+                rows = []
                 for i in bundle.get("instructions") or []:
                     iid = i.get("instructionId", "")
                     e = (bundle.get("documentMap") or {}).get("instructions", {}).get(iid, {})
-                    try:
-                        done.add("system3", iid, outcome, e.get("client_account_number", ""), f"bundle {gid}: {detail}",
-                                 out.name, e.get("sub_worktype", ""))
-                    except OSError:
-                        print(f"  WARNING: the already-done log could not be written for {iid}")
+                    rows.append(("system3", iid, outcome, e.get("client_account_number", ""), f"bundle {gid}: {detail}",
+                                 out.name, e.get("sub_worktype", "")))
+                try:
+                    done.add_many(rows)
+                except OSError:
+                    print(f"  WARNING: the already-done log could not be written for bundle {gid}")
         print(f"  {gid}: {outcome} - {detail}" + (f" - {len(failed)} file(s) could not be converted" if failed else "")
               + f" ({clock() - t0:.0f} s)")
         return outcome
@@ -897,8 +998,9 @@ def variable(run, key: str):
 def wait_run(cfg, run_id: str, tok: dict, ask_secret, opener, sleep, clock, limit: float, label: str):
     """Reads one run every POLL s until it is finished -> the run; None after `limit` s or 3 "not found".  A status
     not seen before is shown once (IDs only).  Raises KeyRefused when the token is refused and no fresh one given."""
-    start, misses, odd = clock(), 0, set()
+    start, misses, odd, looks = clock(), 0, set(), 0
     while True:
+        looks += 1
         try:
             code, answer = with_token(cfg, tok, ask_secret, lambda t: get_run(cfg, run_id, t, opener))
         except (urllib.error.URLError, OSError, ValueError):
@@ -917,7 +1019,7 @@ def wait_run(cfg, run_id: str, tok: dict, ask_secret, opener, sleep, clock, limi
                 print(f"  {label}: run {run_id} is '{status[:40]}' - still waiting")
         if clock() - start > limit:
             return None
-        sleep(POLL)
+        sleep(min(POLL, looks))                         # 1, 2, 3, then every POLL s: a quick run is seen quickly
 
 
 def failed_note(e: dict) -> str:
@@ -933,24 +1035,30 @@ def for_instruction(text: str, iid: str) -> str:
 
 
 def log_conversion(out: Path, gid: str, did: str, run_id: str, status: str, seconds: float) -> None:
-    with LOCK:
-        new = not (out / CONVERSION_LOG).exists()
-        with open(out / CONVERSION_LOG, "a", encoding="utf-8", newline="") as fh:
-            w = csv.writer(fh)
-            if new:
-                w.writerow(CONVERSION_COLUMNS)
-            w.writerow([gid, did, run_id, status, f"{seconds:.0f}", P.now()])
+    started_runs(out)                                   # the memory copy exists before it is changed
+    with FILE_LOCK:
+        known = CONV_STARTED[str(out)]
+        if status == "started" and run_id:
+            known[did] = run_id
+        else:
+            known.pop(did, None)
+    append_row(out / CONVERSION_LOG, CONVERSION_COLUMNS, [gid, did, run_id, status, f"{seconds:.0f}", P.now()])
 
 
 def started_runs(out: Path) -> dict:
-    """documentId -> runId of a conversion started earlier and never finished (stopped, refused token)."""
-    with LOCK:
-        try:
-            with open(out / CONVERSION_LOG, encoding="utf-8", newline="") as fh:
-                last = {r["documentId"]: r for r in csv.DictReader(fh)}
-        except FileNotFoundError:
-            return {}
-    return {d: r["runId"] for d, r in last.items() if r["status"] == "started" and r["runId"]}
+    """documentId -> runId of a conversion started earlier and never finished (stopped, refused token).  The file is
+    read ONCE per menu 5 and then kept in memory (it was read again before every document)."""
+    with FILE_LOCK:
+        known = CONV_STARTED.get(str(out))
+        if known is None:
+            try:
+                with open(out / CONVERSION_LOG, encoding="utf-8", newline="") as fh:
+                    last = {r["documentId"]: r for r in csv.DictReader(fh)}
+            except FileNotFoundError:
+                last = {}
+            known = CONV_STARTED[str(out)] = {d: r["runId"] for d, r in last.items()
+                                              if r["status"] == "started" and r["runId"]}
+        return known
 
 
 def convert_one(cfg, out: Path, gid: str, entry: dict, tok: dict, ask_secret, opener, sleep, clock) -> tuple:
@@ -988,17 +1096,38 @@ def convert_one(cfg, out: Path, gid: str, entry: dict, tok: dict, ask_secret, op
         return text, False
 
 
+def convert_width(cfg) -> int:
+    try:
+        return max(1, int(getattr(cfg, "mission_control_convert_parallel", 6) or 6))
+    except (TypeError, ValueError):
+        return 6
+
+
+def convert_slots(cfg) -> threading.BoundedSemaphore:
+    """ONE limit for every running bundle together: no more than mission_control_convert_parallel conversions at once."""
+    with FILE_LOCK:
+        if "convert" not in SLOTS:
+            SLOTS["convert"] = threading.BoundedSemaphore(convert_width(cfg))
+        return SLOTS["convert"]
+
+
 def converted_bundle(cfg, out: Path, bundle: dict, tok: dict, ask_secret, opener, sleep, clock) -> tuple:
     """The bundle as the review workflow gets it -> (bundle, documentIds that could not be converted): each unique
     document converted once (one at a time), its WHOLE text in instructions[].documents[].markdown of every
     instruction that lists it; e-mail attachments and an unread Audit Trail get their own entry; documents = []."""
-    gid, texts, failed = bundle.get("groupId", ""), {}, []
+    gid, texts, failed, unique = bundle.get("groupId", ""), {}, [], {}
     for e in bundle.get("documents") or []:
-        did = e.get("documentId", "")
-        if did not in texts:
-            texts[did], bad = convert_one(cfg, out, gid, e, tok, ask_secret, opener, sleep, clock)
-            if bad:
-                failed.append(did)
+        unique.setdefault(e.get("documentId", ""), e)
+
+    def conv(e):                                            # side by side, at most convert_slots() in the whole menu 5
+        with convert_slots(cfg):
+            return convert_one(cfg, out, gid, e, tok, ask_secret, opener, sleep, clock)
+    if unique:
+        with concurrent.futures.ThreadPoolExecutor(min(len(unique), convert_width(cfg))) as pool:
+            for did, (text, bad) in zip(unique, pool.map(conv, unique.values())):
+                texts[did] = text
+                if bad:
+                    failed.append(did)
     instructions = []
     for inst in bundle.get("instructions") or []:
         iid, docs = inst.get("instructionId", ""), list(inst.get("documents") or [])
@@ -1138,13 +1267,17 @@ def result_of(run: dict) -> dict:
 
 
 def load_results(out: Path) -> dict:
-    found = {}
-    for f in (out / RESULTS).glob("*.json"):
+    """groupId -> its saved result, the files read side by side (READ_WORKERS)."""
+    def read(f):
         try:
-            found[f.stem] = json.loads(f.read_text("utf-8"))
+            return f.stem, json.loads(f.read_text("utf-8"))
         except (OSError, ValueError):
-            pass
-    return found
+            return f.stem, None
+    files = list((out / RESULTS).glob("*.json"))
+    if not files:
+        return {}
+    with concurrent.futures.ThreadPoolExecutor(min(READ_WORKERS, len(files))) as pool:
+        return {g: r for g, r in pool.map(read, files) if r is not None}
 
 
 def save_result(out: Path, gid: str, run_id: str, result: dict, run: dict) -> None:
@@ -1155,31 +1288,56 @@ def save_result(out: Path, gid: str, run_id: str, result: dict, run: dict) -> No
     os.replace(tmp, out / RESULTS / f"{gid}.json")
 
 
-def collect(cfg, out: Path, pending: dict, tok: dict, ask_secret, opener, sleep, clock, once: bool = False) -> str:
+def read_width(cfg) -> int:
+    try:
+        return max(1, int(getattr(cfg, "mission_control_read_parallel", 8) or 8))
+    except (TypeError, ValueError):
+        return 8
+
+
+def collect(cfg, out: Path, pending: dict, tok: dict, ask_secret, opener, sleep, clock, once: bool = False,
+            sending: threading.Event | None = None) -> str:
     """Reads each pending run (groupId -> runId) every POLL s until it is finished, saves it and takes it out of
-    `pending`.  Still running after MAX_WAIT, or Ctrl+C -> left in `pending` (collected by a later menu 5).
-    once = one look each, no waiting.  -> "" or why it stopped (the token was refused and no fresh one given)."""
-    if not once:
+    `pending`; mission_control_read_parallel runs are read at the same time.  Still running after MAX_WAIT, or Ctrl+C
+    -> left in `pending` (collected by a later menu 5).  once = one look each, no waiting.  `sending` set = bundles are
+    still being sent (new runIds arrive in `pending`): keep going until it is cleared.
+    -> "" or why it stopped (the token was refused and no fresh one given)."""
+    if sending is not None:
+        print(f"\nResults are read while the bundles are sent ({read_width(cfg)} at a time, every {POLL} s).")
+    elif not once:
         print(f"\nWaiting for {len(pending)} Mission Control result(s) - checked every {POLL} s, about a minute each. "
               "Ctrl+C stops waiting (they are collected by a later menu 5).")
-    start, misses, gave_up, shown = {g: clock() for g in pending}, collections.Counter(), set(), False
-    failures, odd = P.read_json(out / FAILURES) or {}, set()
+    start, misses, gave_up, shown = {}, collections.Counter(), set(), False
+    odd = set()
+
+    def look(item):
+        gid, run_id = item
+        try:
+            return item + with_token(cfg, tok, ask_secret, lambda t: get_run(cfg, run_id, t, opener)) + ("",)
+        except KeyRefused:
+            return item + (0, None, "refused")
+        except (urllib.error.URLError, OSError, ValueError):
+            return item + (0, None, "")
+    pool = concurrent.futures.ThreadPoolExecutor(read_width(cfg))
     try:
-        while set(pending) - gave_up:
-            for gid, run_id in list(pending.items()):
-                if gid in gave_up:
+        while True:
+            with LOCK:
+                items = [(g, r) for g, r in pending.items() if g not in gave_up]
+            if not items:
+                if sending is not None and sending.is_set() and not tok.get("stop"):
+                    sleep(1)                                # nothing sent yet: look again soon
                     continue
-                try:
-                    code, answer = with_token(cfg, tok, ask_secret, lambda t: get_run(cfg, run_id, t, opener))
-                except KeyRefused:
+                break
+            for gid, run_id, code, answer, err in pool.map(look, items):
+                if err:
                     return "Mission Control refused the token while reading results"
-                except (urllib.error.URLError, OSError, ValueError):
-                    code, answer = 0, None
+                start.setdefault(gid, clock())
                 if code == 404:
                     misses[gid] += 1
                     if misses[gid] >= 3:
                         print(f"  {gid}: run {run_id} not found (HTTP 404) - not read")
-                        del pending[gid]
+                        with LOCK:
+                            pending.pop(gid, None)
                     continue
                 run = unwrap(answer)
                 if code == 200 and isinstance(run, dict):
@@ -1191,19 +1349,27 @@ def collect(cfg, out: Path, pending: dict, tok: dict, ask_secret, opener, sleep,
                         odd.add(status)
                         print(f"  {gid}: run {run_id} is '{status[:40]}' - still waiting")
                     if status.lower() in FINAL:
-                        result = with_failures(result_of(run), failures.get(gid) or [], gid, out)
+                        failures = (P.read_json(out / FAILURES) or {}).get(gid) or []
+                        result = with_failures(result_of(run), failures, gid, out)
                         save_result(out, gid, run_id, result, run)
-                        del pending[gid]
+                        with LOCK:
+                            pending.pop(gid, None)
                         print(f"  {gid}: {verdict_line(result)}")
                         continue
                 if not once and clock() - start.get(gid, clock()) > MAX_WAIT:
                     print(f"  {gid}: still running after {MAX_WAIT // 60} minutes - collected by a later menu 5")
                     gave_up.add(gid)
-            if once or not set(pending) - gave_up:
+            if once:
+                break
+            with LOCK:
+                left = set(pending) - gave_up
+            if not left and not (sending is not None and sending.is_set() and not tok.get("stop")):
                 break
             sleep(POLL)
     except KeyboardInterrupt:
         print("\nStopped waiting - the results not read yet are collected by a later menu 5.")
+    finally:
+        pool.shutdown(wait=True)
     return ""
 
 
@@ -1218,17 +1384,16 @@ def verdict_line(result: dict) -> str:
 def result_entries(out: Path, pending: dict) -> list:
     """The results workbook's rows: each bundle with a result of its latest send, or still running."""
     logged, results, entries = sent_log(out), load_results(out), []
-    for f in sorted((out / BUNDLES).glob("*.json")):
+    files = sorted(bundle_files(out))
+    index = bundle_index(out, files)                    # the summaries: no bundle file opened again
+    for f in files:
         gid, run_id = f.stem, (logged.get(f.stem) or {}).get("runId")
         r = results.get(gid) if (results.get(gid) or {}).get("runId") == run_id else None
         if not r and gid not in pending:
             continue
-        try:
-            b = json.loads(f.read_text("utf-8"))
-        except (OSError, ValueError):
-            b = {}
+        b = index.get(gid) or {}
         entries.append({"groupId": gid, "clientId": b.get("clientId", ""), "subWorktype": b.get("subWorktype", ""),
-                        "instructionIds": [i.get("instructionId", "") for i in b.get("instructions") or []],
+                        "instructionIds": list(b.get("instructionIds") or []),
                         **(r or {"outcome": "running", "error": "still running in Mission Control"})})
     return entries
 

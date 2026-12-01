@@ -367,8 +367,11 @@ def third_script(reviewer: str, systems: str) -> Path:
 
 
 def run_mission_send() -> int:
-    """Menu 5 with Mission Control: its 'send' in THIS console (the run choice and the token questions)."""
-    return subprocess.call([sys.executable, "-B", "-E", "-s", str(MISSION_SCRIPT), "send"])
+    """Menu 5 with Mission Control: its 'send' in THIS console (the run choice and the token questions), in this same
+    Python (user, 2026-12-01: a second Python start from S: added seconds before the first line)."""
+    sys.path.insert(0, str(MISSION_SCRIPT.parent))
+    import mission_control as MC                    # noqa: E402  (its imports are already loaded here)
+    return MC.main(["send"])
 
 
 def ask_send_too(cfg, plan: dict, ask=ask_line, ask_secret=None):

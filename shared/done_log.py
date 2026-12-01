@@ -53,6 +53,21 @@ class DoneLog:
             fh.flush()
             os.fsync(fh.fileno())
 
+    def add_many(self, rows: list) -> None:
+        """Several add() lines (each the same arguments, as a tuple) in ONE open + sync: on S: every open costs."""
+        if not rows:
+            return
+        self.folder.mkdir(parents=True, exist_ok=True)
+        lines = []
+        for system, iid, outcome, account, detail, run, sub_worktype in rows:
+            lines.append(json.dumps({"at": datetime.datetime.now().isoformat(timespec="seconds"), "system": system,
+                                     "iid": iid, "account": account, "sub_worktype": sub_worktype, "outcome": outcome,
+                                     "detail": detail, "run": run}, ensure_ascii=False))
+        with open(self.file, "a", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+
     def entries(self) -> list:
         """Every line of every writer, oldest first."""
         out = []
