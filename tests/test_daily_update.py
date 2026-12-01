@@ -64,13 +64,6 @@ def test_the_report_is_read_from_row_5_of_the_first_sheet_with_its_dates_and_ext
                        10: "the same RequestId is on an earlier row", 11: "no Client Account Number"}
 
 
-def test_the_end_date_text_is_what_the_case_timing_reads(base):
-    from shared import timing as TM
-    path = BH.write_bam(base / "bam.xlsx", [BH.case(hexid(1), end=datetime.datetime(2026, 10, 13, 11, 45))])
-    cases, _, _ = P.read_report(path)
-    assert TM.parse_end(cases[0]["end_date"]) == datetime.datetime(2026, 10, 13, 11, 45)
-
-
 def test_columns_are_found_by_name_and_another_count_is_only_a_warning(base):
     heads = ["Sub Worktype", "Process Status", "RequestId", "Client Account Number"]     # moved, and only 4
     path = BH.write_bam(base / "bam.xlsx", [BH.case(hexid(1))], headers=heads)
@@ -244,26 +237,22 @@ def mk_cases(*specs):
 
 def test_the_plan_follows_the_chosen_systems(base):
     paths, _ = TP.make_paths(base)
-    g, contract = TP.guidance(base, "Change of Address")
     c = mk_cases((hexid(1), "AB1"), (hexid(2), "AB2"), (hexid(3), "AB3"))
     TP.fake_download(paths, hexid(2), "AB2")                           # documents already in .work
     (paths.cases_root / f"{hexid(3)} - AB3").mkdir()                   # complete from an earlier run
     P.write_json(paths.cases / f"{hexid(3)}.json", {"folder": f"{hexid(3)} - AB3"})
     need = lambda plan: [x["needs"] for x in plan["cases"]]
-    full = H.build_plan(c, [], paths, set(), g, contract, reviewer="mission_control", systems="123")
-    assert need(full) == ["download", "download", "send"] and full["no_guidance"] == []     # Mission Control: no files
+    full = H.build_plan(c, [], paths, systems="123")
+    assert need(full) == ["download", "download", "send"]
     assert full["parts"] == {"part1": True, "part2": True} and full["send"] is True
-    s1 = H.build_plan(c, [], paths, set(), g, contract, reviewer="mission_control", systems="1")
+    s1 = H.build_plan(c, [], paths, systems="1")
     assert need(s1) == ["download", "download", "done"] and s1["parts"] == {"part1": True, "part2": False}
     assert s1["send"] is False and s1["cases"][2]["word"] == "already complete"
-    s3 = H.build_plan(c, [], paths, set(), g, contract, reviewer="mission_control", systems="3")
+    s3 = H.build_plan(c, [], paths, systems="3")
     assert need(s3) == ["held", "download", "send"] and s3["parts"] == {"part1": False, "part2": False}
     assert "run System 1 first" in s3["cases"][0]["note"]
-    skip = H.build_plan(c, [], paths, set(), g, contract, reviewer="mission_control", systems="3", skip={hexid(3)})
+    skip = H.build_plan(c, [], paths, systems="3", skip={hexid(3)})
     assert need(skip) == ["held", "download", "done"]
-    copilot = H.build_plan(c, [], paths, {hexid(3)}, g, contract, reviewer="copilot", systems="3", rerun={hexid(3)})
-    assert need(copilot)[2] == "done" and "never gets the same case twice" in copilot["cases"][2]["note"]
-    assert H.build_plan(c, [], paths, set(), g, contract, reviewer="copilot")["no_guidance"] == ["No Instructions Type"]
 
 
 def test_system1_only_leaves_cases_waiting_and_system3_only_uses_the_latest_snapshot(base):
@@ -272,7 +261,7 @@ def test_system1_only_leaves_cases_waiting_and_system3_only_uses_the_latest_snap
     plan.update(reviewer="mission_control", systems="1", send=False)
     P.write_json(paths.plan, plan)
     TP.fake_download(paths, hexid(1), "AB1")
-    hand = H.Handover(paths, control, plan, "", [], alive=lambda part: part == "part1")
+    hand = H.Handover(paths, control, plan, alive=lambda part: part == "part1")
     assert hand.step() is False                                       # Part 1 still on case 2
     assert P.read_json(paths.sub("status") / "waiting.json") == {hexid(1): "documents downloaded - no account snapshot yet (run System 2)"}
     TP.fake_download(paths, hexid(2), "AB2")
@@ -282,7 +271,7 @@ def test_system1_only_leaves_cases_waiting_and_system3_only_uses_the_latest_snap
     assert hand.step() is True
     assert (paths.cases_root / f"{hexid(2)} - AB2" / "AB2_Complete_Account_Profile.json").is_file()
     handed = P.read_json(paths.cases / f"{hexid(2)}.json")
-    assert handed["guidance"] == "" and handed["snapshot_day"] == "2026-11-01"      # no instructions file needed
+    assert "guidance" not in handed and handed["snapshot_day"] == "2026-11-01"      # no instructions file needed
     rows = {r["instruction_id"]: r for r in P.daily_report(paths, plan, control)}
     assert rows[hexid(1)]["outcome"] == P.WAITING and rows[hexid(2)]["outcome"] == P.READY
     assert not any(P.needs_you(r) for r in rows.values())
@@ -295,7 +284,7 @@ def test_system2_only_waits_for_its_snapshots_and_never_needs_documents(base):
     TP.fake_download(paths, hexid(2), "AB2")
     log = DL.DoneLog(paths.runtime_root, "coordinator")
     plan["created"] = P.now()
-    hand = H.Handover(paths, control, plan, "", [], alive=lambda part: part == "part2", done_log=log)
+    hand = H.Handover(paths, control, plan, alive=lambda part: part == "part2", done_log=log)
     assert hand.step() is False
     TP.fake_snapshot(paths, "AB1")
     TP.fake_snapshot(paths, "AB2")
@@ -308,14 +297,13 @@ def test_system2_only_waits_for_its_snapshots_and_never_needs_documents(base):
 
 def test_running_a_case_again_moves_the_earlier_files_aside_never_deletes_them(base):
     paths, _ = TP.make_paths(base)
-    g, contract = TP.guidance(base)
     TP.fake_download(paths, hexid(1), "AB1")
     TP.fake_snapshot(paths, "AB1")
     hand_dir = paths.cases_root / f"{hexid(1)} - AB1"
     os.rename(paths.work / f"{hexid(1)} - AB1", hand_dir)
     P.write_json(paths.cases / f"{hexid(1)}.json", {"folder": hand_dir.name})
     c = mk_cases((hexid(1), "AB1"))
-    plan = H.build_plan(c, [], paths, set(), g, contract, reviewer="mission_control", systems="123",
+    plan = H.build_plan(c, [], paths, systems="123",
                         rerun={hexid(1)}, extra={"rerun": [hexid(1)]})
     assert plan["cases"][0]["needs"] == "download"
     assert H.set_aside_for_rerun(paths, plan) == []
@@ -332,8 +320,7 @@ def test_redoing_only_the_snapshot_puts_the_documents_back_to_work(base):
     hand_dir = paths.cases_root / f"{hexid(1)} - AB1"
     os.rename(paths.work / hand_dir.name, hand_dir)
     P.write_json(paths.cases / f"{hexid(1)}.json", {"folder": hand_dir.name})
-    plan = H.build_plan(mk_cases((hexid(1), "AB1")), [], paths, set(), "", [], reviewer="mission_control",
-                        systems="2", rerun={hexid(1)}, extra={"rerun": [hexid(1)]})
+    plan = H.build_plan(mk_cases((hexid(1), "AB1")), [], paths, systems="2", rerun={hexid(1)}, extra={"rerun": [hexid(1)]})
     H.set_aside_for_rerun(paths, plan)
     assert (paths.work / hand_dir.name / "a letter.pdf").is_file() and (paths.downloads / f"{hexid(1)}.json").is_file()
     assert not paths.snapshot("AB1").exists() and not (paths.cases / f"{hexid(1)}.json").exists()
@@ -490,17 +477,11 @@ def whole_run(base, monkeypatch, capsys, mode, cases, extra=None, argv_extra=(),
     cases_root, runtime = base / "cases", base / "runtime"
     cases_root.mkdir(exist_ok=True)
     runtime.mkdir(exist_ok=True)
-    msg = base / "base_message.md"
-    msg.write_text("Please review. {{CASE_END_DATETIME}} {{REGISTER_SNAPSHOT_DATETIME}} {{BUSINESS_DAYS_GAP}} "
-                   "{{CASE_AGE_STATEMENT}}", "utf-8")
-    daily = base / "daily_review_instructions.md"
-    daily.write_text("daily instructions", "utf-8")
     config = base / "sender_config.json"
     config.write_text(json.dumps({
-        "cases_root": str(cases_root), "runtime_root": str(runtime), "base_message_path": str(msg),
-        "daily_instructions_path": str(daily), "python_executable": sys.executable, "edge_executable": sys.executable,
-        "approved_root": str(base), "guidance_dir": str(base), "reviewer": "mission_control",
-        "completion_mode": "submission_only", "system1_name": "Studio Test", "system2_name": "Register Test",
+        "cases_root": str(cases_root), "runtime_root": str(runtime), "python_executable": sys.executable,
+        "edge_executable": sys.executable, "approved_root": str(base),
+        "system1_name": "Studio Test", "system2_name": "Register Test",
         "system1_url": "https://system1.example.invalid/app/inbox", "system1_brand_text": "Brand",
         "system2_url": "https://system2.example.invalid/home", "console_detail": "full",
         "system2_account_page": "https://system2.example.invalid/account?id={account}", "system2_party_marker": "p",
@@ -519,7 +500,7 @@ def whole_run(base, monkeypatch, capsys, mode, cases, extra=None, argv_extra=(),
     monkeypatch.setenv("DAILY_REVIEW_NO_TERMINAL_WAIT", "0.2")
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     R = TP.load("run_pipeline", "orchestrator/run_pipeline.py")
-    sender = sys.modules["copilot_case_sender"]
+    sender = sys.modules["shared.core"]
     monkeypatch.setattr(sender, "ensure_dependencies", lambda *a: None)
     monkeypatch.setattr(sender, "cdp_http", lambda *a, **k: None)
     monkeypatch.setattr(R, "open_systems_edge", lambda cfg, rt, used="12": "started (fake)")
@@ -678,18 +659,16 @@ def test_not_connected_yet_still_prepares_but_menu_5_sends_nothing(base, monkeyp
 
 def test_the_menu_shows_your_system_names_and_exits_cleanly(base, monkeypatch, capsys):
     config = base / "sender_config.json"
-    config.write_text(json.dumps({"system1_name": "Studio Test", "system2_name": "Register Test",
-                                  "reviewer": "mission_control"}), "utf-8")
+    config.write_text(json.dumps({"system1_name": "Studio Test", "system2_name": "Register Test"}), "utf-8")
     monkeypatch.setenv("SENDER_CONFIG", str(config))
     R = TP.load("run_pipeline", "orchestrator/run_pipeline.py")
     replies = iter(["9", "0"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(replies))
     assert R.main([]) == 0
     out = capsys.readouterr().out
-    assert ("1  Full run - Studio Test + Register Test together; when every case is done, its Mission Control bundles "
-            "are prepared (send them with 5)") in out
-    assert "5  Mission Control only - send the bundles a full run prepared" in out
-    assert "2  Studio Test only" in out and "5  Mission Control only" in out and "Please type a number" in out
+    assert "1  Full run - Studio Test + Register Test, then the Mission Control bundles" in out
+    assert "5  Mission Control - send the bundles a full run prepared" in out
+    assert "2  Studio Test only" in out and "Copilot" not in out and "Azure" not in out and "Please type a number" in out
 
 def test_an_expired_token_is_renewed_with_the_refresh_token_and_shown_when_pasted(monkeypatch, capsys):
     import base64 as b64

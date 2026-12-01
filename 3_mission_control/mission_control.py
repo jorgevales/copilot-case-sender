@@ -48,7 +48,6 @@ import socket
 import sys
 import threading
 import time
-import types
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -56,11 +55,11 @@ from pathlib import Path
 
 HERE = Path(os.path.abspath(__file__)).parent      # never .resolve(): it turns a mapped drive (S:) into its UNC form
 PROJECT = HERE.parent
-for p in (str(PROJECT / "3_copilot_sender"), str(PROJECT), str(HERE)):
+for p in (str(PROJECT), str(HERE)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import copilot_case_sender as S                     # noqa: E402  settings, storage rules, hand-over feed, log
+from shared import core as S                        # noqa: E402  settings, storage rules, hand-over feed, log
 from shared import pipeline as P                    # noqa: E402
 from shared import done_log as DL                   # noqa: E402
 from shared import document_map as DM               # noqa: E402
@@ -345,7 +344,7 @@ async def pipeline_async(ctx, run_dir: Path) -> int:
         relay.cancel()
         pool.shutdown(wait=True)
         try:
-            feed.write_results(results, types.SimpleNamespace(cases={}))
+            feed.write_results(results)
         except Exception as exc:                            # noqa: BLE001 - the daily report still lists every row
             log("WARNING", note=f"part3-results could not be written: {S.safe_exc(ctx.red, exc)}")
         if preparing:

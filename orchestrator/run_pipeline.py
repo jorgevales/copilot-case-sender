@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """COORDINATOR - the daily review's MENU and runs (double-click Run.cmd).
 
-  MENU   1 Full run      System 1 + System 2 together; each case goes to System 3 the moment it is complete
-                         (Mission Control: the bundles are prepared once every case is done, nothing is sent)
+  MENU   1 Full run      System 1 + System 2 together; once every case is done, its Mission Control bundles are
+                         prepared - and sent too if you say so at the start (tokens read then, from the token file)
          2 System 1 only (documents)        3 System 2 only (snapshots)        4 System 1 + System 2 (no review)
-         5 System 3 only (send the cases already downloaded and captured; Mission Control: send the bundles a
-           full run prepared - no BAM Report question)
+         5 Mission Control - send the bundles a full run prepared (no BAM Report question)
          6 Setup         7 Check
-  (System 1 / System 2 show the names you gave them in setup; System 3 = Mission Control, or Copilot / Azure.)
+  (System 1 / System 2 show the names you gave them in setup.)
 
   Every run:
   1. Asks for the BAM Report (.xlsx; the newest in your BAM Reports folder is offered) and lists the rows excluded
@@ -16,10 +15,8 @@
   3. Warns about cases already done before (the already-done log, shared/done_log.py) and asks once:
      Enter = run them all again, 1 = skip them, 2 = show the list first.
   4. Opens the systems Edge when System 1 or 2 is in the run, starts them as background programs (they wait for go).
-  5. Starts System 3 in this console (Mission Control, the Copilot sender or the Azure reviewer) - or, when System 3 is
-     not in the run, Mission Control's console only (the sign-in step and progress; nothing is sent).
-  6. Meanwhile hands each complete case over (snapshot copied in, folder moved from .work into CASES_ROOT), so case 1
-     is sent while System 1 downloads case 2.
+  5. Starts Mission Control's console in this window (the sign-in step, progress, the bundles).
+  6. Meanwhile hands each complete case over (snapshot copied in, folder moved from .work into CASES_ROOT).
   7. At the end: the daily report (one line per row), the already-done log in Excel, the pipeline report.
 
 Nothing here touches a page: the browser work is in the parts.  shared/pipeline.py describes the files they share.
@@ -38,13 +35,12 @@ from urllib.parse import quote, urlparse
 
 HERE = Path(os.path.abspath(__file__)).parent      # never .resolve(): it turns a mapped drive (S:) into its UNC form
 PROJECT = HERE.parent
-for _p in (PROJECT, PROJECT / "3_copilot_sender", PROJECT / "1_system1_documents", HERE):
+for _p in (PROJECT, PROJECT / "1_system1_documents", HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-import copilot_case_sender as sender               # noqa: E402  config, storage rules, Edge helpers (Part 3's, reused)
+from shared import core as sender                  # noqa: E402  settings, storage rules, Edge helpers
 from shared import pipeline as P                   # noqa: E402
-from shared import review_workbook as WB            # noqa: E402
 from shared import bam_report as BAM                # noqa: E402
 from shared import run_scope as RS                  # noqa: E402
 from shared import done_log as DL                   # noqa: E402
@@ -53,23 +49,22 @@ import studio_visual_cursor as VC                  # noqa: E402  only its clean-
 
 PART_SCRIPTS = {"part1": PROJECT / "1_system1_documents" / "system1_documents.py",
                 "part2": PROJECT / "2_system2_snapshots" / "system2_snapshots.py"}
-SENDER_SCRIPT = PROJECT / "3_copilot_sender" / "copilot_case_sender.py"
-AZURE_SCRIPT = PROJECT / "3_azure_reviewer" / "azure_case_reviewer.py"
+CORE_SCRIPT = PROJECT / "shared" / "core.py"         # setup + check
 MISSION_SCRIPT = PROJECT / "3_mission_control" / "mission_control.py"
 EDGE_SECONDS = 30                                   # the systems Edge's debugging endpoint should answer by then
 STOP_WAIT_SECONDS = 600                            # after System 3 ends: how long Part 1 / Part 2 may take to finish
-MENU = [("full", "Full run - {s1} + {s2} together; {how}"),
+MENU = [("full", "Full run - {s1} + {s2}, then the Mission Control bundles"),
         ("s1", "{s1} only - download the case documents"),
         ("s2", "{s2} only - capture the account snapshots"),
         ("s12", "{s1} + {s2} - documents and snapshots, no review"),
-        ("s3", "{rv} only - {s3}"),
-        ("setup", "Setup - names, pages, folders, {rv}"),
+        ("s3", "Mission Control - send the bundles a full run prepared"),
+        ("setup", "Setup - names, pages, folders, Mission Control"),
         ("check", "Check - test the settings (nothing is sent)")]
 
 
 def names_of(cfg) -> dict:
     n = DL.default_names(cfg)
-    n["system3"] = P.REVIEWER_NAMES.get(reviewer_of(cfg), "System 3").replace("the Azure", "Azure")
+    n["system3"] = "Mission Control"
     return n
 
 
@@ -89,9 +84,6 @@ def pipeline_problems(cfg, systems: str = "123") -> list:
                  ("system2_party_marker", "System 2 party profile link text"),
                  ("system2_party_links_page", "System 2 party links page address"),
                  ("system2_customer_summary_page", "System 2 customer summary page address")]
-    reviewer = reviewer_of(cfg)
-    if H.needs_guidance(reviewer) and ("1" in systems or "3" in systems):
-        keys.append(("guidance_dir", "guidance folder (one .md per Sub Worktype)"))
     for key, what in keys:
         if not getattr(cfg, key, ""):
             out.append(f"{what} is not set")
@@ -120,28 +112,9 @@ def pipeline_problems(cfg, systems: str = "123") -> list:
                 out.append(f"System 2 account-detail page '{name}' is not a web address")
             elif "{account}" not in page:
                 out.append(f"System 2 account-detail page '{name}' must contain {{account}} where the account number goes")
-    if "3" in systems:
-        azure = reviewer == "azure"
-        if (azure or (reviewer == "copilot" and cfg.completion_mode == "json_result")) and not cfg.result_contract_path:
-            out.append("the result contract file is not set" + (" (the Azure reviewer always needs it)" if azure else ""))
-        if azure and not AZURE_SCRIPT.is_file():
-            out.append("reviewer is 'azure' but 3_azure_reviewer\\azure_case_reviewer.py is missing from this folder")
-        if reviewer == "mission_control" and not MISSION_SCRIPT.is_file():
-            out.append("3_mission_control\\mission_control.py is missing from this folder")
-        if reviewer == "copilot" and int(cfg.systems_cdp_port) == int(cfg.cdp_port):
-            out.append("systems_cdp_port must differ from cdp_port (System 1/2 and Copilot run in two separate Edges)")
+    if "3" in systems and not MISSION_SCRIPT.is_file():
+        out.append("3_mission_control\\mission_control.py is missing from this folder")
     return out
-
-
-def reviewer_of(cfg) -> str:
-    """System 3 of this setup: 'mission_control', 'copilot' or 'azure'."""
-    who = str(getattr(cfg, "reviewer", "") or "copilot").strip().lower()
-    return who if who in P.REVIEWERS else "copilot"
-
-
-def ledger_path(cfg, rt) -> Path:
-    """The 'never twice' list of Copilot (sent_instructions.txt) or of the Azure reviewer."""
-    return rt.root / P.AZURE_LEDGER if reviewer_of(cfg) == "azure" else rt.ledger
 
 
 # ---------------------------------------------------------------------------------------------- the questions
@@ -155,11 +128,7 @@ def ask_line(prompt: str, default: str = "") -> str:
 
 def menu(cfg) -> str:
     n = names_of(cfg)
-    words = {"s1": n["system1"], "s2": n["system2"], "rv": n["system3"],
-             "how": ("when every case is done, its Mission Control bundles are prepared (send them with 5)"
-                     if reviewer_of(cfg) == "mission_control" else f"each complete case goes to {n['system3']} at once"),
-             "s3": ("send the bundles a full run prepared" if reviewer_of(cfg) == "mission_control"
-                    else "send the cases already downloaded and captured")}
+    words = {"s1": n["system1"], "s2": n["system2"]}
     while True:
         print("\n" + "=" * 96 + "\nDAILY REVIEW - MENU\n" + "=" * 96)
         for i, (_, text) in enumerate(MENU, 1):
@@ -213,7 +182,7 @@ def print_excluded(excluded: list) -> None:
     print()
 
 
-def ask_again(done: dict, systems: str, reviewer: str, names: dict, answer=None) -> str:
+def ask_again(done: dict, systems: str, names: dict, answer=None) -> str:
     """Cases already done before: 'again' (run them all again, the default) or 'skip'."""
     per = {}
     for iid, by in done.items():
@@ -261,11 +230,6 @@ def print_plan(plan: dict, names: dict) -> None:
     for c in plan["cases"]:
         if c["needs"] == "held":
             print(f"  HELD  {c['iid']}  {c['note']}")
-    if plan["no_guidance"]:
-        print("  WARNING: no instructions file in the guidance folder yet for Sub Worktype(s): "
-              + ", ".join(f"'{s}'" for s in plan["no_guidance"])
-              + "\n           those cases are held before anything is downloaded, unless System 1 shows a Sub Worktype"
-                " that has one.")
 
 
 # ---------------------------------------------------------------------------------------------- the systems Edge
@@ -359,13 +323,6 @@ def sweep_pointer(cfg, procs: dict, control: P.Control) -> str:
     return line
 
 
-def third_script(reviewer: str, systems: str) -> Path:
-    """System 3 of this run; Mission Control's console (sending nothing) when System 3 is not in the run."""
-    if "3" not in systems or reviewer == "mission_control":
-        return MISSION_SCRIPT
-    return AZURE_SCRIPT if reviewer == "azure" else SENDER_SCRIPT
-
-
 def run_mission_send() -> int:
     """Menu 5 with Mission Control: its 'send' in THIS console (the run choice and the token questions), in this same
     Python (user, 2026-12-01: a second Python start from S: added seconds before the first line)."""
@@ -378,7 +335,7 @@ def ask_send_too(cfg, plan: dict, ask=ask_line, ask_secret=None, early=None):
     """Menu 1 with Mission Control (user, 2026-12-01): send the bundles at the end of this same run?  If yes, BOTH tokens
     are asked now, before any retrieval, and the refresh is tested at once (which route renews the token).
     -> (tokens or None, bundles at once)."""
-    if plan.get("mode") != "full" or plan.get("reviewer") != "mission_control" or not cfg.mission_control_url:
+    if plan.get("mode") != "full" or not cfg.mission_control_url:
         return None, 0
     sys.path.insert(0, str(MISSION_SCRIPT.parent))
     import mission_control as MC                    # noqa: E402  (its imports are already on the path)
@@ -408,7 +365,7 @@ def run_mission_send_all(paths: P.Paths, tok: dict, width: int) -> int:
 
 
 def run_sender(paths: P.Paths, detail, script: Path) -> int:
-    """System 3 in THIS console (its questions and the Enter).  Ctrl+C belongs to it: the first press stops it safely."""
+    """Mission Control's console in THIS window (the sign-in Enter, progress, the bundles).  Ctrl+C belongs to it."""
     cmd = [sys.executable, "-B", "-E", "-s", str(script), "run", "--pipeline", str(paths.run)]
     proc = subprocess.Popen(cmd + (["--detail", detail] if detail else []))
     while True:
@@ -421,26 +378,19 @@ def run_sender(paths: P.Paths, detail, script: Path) -> int:
 def run_mode(cfg, mode: str, args) -> int:
     systems = P.MODES[mode]
     names = names_of(cfg)
-    reviewer = reviewer_of(cfg)
     problems = pipeline_problems(cfg, systems)
     if problems:
         print("Not set up for this run yet - choose Setup in the menu (or 'Run.cmd setup'):\n  - " + "\n  - ".join(problems))
         return 2
     ctx = sender.context(cfg)                       # validates paths, storage rules (nothing on the system drive)
-    if mode == "s3" and reviewer == "mission_control":   # menu 5: the bundles a full run saved (no BAM Report)
+    if mode == "s3":                                # menu 5: the bundles a full run saved (no BAM Report)
         return run_mission_send()
     early = None                                    # menu 1 + token file: tokens read and refresh tested NOW, in the
-    if mode == "full" and reviewer == "mission_control" and cfg.mission_control_url:   # background (user, 2026-12-01)
+    if mode == "full" and cfg.mission_control_url:   # background (user, 2026-12-01)
         sys.path.insert(0, str(MISSION_SCRIPT.parent))
         import mission_control as MC                # noqa: E402
         early = MC.early_sign_in(cfg)
-    if "1" in systems or "2" in systems or ("3" in systems and reviewer == "copilot"):
-        sender.ensure_dependencies(cfg, ctx.rt, ctx.log)
-    if "3" in systems and (reviewer == "azure" or (reviewer == "copilot" and cfg.completion_mode == "json_result")):
-        try:                                        # the older results workbook is renamed (open in Excel = wait)
-            WB.make_room(Path(cfg.cases_root), name=WB.name_for(reviewer))
-        except RuntimeError as exc:
-            raise sender.SenderError(str(exc)) from None
+    sender.ensure_dependencies(cfg, ctx.rt, ctx.log)
     report = Path(sender.clean_path(args.report)) if args.report else ask_report(cfg)
     cases, excluded, warnings = P.read_report(report)
     if str(report) != cfg.last_csv_path:
@@ -458,24 +408,21 @@ def run_mode(cfg, mode: str, args) -> int:
     for note in scope.notes:
         print(f"  NOTE: {note}")
     log = DL.DoneLog(cfg.runtime_root, "coordinator")
-    watched = "12" + ("3" if reviewer == "mission_control" else "")
+    watched = "123"
     before = log.done_before([c["iid"] for c in scope.cases],
                              [f"system{s}" for s in systems if s in watched])
     rerun, skip = set(), set()
     if before:
-        if ask_again(before, systems, reviewer, names, args.again) == "again":
+        if ask_again(before, systems, names, args.again) == "again":
             rerun = set(before)
             print(f"  {len(rerun)} case(s) will be run again.")
         else:
             skip = set(before)
-            if reviewer == "mission_control":       # whole bundle or nothing (user, 2026-11-30)
-                skip |= same_bundle(scope.cases, {i for i, by in before.items() if "system3" in by})
+            skip |= same_bundle(scope.cases, {i for i, by in before.items() if "system3" in by})   # whole bundle or nothing
             print(f"  {len(skip)} case(s) skipped" + (" (with every case of a Mission Control bundle already sent)"
                                                     if len(skip) > len(before) else "") + ".")
-    sent = set(sender.Ledger(ledger_path(cfg, ctx.rt), cfg.persist_retries).read()) if reviewer != "mission_control" else set()
     paths = P.Paths.new_run(cfg.runtime_root, cfg.cases_root).create()
-    special = [cfg.result_contract_path, cfg.daily_instructions_path]     # never taken for a Sub Worktype's file
-    plan = H.build_plan(scope.cases, excluded, paths, sent, cfg.guidance_dir, special, reviewer=reviewer,
+    plan = H.build_plan(scope.cases, excluded, paths,
                         systems=systems, rerun=rerun, skip=skip,
                         extra={"bam": report.name, "scope": scope.label, "out_of_scope": len(cases) - len(scope.cases),
                                "rerun": sorted(rerun), "mode": mode,
@@ -492,7 +439,7 @@ def run_mode(cfg, mode: str, args) -> int:
     if not any(c["needs"] in ("download", "send") for c in plan["cases"]):
         print("\nNothing to do in this run.")
         return finish(paths, plan, control, 0, cfg=cfg, log=log)
-    tok, width = ask_send_too(cfg, plan, early=early) if reviewer == "mission_control" else (None, 0)
+    tok, width = ask_send_too(cfg, plan, early=early)
     if tok is not None:
         plan["mc_send_after"] = True                # the Mission Control console says so on its banner
         P.write_json(paths.plan, plan)
@@ -505,7 +452,7 @@ def run_mode(cfg, mode: str, args) -> int:
         for part in ("part1", "part2"):
             if plan["parts"][part]:
                 procs[part] = start_part(part, paths, ctx.rt)
-    hand = H.Handover(paths, control, plan, cfg.guidance_dir, special,
+    hand = H.Handover(paths, control, plan,
                       alive=lambda part: part in procs and procs[part].poll() is None, done_log=log)
     quit_ = threading.Event()
 
@@ -521,7 +468,7 @@ def run_mode(cfg, mode: str, args) -> int:
     worker.start()
     who = names["system3"] if "3" in systems else "the run's console"
     print(f"\nStarting {who} ...\n", flush=True)
-    code = run_sender(paths, args.detail, third_script(reviewer, systems))
+    code = run_sender(paths, args.detail, MISSION_SCRIPT)
     if code != 0 or not control.feed_closed():
         control.stop("coordinator", f"{who} ended (code {code})")
     quit_.set()
@@ -552,7 +499,7 @@ def run_mode(cfg, mode: str, args) -> int:
 
 def finish(paths: P.Paths, plan: dict, control: P.Control, code: int, edge_offset=None, cfg=None, log=None) -> int:
     """The daily report: on screen (what needs you) and as a CSV beside the run; the already-done log in Excel; and the
-    pipeline report (what System 1 and System 2 saw) in RUNTIME_ROOT\\logs, for the reviewing Copilot."""
+    pipeline report (what System 1 and System 2 saw) in RUNTIME_ROOT\\logs, for review."""
     rows = H.daily_report(paths, plan, control)
     report = H.write_report(rows, paths.runtime_root / "reports", paths.run.name)
     counts = {}
@@ -571,10 +518,6 @@ def finish(paths: P.Paths, plan: dict, control: P.Control, code: int, edge_offse
         if P.needs_you(r):
             print(f"  row {r['row']:>4}  {r['instruction_id']:<32}  {r['outcome']}  {r['detail']}")
     print(f"Full report (every row): {report}")
-    book = (P.read_json(paths.sub("status") / "workbook.json", {}) or {}).get("path")
-    if book:
-        who = "Azure" if plan.get("reviewer") == "azure" else "Copilot"
-        print(f"{who} review results (Excel, every valid answer of this run): {book}")
     if log is not None and cfg is not None:
         path, main = log.write_xlsx(cfg.cases_root, names_of(cfg))
         if path:
@@ -588,12 +531,9 @@ def finish(paths: P.Paths, plan: dict, control: P.Control, code: int, edge_offse
 
 
 def check(cfg) -> None:
-    """Settings + Edge/driver checks of the sender, and Mission Control's when it is System 3."""
-    subprocess.call([sys.executable, "-B", "-E", "-s", str(SENDER_SCRIPT), "check"])
-    if reviewer_of(cfg) == "mission_control":
-        subprocess.call([sys.executable, "-B", "-E", "-s", str(MISSION_SCRIPT), "check"])
-    elif reviewer_of(cfg) == "azure":
-        subprocess.call([sys.executable, "-B", "-E", "-s", str(AZURE_SCRIPT), "check"])
+    """The settings + Edge/driver checks, then Mission Control's."""
+    subprocess.call([sys.executable, "-B", "-E", "-s", str(CORE_SCRIPT), "check"])
+    subprocess.call([sys.executable, "-B", "-E", "-s", str(MISSION_SCRIPT), "check"])
 
 
 def main(argv=None) -> int:

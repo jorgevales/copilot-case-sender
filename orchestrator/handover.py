@@ -2,10 +2,9 @@
 
 The hand-over is the only step that moves a case into CASES_ROOT, and only when it is complete:
   Part 1 finished it (RUNTIME_ROOT\\pipeline\\downloads\\<id>.json, folder in CASES_ROOT\\.work)
-  + its Sub Worktype has an instructions file in the guidance folder
   + Part 2 saved today's snapshot of its account
   -> the snapshot is copied into the folder, the folder is renamed into CASES_ROOT (one step, same share)
-  -> RUNTIME_ROOT\\pipeline\\cases\\<id>.json tells Part 3 which instructions to attach and in which order.
+  -> RUNTIME_ROOT\\pipeline\\cases\\<id>.json tells Mission Control the case is complete (files in order).
 A case that cannot be completed is held with a plain reason (shown in the daily report), never sent half-done.
 Once every case is settled, the run's document map is written (shared/document_map.py) and THEN the feed is closed:
 Mission Control then builds its bundles from both maps (3_mission_control/bundles.py).
@@ -26,22 +25,11 @@ from shared import pipeline as P
 
 # ---------------------------------------------------------------------------------------------- the plan
 
-def _special(contract) -> list:
-    """Files in the guidance folder that are never a Sub Worktype's instructions (contract, daily instructions)."""
-    return [p for p in (contract if isinstance(contract, (list, tuple)) else [contract]) if p]
-
-
-def needs_guidance(reviewer: str) -> bool:
-    """Copilot and Azure get a Sub Worktype instructions file with every case; Mission Control's agents have them."""
-    return reviewer != "mission_control"
-
-
-def build_plan(cases: list, skipped: list, paths: P.Paths, sent: set, guidance_dir, contract,
-               reviewer: str = "copilot", systems: str = "123", rerun=(), skip=(), extra=None) -> dict:
+def build_plan(cases: list, skipped: list, paths: P.Paths, systems: str = "123", rerun=(), skip=(),
+               extra=None) -> dict:
     """What each case needs this run: 'download' (Parts 1 / 2 work on it, then it is handed over), 'send' (complete
-    from an earlier run), 'done' (nothing to do: sent / reviewed earlier - `sent` is the 'never twice' list of Copilot or
-    Azure - or already complete when System 3 is not in the run, or skipped by your choice) or 'held' (cannot be done
-    safely - with the reason).
+    from an earlier run), 'done' (nothing to do: already complete when Mission Control is not in the run, or skipped by
+    your choice) or 'held' (cannot be done safely - with the reason).
 
     `systems` ('1', '2', '3' in any combination, see P.MODES) is the run's choice.  `rerun` = cases you chose to run
     again although they were done before: what an earlier run left (case folder, downloads, today's snapshot) is
@@ -64,15 +52,12 @@ def build_plan(cases: list, skipped: list, paths: P.Paths, sent: set, guidance_d
         if iid in skip:
             item.update(needs="done", note="done before - not run again (your choice)",
                         word="already done - skipped by your choice")
-        elif send and iid in sent and reviewer != "mission_control":
-            item.update(needs="done", note=f"sent in an earlier run - {P.REVIEWER_NAMES.get(reviewer, reviewer)} "
-                                           "never gets the same case twice")
         elif complete and iid in rerun and retrieve:
             item.update(needs="download", note="run again (your choice)", redo=True)
         elif complete and send:
             item.update(needs="send", note="complete from an earlier run - only sent now")
         elif complete:
-            item.update(needs="done", note="documents and snapshot already complete - ready for System 3",
+            item.update(needs="done", note="documents and snapshot already complete - ready for Mission Control",
                         word="already complete")
         elif iid in existing:
             item.update(needs="held", note="a folder for this instruction ID already exists in CASES_ROOT and was not "
@@ -83,13 +68,9 @@ def build_plan(cases: list, skipped: list, paths: P.Paths, sent: set, guidance_d
             item.update(needs="download", note="", redo=bool(iid in rerun and has_docs and "1" in systems))
         out.append(item)
     downloads = [c for c in out if c["needs"] == "download"]
-    no_guidance = sorted({c["sub_worktype_csv"] for c in downloads
-                          if not P.guidance_for(c["sub_worktype_csv"], guidance_dir, exclude=_special(contract))}) \
-        if needs_guidance(reviewer) else []
-    return {"run": paths.run.name, "day": P.today(), "created": P.now(), "reviewer": reviewer, "cases": out,
+    return {"run": paths.run.name, "day": P.today(), "created": P.now(), "reviewer": "mission_control", "cases": out,
             "skipped": skipped, "systems": systems, "send": send, **(extra or {}),
-            "parts": {"part1": bool(downloads) and "1" in systems, "part2": bool(downloads) and "2" in systems},
-            "no_guidance": no_guidance}
+            "parts": {"part1": bool(downloads) and "1" in systems, "part2": bool(downloads) and "2" in systems}}
 
 
 def set_aside_for_rerun(paths: P.Paths, plan: dict) -> list:
@@ -135,14 +116,11 @@ class Handover:
     """Called every half second by the coordinator while the run goes on (`step`).  `alive(part)` says whether that
     part's process is still running (a part that crashed counts as finished)."""
 
-    def __init__(self, paths: P.Paths, control: P.Control, plan: dict, guidance_dir, contract, alive=lambda part: True,
-                 done_log=None):
-        self.paths, self.control, self.plan = paths, control, plan
-        self.guidance_dir, self.contract, self.alive = guidance_dir, contract, alive
+    def __init__(self, paths: P.Paths, control: P.Control, plan: dict, alive=lambda part: True, done_log=None):
+        self.paths, self.control, self.plan, self.alive = paths, control, plan, alive
         self.todo = [c for c in plan["cases"] if c.get("needs") == "download"]
         self.day = plan.get("day")
         self.systems = plan.get("systems", "123")
-        self.rules = needs_guidance(plan.get("reviewer", "copilot"))
         self.done, self.handed, self.waiting = set(), [], {}
         self.log, self.logged = done_log, set()           # the already-done log: System 1 / System 2 lines
 
@@ -219,12 +197,6 @@ class Handover:
                 elif not s1 and (p2_over or not s2):
                     self._wait(iid, "its documents are not downloaded yet (run System 1)")
                 continue
-            guidance = None
-            if self.rules:
-                guidance = P.guidance_for(m["sub_worktype"], self.guidance_dir, exclude=_special(self.contract))
-                if guidance is None:
-                    self._hold(iid, f"no instructions file for Sub Worktype '{m['sub_worktype']}' in the guidance folder")
-                    continue
             snap = self.paths.snapshot(c["account"], self.day) if s2 else self.paths.latest_snapshot(c["account"])
             if snap is None or not snap.is_file():
                 if s2 and p2_over:
@@ -232,7 +204,7 @@ class Handover:
                 elif not s2:
                     self._wait(iid, "documents downloaded - no account snapshot yet (run System 2)")
                 continue
-            self._hand_over(c, m, guidance, snap)
+            self._hand_over(c, m, snap)
         if p1_over and all(c["iid"] in self.done for c in self.todo):
             self._close()
             return True
@@ -261,7 +233,7 @@ class Handover:
                                               f"({status.get('relationships_error')})")
         self.control.close_feed()
 
-    def _hand_over(self, c: dict, m: dict, guidance: Path | None, snap: Path) -> None:
+    def _hand_over(self, c: dict, m: dict, snap: Path) -> None:
         iid = c["iid"]
         work, dest = self.paths.work / m["folder"], self.paths.cases_root / m["folder"]
         if dest.exists():
@@ -279,18 +251,17 @@ class Handover:
             ([m["table_file"]] if m.get("table_file") else []) + list(m.get("documents") or [])
         P.write_json(self.paths.cases / f"{iid}.json", {
             "iid": iid, "account": c["account"], "folder": m["folder"], "sub_worktype": m["sub_worktype"],
-            "guidance": str(guidance) if guidance else "", "order": order, "warnings": m.get("warnings", []),
+            "order": order, "warnings": m.get("warnings", []),
             "case_source": c.get("case_source", ""), "snapshot_day": snap.parent.name, "handed": P.now()})
         self.done.add(iid)
         self.handed.append(iid)
-        who = P.REVIEWER_NAMES.get(self.plan.get("reviewer", "copilot"), "System 3") if self.plan.get("send", True) \
-            else "CASES_ROOT (ready for System 3)"
+        who = "Mission Control" if self.plan.get("send", True) else "CASES_ROOT (ready for Mission Control)"
         self.control.event("coordinator", f"{iid} complete ({len(order)} files) - handed to {who}", iid=iid)
 
 
 # ---------------------------------------------------------------------------------------------- the daily report
 
-# The rows themselves are built in shared/pipeline.py: the sender shows the same whole-workload summary at its end.
+# The rows themselves are built in shared/pipeline.py.
 OUTCOMES, REPORT_COLUMNS, daily_report = P.OUTCOMES, P.REPORT_COLUMNS, P.daily_report
 
 
@@ -310,7 +281,7 @@ def write_report(rows: list, folder: Path, run_name: str) -> Path:
 
 PIPELINE_GUIDE = """\
 What System 1 (documents, Part 1) and System 2 (account snapshots, Part 2) did in ONE daily run, for a reviewing LLM that
-cannot see the VDI. Read it with the sender's run-report-*.md and copilot-responses-*.md of the same time (same folder).
+cannot see the VDI. Mission Control's own records are in RUNTIME_ROOT\\mission-control\\<run>\\.
 Part 1, per case: the search (how many View buttons), the Sub Worktype it read, every Received Document with the way it was
 downloaded - 'direct-*' = fetched through its viewer address with the System 1 sign-in (no click); 'file-at-document-window-
 address' / 'file-shown-in-document-window' / 'download-started-by-document-window' / 'document-window-toolbar-download' = the
@@ -359,13 +330,11 @@ def pipeline_report(paths: P.Paths, plan: dict, rows: list, edge_offset=None) ->
     try:
         out = [f"# Pipeline report - run {paths.run.name}", "", "> " + P.REVIEWER_NOTE, "", PIPELINE_GUIDE, "", "## 1. Whole workload",
                f"- {P.workload_line(rows)}", "",
-               f"- Part 3 reviewer: {plan.get('reviewer') or 'copilot'}", "",
+               "- Part 3 reviewer: Mission Control", "",
                "| row | instruction ID | account | status | Sub Worktype | case source | outcome | detail |",
                "|---|---|---|---|---|---|---|---|"]
         out += [f"| {r['row']} | {r['instruction_id']} | {r['client_account_number']} | {r['process_status']} | {r['sub_worktype']} | "
                 f"{r.get('case_source', '')} | {r['outcome']} | {str(r['detail']).replace('|', '/')} |" for r in rows]
-        if plan.get("no_guidance"):
-            out += ["", "- Sub Worktypes of the CSV with no guidance file at the start: " + ", ".join(plan["no_guidance"])]
         out += ["", "## 2. Part 1 - System 1 documents, per case"]
         for c in plan["cases"]:
             d = P.read_json(paths.diagnostics("part1") / f"{c['iid']}.json")

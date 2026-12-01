@@ -2,8 +2,7 @@
 
   Part 1  System 1 documents   1_system1_documents/   downloads each case into CASES_ROOT\\.work\\<id> - <ACCOUNT>
   Part 2  System 2 snapshots   2_system2_snapshots/   one JSON snapshot per account, in bulk
-  Part 3  Copilot sender       3_copilot_sender/      sends every case that is complete, one fresh chat each
-     or   Azure reviewer       3_azure_reviewer/      (setting reviewer = azure) reviews it with Azure instead of Copilot
+  Part 3  Mission Control      3_mission_control/     packs the complete cases into bundles and sends them
   Coordinator                  orchestrator/          starts the parts, hands finished cases over, writes the daily report
 
 The parts never call each other.  They only read and write the small files described here:
@@ -14,7 +13,7 @@ The parts never call each other.  They only read and write the small files descr
     cases\\<id>.json             Coordinator: the case folder is complete in CASES_ROOT, ready for Part 3 (persistent)
     snapshots\\<YYYY-MM-DD>\\     Part 2: <ACCOUNT>_Complete_Account_Profile.json (reused the same day only if it checks out)
     runs\\<run id>\\
-      plan.json                 Coordinator: the CSV rows of this run, what each one needs and the reviewer (copilot/azure)
+      plan.json                 Coordinator: the CSV rows of this run, what each one needs and the reviewer (mission_control)
       control\\                  go / check / stop / pause / resume / feed-closed / <part>-finished
       status\\                   answers to the sign-in check, Part 2's failed accounts
       events\\<part>.jsonl        progress lines Part 3 shows on the one console
@@ -51,12 +50,10 @@ DETAIL_SECTIONS = ("01 Personal Details", "02 Contact Details", "03 Corresponden
                    "05 Banking Details", "06 Other Details", "07 Suspended Activity", "08 Future Dated Instructions",
                    "09 Flags and Custom Details")
 ID_RE = re.compile(r"^[0-9a-f]{32}$")
-REVIEWERS = ("mission_control", "copilot", "azure")   # Part 3 (System 3): Mission Control (default), Copilot or Azure
-REVIEWER_NAMES = {"mission_control": "Mission Control", "copilot": "Copilot", "azure": "the Azure reviewer"}
+REVIEWERS = ("mission_control",)                    # Part 3 (System 3): Mission Control only (user, 2026-12-01)
+REVIEWER_NAMES = {"mission_control": "Mission Control"}
 # The run's systems: '1' = System 1 documents, '2' = System 2 snapshots, '3' = System 3 (the reviewer).
 MODES = {"full": "123", "s1": "1", "s2": "2", "s12": "12", "s3": "3"}
-AZURE_LEDGER = "azure_reviewed_instructions.txt"   # in RUNTIME_ROOT: the Azure reviewer's own "already reviewed" list
-AZURE_RESULTS = "results-azure"         # in RUNTIME_ROOT: the Azure reviewer's <instruction id>.json per case
 CASE_SOURCE_NOT_STATED = "not stated"   # the Studio report has no case source for the case
 REVIEWED_STATUS = "ended"               # only this Process Status is reviewed; every other value is skipped and listed
 UNKNOWN_SUB = "Unknown Sub WorkType"    # what Part 1 records when System 1 shows no Sub WorkType
@@ -248,25 +245,6 @@ def with_case_source(message: str, source) -> str:
         if "case age statement" in text.casefold():
             return "\n".join(lines[:n + 1] + [line] + lines[n + 1:])
     return line + "\n\n" + str(message or "")
-
-
-# ---------------------------------------------------------------------------------------------- guidance per Sub Worktype
-
-def guidance_for(sub_worktype: str, guidance_dir, exclude=()) -> Path | None:
-    """The instructions file for this Sub Worktype: <guidance_dir>\\<Sub Worktype>.md, matched loosely by name.
-    None when there is no such file (the case is then held, never sent with the wrong instructions)."""
-    want = norm_key(sub_worktype)
-    if not want or not guidance_dir:
-        return None
-    skip = {os.path.normcase(os.path.abspath(str(p))) for p in exclude if p}
-    try:
-        files = sorted(Path(guidance_dir).glob("*.md"), key=lambda p: p.name.casefold())
-    except OSError:
-        return None
-    for p in files:
-        if norm_key(p.stem) == want and os.path.normcase(os.path.abspath(str(p))) not in skip:
-            return p
-    return None
 
 
 # ---------------------------------------------------------------------------------------------- folders
@@ -481,76 +459,36 @@ def read_plan(paths: Paths) -> dict:
 # ---------------------------------------------------------------------------------------------- the daily report
 
 OUTCOMES = {
-    "result_correct": "sent - Copilot: Correct", "result_incorrect": "sent - Copilot: Incorrect",
-    "result_inconclusive": "sent - Copilot: Inconclusive", "submitted": "sent (answer not collected)",
-    "submitted_partial": "sent with files left out", "result_invalid": "sent - answer not in the required format",
-    "response_timeout": "sent - no answer in time", "submission_uncertain": "UNCERTAIN send - check the Copilot chat",
-    "refused_chat_blocked": "sent - Copilot refused and blocked the chat",
-    "preflight_blocked": "not sent - blocked", "failed_exhausted": "not sent - failed after all tries",
-    "not_sent_stopped": "not sent - run stopped", "skipped_already_sent": "already sent earlier",
-}
-# reviewer = azure: the same states, worded for a review that never leaves the computer through a chat.
-AZURE_OUTCOMES = {
-    "result_correct": "reviewed - Azure: Correct", "result_incorrect": "reviewed - Azure: Incorrect",
-    "result_inconclusive": "reviewed - Azure: Inconclusive", "result_invalid": "reviewed - answer not in the required format",
-    "held": "held", "not_sent_stopped": "not reviewed - run stopped", "skipped_already_sent": "already reviewed earlier",
-}
-# reviewer = mission_control
-MISSION_OUTCOMES = {
     "mc_sent": "sent to Mission Control", "mc_prepared": "prepared in a Mission Control bundle (send with menu 5)",
     "mc_failed": "NOT sent to Mission Control - failed", "mc_uncertain": "UNCERTAIN send - check Mission Control",
     "mc_held": "held - its Mission Control bundle is incomplete",
     "mc_out_of_scope": "not for Mission Control (Sub Worktype not in scope)",
     "not_sent_stopped": "not sent - run stopped", "held": "held",
 }
+MISSION_OUTCOMES = OUTCOMES
 READY = "ready - documents and snapshot complete (not sent in this run)"
 WAITING = "not complete yet"
 EXCLUDED = "excluded automatically"
 REPORT_COLUMNS = ["row", "instruction_id", "client_account_number", "client_number", "process_status", "sub_worktype",
-                  "case_source", "received_date", "outcome", "detail", "left_out_files", "copilot_chat"]
-REVIEWED = ("sent - Copilot: Correct", "sent - Copilot: Incorrect", "sent - Copilot: Inconclusive",
-            "reviewed - Azure: Correct", "reviewed - Azure: Incorrect", "reviewed - Azure: Inconclusive",
-            "sent to Mission Control")
-EARLIER = ("already sent earlier", "already reviewed earlier", "already done - skipped by your choice",
-           "already complete")
-CALM = (READY, WAITING, MISSION_OUTCOMES["mc_prepared"], MISSION_OUTCOMES["mc_out_of_scope"])   # expected outcomes of a partial run: nothing needs you
-
-
-def azure_result(paths: Paths, iid: str, since: str = ""):
-    """RUNTIME_ROOT\\results-azure\\<id>.json written by the Azure reviewer - only when written during this run (on or
-    after `since`, the plan's creation time), so an earlier run's answer is never reported as this run's."""
-    path = paths.runtime_root / AZURE_RESULTS / f"{iid}.json"
-    try:
-        made = datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc)
-    except OSError:
-        return None
-    try:
-        if since and made < datetime.datetime.fromisoformat(since):
-            return None
-    except ValueError:
-        pass
-    rec = read_json(path)
-    return rec if isinstance(rec, dict) and rec.get("state") else None
+                  "case_source", "received_date", "outcome", "detail"]
+REVIEWED = ("sent to Mission Control",)
+EARLIER = ("already sent earlier", "already done - skipped by your choice", "already complete")
+CALM = (READY, WAITING, OUTCOMES["mc_prepared"], OUTCOMES["mc_out_of_scope"])   # expected outcomes: nothing needs you
 
 
 def daily_report(paths: Paths, plan: dict, control: Control) -> list:
-    """One row per CSV row, in CSV order: what happened to it this run and why.  With reviewer = azure, a case missing
-    from status\\part3-results.json (the reviewer ended early) is taken from its results-azure file of this run."""
+    """One row per BAM Report row, in report order: what happened to it this run and why."""
     held = control.held()
     sent = read_json(paths.sub("status") / "part3-results.json", {}) or {}
     waiting = read_json(paths.sub("status") / "waiting.json", {}) or {}
-    azure = plan.get("reviewer") == "azure"
-    mission = plan.get("reviewer") == "mission_control"
     sending = plan.get("send", True)
-    words = AZURE_OUTCOMES if azure else MISSION_OUTCOMES if mission else OUTCOMES
-    earlier = EARLIER[1] if azure else EARLIER[0]
     rows = []
     for c in plan["skipped"]:
         rows.append({"row": c["row_number"], "instruction_id": c["iid"], "client_account_number": c["account"],
                      "client_number": c["client_number"], "process_status": c["status"],
                      "sub_worktype": c["sub_worktype_csv"], "case_source": c.get("case_source", ""),
                      "received_date": c.get("received_date", ""), "outcome": EXCLUDED if plan.get("bam") else "skipped",
-                     "detail": c["reason"], "left_out_files": "", "copilot_chat": ""})
+                     "detail": c["reason"]})
     for c in plan["cases"]:
         iid = c["iid"]
         m = read_json(paths.downloads / f"{iid}.json") or {}
@@ -558,29 +496,24 @@ def daily_report(paths: Paths, plan: dict, control: Control) -> list:
                "client_number": c["client_number"], "process_status": c["status"],
                "sub_worktype": m.get("sub_worktype") or c["sub_worktype_csv"],
                "case_source": c.get("case_source") or CASE_SOURCE_NOT_STATED,
-               "received_date": c.get("received_date", ""), "outcome": "", "detail": "",
-               "left_out_files": "", "copilot_chat": ""}
-        r = sent.get(iid) or (azure_result(paths, iid, plan.get("created", "")) if azure else None)
+               "received_date": c.get("received_date", ""), "outcome": "", "detail": ""}
+        r = sent.get(iid)
         handed = read_json(paths.cases / f"{iid}.json") or {}
         if c["needs"] in ("done", "held"):
-            word = c.get("word") or (earlier if c["needs"] == "done" else "held")
+            word = c.get("word") or (EARLIER[0] if c["needs"] == "done" else "held")
             row.update(outcome=word, detail=c["note"])
         elif iid in waiting:
             row.update(outcome=WAITING, detail=waiting[iid])
         elif not sending and iid not in held and handed and (paths.cases_root / handed.get("folder", "")).is_dir():
-            row.update(outcome=READY, detail="in CASES_ROOT, ready for System 3")
-        elif r and not (azure and r["state"] == "held"):
-            row.update(outcome=words.get(r["state"], r["state"]), detail=r.get("reason", ""),
-                       left_out_files=r.get("left_out_files") or "", copilot_chat=r.get("chat", ""))
+            row.update(outcome=READY, detail="in CASES_ROOT, ready for Mission Control")
+        elif r:
+            row.update(outcome=OUTCOMES.get(r["state"], r["state"]), detail=r.get("reason", ""))
         elif iid in held:
             row.update(outcome="held", detail=held[iid]["reason"])
-        elif r:                                         # azure: held, but its held file is missing
-            row.update(outcome="held", detail=r.get("reason", ""))
         elif m and not sending:
             row.update(outcome=WAITING, detail="documents downloaded - the account snapshot is not complete yet")
         elif m:
-            row.update(outcome="not sent - run ended" if not azure else "not reviewed - run ended",
-                       detail="downloaded, not handed over or not " + ("reviewed" if azure else "sent") + " yet")
+            row.update(outcome="not sent - run ended", detail="downloaded, not handed over or not sent yet")
         else:
             row.update(outcome="not reached - run ended", detail="")
         if m.get("warnings"):

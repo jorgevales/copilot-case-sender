@@ -30,7 +30,7 @@ from urllib.parse import unquote, urljoin, urlparse
 SCRIPT_DIR = Path(os.path.abspath(__file__)).parent
 PROJECT = SCRIPT_DIR.parent
 
-for _p in (SCRIPT_DIR, PROJECT, PROJECT / "3_copilot_sender"):
+for _p in (SCRIPT_DIR, PROJECT):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
@@ -73,8 +73,6 @@ BRAND_TEXT = ""       # regex of the brand control's text (back to My Inbox)
 BRAND_HTML = ""       # regex of its logo markup
 DEFAULT_ID = "00000000000000000000000000000000"
 WORK_ROOT = Path(".")  # CASES_ROOT\.work - set by configure()
-GUIDANCE_DIR = ""      # one <Sub Worktype>.md per type: no file = the case is held before anything is downloaded
-CONTRACT = ""          # the result contract (never taken for a Sub Worktype's instructions)
 CAPTURES = None        # RUNTIME_ROOT\logs\captures\<run>: screenshot + page copy when a case or a document fails
 RUN_DOCS = {}          # Document ID -> {iid, folder, file}: saved earlier in this run (a duplicate is copied, not fetched)
 BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -92,7 +90,7 @@ PROGRAM_ERRORS = (TypeError, AttributeError, NameError, KeyError, IndexError, Im
 
 
 def configure(cfg):
-    global ENTRY, ORIGIN, APP_BASE, VIEWER_MARKER, BRAND_TEXT, BRAND_HTML, WORK_ROOT, GUIDANCE_DIR, CONTRACT
+    global ENTRY, ORIGIN, APP_BASE, VIEWER_MARKER, BRAND_TEXT, BRAND_HTML, WORK_ROOT
     ENTRY = cfg.system1_url
     u = urlparse(ENTRY)
     ORIGIN = f"{u.scheme}://{u.netloc}"
@@ -100,18 +98,6 @@ def configure(cfg):
     VIEWER_MARKER = getattr(cfg, "system1_viewer_marker", "") or ""
     BRAND_TEXT, BRAND_HTML = cfg.system1_brand_text or "(?!)", cfg.system1_brand_html or "(?!)"   # (?!) never matches
     WORK_ROOT = Path(cfg.cases_root) / P.WORK_DIR
-    GUIDANCE_DIR, CONTRACT = getattr(cfg, "guidance_dir", "") or "", getattr(cfg, "result_contract_path", "") or ""
-    if getattr(cfg, "reviewer", "") == "mission_control":   # its agents have the instructions: no case is held for them
-        GUIDANCE_DIR = ""
-
-
-def guidance_problem(sub_system1, sub_csv):
-    """Why this case cannot be reviewed before anything is downloaded ('' = it can): no instructions file for its
-    Sub Worktype (System 1's value wins over the CSV's, as in the hand-over)."""
-    chosen,_=choose_sub_worktype(sub_system1,sub_csv)
-    if GUIDANCE_DIR and P.guidance_for(chosen,GUIDANCE_DIR,exclude=[CONTRACT]) is None:
-        return f"no instructions file for Sub Worktype '{chosen}' in the guidance folder - documents not downloaded"
-    return ''
 
 
 async def capture_page(page, label):
@@ -1280,8 +1266,7 @@ async def process_instruction_once(context,page,case,batch_index,batch_total,att
     print(f'[{batch_index}/{batch_total}] {iid} - attempt {attempt}/2',flush=True)
     try:
         page=await wait_inbox(context,page)
-        page,sub,initial_section=await search_open(context,page,iid,events,
-            check_sub=lambda s:guidance_problem(s,case.get('sub_worktype_csv','')))
+        page,sub,initial_section=await search_open(context,page,iid,events)
 
         # Never trust identity text from Documents, History, Notes, or a stale prior case.
         # Force Overview and verify that its displayed Instruction ID is the exact ID requested
@@ -1533,7 +1518,7 @@ async def close_cursor(cursor,say):
 
 async def run_pipeline(run_dir):
     global CAPTURES
-    import copilot_case_sender as sender            # Part 3's storage rules and fast Playwright start, reused as-is
+    from shared import core as sender
     cfg=sender.load_config()
     policy,problems=sender.validate_config(cfg)
     if problems:
@@ -1591,7 +1576,7 @@ def main(argv=None):
     except Exception as exc:
         traceback.print_exc()
         try:
-            import copilot_case_sender as sender
+            from shared import core as sender
             cfg=sender.load_config()
             control=P.Control(P.Paths(cfg.runtime_root,cfg.cases_root,args.run_dir))
             control.event('part1',f'Part 1 stopped: {type(exc).__name__}: {exc}')

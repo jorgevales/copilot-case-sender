@@ -365,7 +365,7 @@ def test_the_coordinator_writes_the_map_before_it_closes_the_feed(base):
     def spy(*a):
         seen["closed_before"] = bool(control.feed_closed())
         return real(*a)
-    hand = H.Handover(paths, control, plan, "", [], alive=lambda part: False)
+    hand = H.Handover(paths, control, plan, alive=lambda part: False)
     H.DM.write_map = spy
     try:
         assert hand.step() is True
@@ -381,15 +381,14 @@ def test_the_coordinator_writes_the_map_before_it_closes_the_feed(base):
 
 def test_the_hand_over_lists_the_documents_table_after_the_audit_trail(base):
     paths, control = TP.make_paths(base)
-    g, contract = TP.guidance(base, "Change of Address")
     TP.fake_download(paths, hexid(1), "AB1")
     m = P.read_json(paths.downloads / f"{hexid(1)}.json")
     (paths.work / m["folder"] / P.DOCUMENTS_TABLE_FILE).write_text("{}", "utf-8")
     P.write_json(paths.downloads / f"{hexid(1)}.json", dict(m, table_file=P.DOCUMENTS_TABLE_FILE))
     plan = {"cases": [{"iid": hexid(1), "account": "AB1", "needs": "download", "sub_worktype_csv": "Change of Address"}],
-            "systems": "123", "day": P.today(), "reviewer": "copilot"}
+            "systems": "123", "day": P.today(), "reviewer": "mission_control"}
     P.write_json(paths.snapshot("AB1"), {"account": "AB1"})
-    hand = H.Handover(paths, control, plan, g, [contract])
+    hand = H.Handover(paths, control, plan)
     hand.step()
     order = P.read_json(paths.cases / f"{hexid(1)}.json")["order"]
     assert order[:3] == ["AB1_Complete_Account_Profile.json", "Audit Trail.pdf", P.DOCUMENTS_TABLE_FILE]

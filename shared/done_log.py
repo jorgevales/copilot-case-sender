@@ -17,7 +17,7 @@ import os
 import uuid
 from pathlib import Path
 
-from shared import review_workbook as WB
+from shared import xlsx_writer as WB
 
 FOLDER = "already_done_log"
 XLSX_NAME = "Already sent log.xlsx"

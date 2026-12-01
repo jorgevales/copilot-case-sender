@@ -3,7 +3,7 @@ import ast
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent.parent
-SOURCES = [p for d in ("1_system1_documents", "2_system2_snapshots", "3_copilot_sender", "orchestrator", "shared")
+SOURCES = [p for d in ("1_system1_documents", "2_system2_snapshots", "3_mission_control", "orchestrator", "shared")
            for p in sorted((PROJECT / d).glob("*.py"))]
 
 

@@ -1,17 +1,13 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 title Daily review
-rem Double-click = the MENU: full run, System 1 only, System 2 only, System 1 + 2, System 3 only (Mission Control,
-rem or Copilot / Azure when setup says so), setup, check.  Every run asks for the BAM Report (.xlsx) and which cases.
+rem Double-click = the MENU: full run, System 1 only, System 2 only, System 1 + 2, Mission Control (send the
+rem bundles), setup, check.  Every run asks for the BAM Report (.xlsx) and which cases.
 rem   Run.cmd run         the same menu (add --mode ... --report ... --scope ... to skip the questions)
 rem   Run.cmd setup       paste/edit your paths, URLs, system names and options (saved in sender_config.json)
-rem   Run.cmd check       validate everything without sending (add --browser to also test Edge); with the Azure
-rem                       reviewer it also checks that Azure answers
-rem   Run.cmd plan        dry run of what is in CASES_ROOT now
-rem   Run.cmd send-only   Part 3 alone: send the case folders already in CASES_ROOT (general review guidance)
+rem   Run.cmd check       validate everything without sending (settings, storage, Edge driver, Mission Control)
 rem   Run.cmd test-bundle "<bundle file>"   Mission Control test: convert, send and read ONE ready bundle
 rem                       (no run records written; the answer is saved as <run>\<groupId>.test-result.json)
-rem   Run.cmd azure-test  LAPTOP ONLY: the Azure reviewer on made-up cases + accuracy report (--case-model, --limit)
 rem Keep this folder together on S:.  The only thing asked here is where python.exe is (saved once in local_python.cmd,
 rem never committed).
 
@@ -38,12 +34,9 @@ rem Shown at once: loading Python and the script from S: takes a few seconds bef
 echo Starting...
 rem -B no bytecode files, -E ignore PYTHON* variables, -s no user site packages (embedded Python rules).
 set "TARGET=%~dp0orchestrator\run_pipeline.py"
-if /i "%~1"=="setup" set "TARGET=%~dp03_copilot_sender\copilot_case_sender.py"
-if /i "%~1"=="check" set "TARGET=%~dp03_copilot_sender\copilot_case_sender.py"
-if /i "%~1"=="plan" set "TARGET=%~dp03_copilot_sender\copilot_case_sender.py"
-if /i "%~1"=="send-only" set "TARGET=%~dp03_copilot_sender\copilot_case_sender.py"
+if /i "%~1"=="setup" set "TARGET=%~dp0shared\core.py"
+if /i "%~1"=="check" set "TARGET=%~dp0shared\core.py"
 if /i "%~1"=="test-bundle" set "TARGET=%~dp03_mission_control\mission_control.py"
-if /i "%~1"=="azure-test" set "TARGET=%~dp0orchestrator\azure_test.py"
 "%SENDER_PY%" -B -E -s "%TARGET%" %*
 set "SENDER_EXIT=%ERRORLEVEL%"
 echo.

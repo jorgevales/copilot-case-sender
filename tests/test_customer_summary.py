@@ -343,8 +343,11 @@ def run_part2(p2, base, monkeypatch, cases, customers):
                                 system2_party_links_page="https://system2.example.invalid/links?party={party}",
                                 system2_customer_summary_page=CUSTOMER,
                                 system2_detail_pages={n: ROUTE.format(n=i) for i, n in enumerate(P.DETAIL_SECTIONS)})
-    monkeypatch.setitem(sys.modules, "copilot_case_sender", types.SimpleNamespace(
-        load_config=lambda: cfg, validate_config=lambda c: (None, []), bootstrap_storage=lambda c, policy: None))
+    fake_core = types.SimpleNamespace(load_config=lambda: cfg, validate_config=lambda c: (None, []),
+                                      bootstrap_storage=lambda c, policy: None)
+    __import__("shared.pipeline")
+    monkeypatch.setitem(sys.modules, "shared.core", fake_core)          # what Part 2 imports inside run_pipeline
+    monkeypatch.setattr(sys.modules["shared"], "core", fake_core, raising=False)
     monkeypatch.setattr(p2, "load_libs", lambda: None)
     monkeypatch.setattr(p2, "auth", lambda sender: ([], "UA"))
     monkeypatch.setattr(p2.time, "sleep", lambda s: None)

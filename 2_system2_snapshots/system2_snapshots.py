@@ -31,7 +31,7 @@ from urllib.parse import parse_qs,quote,urljoin,urlparse
 
 SCRIPT_DIR=Path(os.path.abspath(__file__)).parent      # never .resolve(): it turns S: into its UNC form
 PROJECT=SCRIPT_DIR.parent
-for _p in (PROJECT,PROJECT/"3_copilot_sender"):
+for _p in (PROJECT,):
     if str(_p) not in sys.path:sys.path.insert(0,str(_p))
 from shared import pipeline as P
 
@@ -1373,7 +1373,7 @@ def snapshot_facts(path):
 
 def run_pipeline(run_dir):
     global GATE,COOKIES,UA,COOKIE_GEN,CAPTURES
-    import copilot_case_sender as sender            # Part 3's storage rules and DevTools helpers, reused as-is
+    from shared import core as sender
     cfg=sender.load_config()
     policy,problems=sender.validate_config(cfg)
     if problems:raise RuntimeError("configuration problems: "+"; ".join(problems))
@@ -1494,7 +1494,7 @@ def main(argv=None):
     except Exception as exc:
         traceback.print_exc()
         try:
-            import copilot_case_sender as sender
+            from shared import core as sender
             cfg=sender.load_config()
             control=P.Control(P.Paths(cfg.runtime_root,cfg.cases_root,args.run_dir))
             control.event("part2",f"Part 2 stopped: {type(exc).__name__}: {exc}")
