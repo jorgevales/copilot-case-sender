@@ -436,3 +436,18 @@ def test_the_already_done_log_takes_a_whole_bundle_in_one_write(base):
     log.add_many([("system3", "i1", "sent", "A1", "bundle G", "run", "Change of Address"),
                   ("system3", "i2", "sent", "A2", "bundle G", "run", "Change of Address")])
     assert set(log.done_before(["i1", "i2", "i3"], ["system3"])) == {"i1", "i2"}
+
+
+def test_a_bundle_too_big_for_memory_is_listed_by_its_size_and_never_crashes_menu_5(base, monkeypatch):
+    out = base / "run"
+    (out / MC.BUNDLES).mkdir(parents=True)
+    (out / MC.BUNDLES / "G-huge.json").write_text(json.dumps({"documents": [], "instructions": []}) + " " * 2048, "utf-8")
+    real = Path.read_text
+
+    def read_text(self, *a, **k):
+        if self.name == "G-huge.json":
+            raise MemoryError
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "read_text", read_text)
+    rows = MC.bundle_rows(MC.bundle_files(out))
+    assert [(r[0].stem, r[2], r[3]) for r in rows] == [("G-huge", "?", "?")] and rows[0][1] > 0

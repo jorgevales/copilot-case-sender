@@ -166,8 +166,9 @@ def build_bundles(cfg, paths: P.Paths) -> dict:
         except Exception as exc:                            # noqa: BLE001 - one bundle never stops the others
             return {iid: ("failed", f"bundle {gid} could not be built ({type(exc).__name__})") for iid in iids}
         bad = B.problems(bundle)
-        P.write_json(out / (HELD if bad else BUNDLES) / f"{gid}.json", bundle)
-        size = len(B.body(bundle)) / (1024 * 1024)
+        saved = out / (HELD if bad else BUNDLES) / f"{gid}.json"
+        P.write_json(saved, bundle)
+        size = file_mb(saved)                               # never B.body() just to measure (MemoryError, 2026-12-01)
         if not bad:
             index[gid] = summary_of(bundle, size)
         issues = len(bundle["documentMap"]["fileIssues"])
@@ -193,23 +194,31 @@ def summary_of(bundle: dict, mb: float) -> dict:
             "instructionIds": [i.get("instructionId", "") for i in bundle.get("instructions") or []]}
 
 
+def file_mb(path: Path) -> float:
+    """A bundle's size as sent, from its file size (the base64 files are nearly all of it).  Re-encoding a bundle
+    just to measure it held several copies of it in memory: MemoryError on the VDI (user, 2026-12-01)."""
+    try:
+        return path.stat().st_size / (1024 * 1024)
+    except OSError:
+        return 0.0
+
+
 def bundle_index(out: Path, files: list) -> dict:
     """groupId -> summary for `files`: from the index; a bundle missing there (built before it existed) is read once,
-    side by side, and added to it."""
+    ONE AT A TIME (big files: memory), and added to it - saved as it goes, so a stop never redoes the work."""
     index = P.read_json(out / INDEX) or {}
     missing = [f for f in files if f.stem not in index]
-
-    def read(f):
+    if missing:
+        print(f"Indexing {len(missing)} bundle(s) of this run once (made before the index existed) ...", flush=True)
+    for n, f in enumerate(missing, 1):
         try:
             b = json.loads(f.read_text("utf-8"))
-            return f.stem, summary_of(b, len(B.body(b)) / (1024 * 1024))
-        except (OSError, ValueError):
-            return f.stem, None
-    if missing:
-        with concurrent.futures.ThreadPoolExecutor(READ_WORKERS) as pool:
-            found = {g: s for g, s in pool.map(read, missing) if s}
-        if found:
-            index.update(found)
+            index[f.stem] = summary_of(b, file_mb(f))
+        except (OSError, ValueError, MemoryError):
+            index[f.stem] = {"mb": round(file_mb(f), 3), "documents": None, "clientId": "", "subWorktype": "",
+                             "instructionIds": None}           # too big to read here: size only, counts unknown
+        b = None
+        if n % 25 == 0 or n == len(missing):
             try:
                 P.write_json(out / INDEX, index)
             except OSError:
@@ -723,8 +732,9 @@ def bundle_rows(files: list, index: dict | None = None) -> list:
     rows = []
     for f in files:
         s = index.get(f.stem)
-        rows.append((f, s["mb"], s["documents"], len(s["instructionIds"])) if s
-                    else (f, f.stat().st_size / (1024 * 1024), "?", "?"))
+        rows.append((f, s["mb"], "?" if s.get("documents") is None else s["documents"],
+                     "?" if s.get("instructionIds") is None else len(s["instructionIds"])) if s
+                    else (f, file_mb(f), "?", "?"))
     return sorted(rows, key=lambda r: r[1], reverse=True)
 
 
@@ -924,19 +934,31 @@ def send_bundles(cfg, out: Path, todo: list, tok: dict, warn: float, width: int,
         if tok.get("stop"):                                 # the token was refused and no fresh one given
             return "not sent"
         gid, t0, failed = path.stem, clock(), []
-        bundle = json.loads(path.read_text("utf-8"))
         mb = (index.get(gid) or {}).get("mb")
-        mb = len(B.body(bundle)) / (1024 * 1024) if mb is None else mb
+        mb = file_mb(path) if mb is None else mb
         if mb > warn:
             print(f"  WARNING: {gid} has {mb:.1f} MB of files (over {warn:g} MB) - sent anyway")
         try:
+            bundle = json.loads(path.read_text("utf-8"))
+        except MemoryError:
+            print(f"  {gid}: NOT SENT - not enough memory to open this {mb:.0f} MB bundle while others are being "
+                  "worked on. Choose menu 5 again with 1 bundle at once: it is offered again.")
+            return "not sent"
+        try:
             review, failed = converted_bundle(cfg, out, bundle, tok, ask_secret, opener, sleep, clock)
             save_failures(out, gid, failed)
+            bundle["documents"] = []                         # the base64 files are no longer needed: free them
             body = B.body(review)
+            review = None
             outcome, detail, status, ref = with_token(cfg, tok, ask_secret,
                                                       lambda t: send_body(cfg, body, t, opener, sleep))
         except KeyRefused as exc:
             outcome, detail, status, ref = "refused", str(exc), "401/403", ""
+        except MemoryError:                                 # before its review was sent: nothing logged, offered again
+            bundle = None
+            print(f"  {gid}: NOT SENT - not enough memory for this {mb:.0f} MB bundle while others are being worked "
+                  "on. Choose menu 5 again with 1 bundle at once (its converted files are kept).")
+            return "not sent"
         with LOCK:
             log_send(out, gid, ref, status)
             if outcome == "sent" and ref:
