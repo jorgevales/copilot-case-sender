@@ -57,9 +57,17 @@
      read again by its runId, never started twice.
    - A bundle whose files are bigger than `mission_control_warn_mb` (default 5 MB) is warned about but still sent.
    - **The token** (`mission_control_auth = token`, the default) is taken from `MC_TOKEN` if it is set, else you
-     paste it when asked. It is hidden, never saved, never printed. A pasted `Bearer ` prefix is removed.
-   - **HTTP 401/403** (token wrong or expired; it now lasts while you stay signed in to Mission Control): you are
-     asked ONCE for a fresh token (hidden), whichever bundle met it, and the work goes on where it stopped (started
+     paste it when asked. What you paste is SHOWN (user, 2026-12-01: to check it is the right one), then one check
+     line: its length, first/last characters and when it expires (an old, expired token says so). Never saved or
+     logged. A pasted `Bearer ` prefix is removed.
+   - **The refresh token** (optional, asked right after; or `MC_REFRESH_TOKEN`; Enter = none): on 401/403 the script
+     renews the access token by itself, as Insomnia does (`grant_type=refresh_token` to the token address; a new
+     refresh token that comes back replaces the old one, in memory only). The token address, client ID and scope come
+     from setup (`mission_control_token_url` / `_client_id` / `_scope`, copied from Insomnia's OAuth 2 tab) or, when
+     empty, from the access token itself (issuer, `azp`/`appid`, `scp`). If the renewal is refused, the reason is
+     printed and you are asked to paste a fresh token as before.
+   - **HTTP 401/403** (token wrong or expired; it now lasts while you stay signed in to Mission Control): with no
+     working refresh token you are asked ONCE for a fresh token (shown), whichever bundle met it, and the work goes on where it stopped (started
      runs are read again, never re-sent). Enter with no token stops; choose menu 5 again later: bundles already sent
      are skipped, conversions already done are reused, results not read yet are collected.
    - **Test one bundle:** `Run.cmd test-bundle "<path of a bundles\<groupId>.json file>"` (same as

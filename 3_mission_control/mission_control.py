@@ -24,9 +24,9 @@ trigger.  Agreed with the user 2026-11-30:
   check                      the settings, and whether the endpoint answers at all (nothing is sent)
 
 The send:  POST <trigger address>   Content-Type: application/json
-           Authorization: Bearer <token>   (mission_control_auth = token: MC_TOKEN, else asked hidden; never saved)
+           Authorization: Bearer <token>   (mission_control_auth = token: MC_TOKEN, else pasted and SHOWN; never saved)
            body {"triggerInput": "<one JSON string>"}  ->  202 {"runId": ...} (the run is asynchronous: read by GET)
-  401/403 = a fresh token is asked (hidden) and the work goes on (started runs are read again, never re-sent); Enter =
+  401/403 = renewed with the refresh token (MC_REFRESH_TOKEN or pasted; optional), else a fresh one is asked, and the work goes on (started runs are read again, never re-sent); Enter =
   stop; timeout = uncertain (never re-sent by itself); 5xx/429 retried 3x; other 4xx = failed, the next bundle goes.
   sent_log.csv keeps groupId, runId, httpStatus, sentAt; conversion_log.csv groupId, documentId, runId, status,
   seconds (IDs only: converted text never goes in a log).
@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import collections
 import concurrent.futures
 import csv
@@ -410,31 +411,167 @@ def already_sent(row: dict) -> bool:
     return s == NO_ANSWER or (s.isdigit() and 200 <= int(s) < 300)
 
 
-def token_of(cfg, ask=getpass.getpass) -> str:
-    """mission_control_auth = token: MC_TOKEN, else asked without echo.  Never saved, printed or logged."""
+def shown_input(prompt: str = "") -> str:
+    """Like getpass (one key at a time, so a long pasted token is never cut), but what is pasted IS shown (user,
+    2026-12-01: to check it is the right token)."""
+    if os.name != "nt":
+        return input(prompt)
+    import msvcrt
+    for ch in prompt:
+        msvcrt.putwch(ch)
+    typed = []
+    while True:
+        ch = msvcrt.getwch()
+        if ch in "\r\n":
+            msvcrt.putwch("\r")
+            msvcrt.putwch("\n")
+            return "".join(typed)
+        if ch == "\x03":
+            raise KeyboardInterrupt
+        if ch == "\b":
+            if typed:
+                typed.pop()
+                for c in "\b \b":
+                    msvcrt.putwch(c)
+            continue
+        if ch in ("\x00", "\xe0"):                          # arrow / function key: its second half is skipped
+            msvcrt.getwch()
+            continue
+        typed.append(ch)
+        msvcrt.putwch(ch)
+
+
+def token_of(cfg, ask=shown_input) -> str:
+    """mission_control_auth = token: MC_TOKEN, else pasted (shown).  Never saved or logged."""
     if cfg.mission_control_auth != "token":
         return ""
     token = os.environ.get("MC_TOKEN", "").strip()
     if token:
-        print("Mission Control token: taken from MC_TOKEN.")
+        print("Mission Control token: taken from MC_TOKEN" + describe(bare(token), ends=False) + ".")
         return bare(token)
-    return secret(ask, "Paste the Mission Control token (hidden, never saved), then Enter: ")
+    token = secret(ask, "Paste the Mission Control token (shown, never saved), then Enter: ")
+    if token:
+        print("  Token received: " + describe(token))
+    return token
 
 
-def fresh_token(cfg, ask=getpass.getpass) -> str:
-    """After a 401/403 (the token lasts about 5 minutes): a new one, asked without echo; "" = stop."""
+def refresh_of(cfg, ask=shown_input) -> str:
+    """The optional refresh token (MC_REFRESH_TOKEN, else pasted, shown; Enter = none): with it an expired access token
+    is renewed by the script itself (as Insomnia does).  Never saved or logged."""
     if cfg.mission_control_auth != "token":
         return ""
-    return secret(ask, "Mission Control refused the token (expired?). Paste a fresh one (hidden), or Enter to stop: ")
+    token = os.environ.get("MC_REFRESH_TOKEN", "").strip()
+    if token:
+        print(f"Refresh token: taken from MC_REFRESH_TOKEN ({len(token)} characters).")
+        return bare(token)
+    token = secret(ask, "Paste the REFRESH token too (shown, never saved), or Enter to skip: ")
+    if token:
+        print(f"  Refresh token received: {len(token)} characters, starts {token[:6]}... ends ...{token[-6:]}")
+    return token
+
+
+def fresh_token(cfg, ask=shown_input) -> str:
+    """After a 401/403 (the token lasts about 5 minutes) and no working refresh token: a new one, pasted; "" = stop."""
+    if cfg.mission_control_auth != "token":
+        return ""
+    token = secret(ask, "Mission Control refused the token (expired?). Paste a fresh one (shown), or Enter to stop: ")
+    if token:
+        print("  Token received: " + describe(token))
+    return token
 
 
 def secret(ask, prompt: str) -> str:
-    if ask is getpass.getpass and not keyboard():           # no keyboard: getpass would wait on the console
+    if ask is None or (ask in (getpass.getpass, shown_input) and not keyboard()):   # no keyboard: it would wait
         return ""
     try:
         return bare(ask(prompt))
     except (EOFError, KeyboardInterrupt):
         return ""
+
+
+def claims_of(token: str) -> dict:
+    """The readable middle part of a JWT access token ({} when it is not one).  Read only, never checked or trusted."""
+    try:
+        part = token.split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)).decode("utf-8"))
+    except Exception:                                   # noqa: BLE001 - not a JWT: nothing to show
+        return {}
+
+
+def describe(token: str, ends: bool = True) -> str:
+    """One line to check the right token was pasted: its two ends, its length and when it expires."""
+    text = f"{len(token)} characters, starts {token[:8]}... ends ...{token[-6:]}" if ends else ""
+    exp = claims_of(token).get("exp")
+    if isinstance(exp, (int, float)):
+        left = int(exp - time.time())
+        at = time.strftime("%H:%M:%S", time.localtime(exp))
+        text += (f", expires {at} (in {left // 60} min {left % 60} s)" if left > 0
+                 else f", EXPIRED at {at} ({-left // 60} min ago) - this looks like an old token")
+    return text
+
+
+def token_url_of(cfg, access: str, opener=urllib.request.urlopen) -> str:
+    """Where a refresh token is exchanged: the setting mission_control_token_url, else found from the access token's
+    issuer (its OpenID discovery document)."""
+    url = str(getattr(cfg, "mission_control_token_url", "") or "").strip()
+    if url:
+        return url
+    iss = str(claims_of(access).get("iss") or "").rstrip("/")
+    if not iss.startswith("https://"):
+        return ""
+    m = re.match(r"https://sts\.windows\.net/([^/]+)$", iss)          # Microsoft v1 token
+    if m:
+        return f"https://login.microsoftonline.com/{m.group(1)}/oauth2/token"
+    try:
+        req = urllib.request.Request(iss + "/.well-known/openid-configuration", headers={"Accept": "application/json"})
+        with opener(req, timeout=30) as resp:
+            return str(json.loads(resp.read(65536)).get("token_endpoint") or "")
+    except Exception:                                   # noqa: BLE001 - not found: the token is asked instead
+        return ""
+
+
+def refreshed(cfg, tok: dict, opener=urllib.request.urlopen) -> str:
+    """A new access token from tok['refresh'] (the refresh token is replaced when a new one comes back); "" = it did
+    not work (the reason is printed, never a token)."""
+    access, refresh = tok.get("v", ""), tok.get("refresh", "")
+    url = tok.get("token_url") or token_url_of(cfg, access, opener)
+    c = claims_of(access)
+    client = str(getattr(cfg, "mission_control_client_id", "") or "").strip() or str(
+        c.get("azp") or c.get("appid") or c.get("client_id") or "")
+    if not url or not client:
+        print("  Refresh token not used: " + ("the token address is unknown - set mission_control_token_url in setup"
+                                              if not url else "the client ID is unknown - set mission_control_client_id"))
+        return ""
+    tok["token_url"] = url
+    form = {"grant_type": "refresh_token", "refresh_token": refresh, "client_id": client}
+    scope = str(getattr(cfg, "mission_control_scope", "") or "").strip()
+    if not scope and "/v2.0" in str(c.get("iss") or "") and c.get("scp") and c.get("aud"):
+        scope = " ".join(f"{c['aud']}/{s}" for s in str(c["scp"]).split()) + " offline_access"
+    if scope:
+        form["scope"] = scope
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(form).encode(), method="POST",
+                                 headers={"Accept": "application/json",
+                                          "Content-Type": "application/x-www-form-urlencoded"})
+    try:
+        with opener(req, timeout=60) as resp:
+            answer = json.loads(resp.read(1024 * 1024))
+    except urllib.error.HTTPError as exc:
+        try:
+            err = json.loads(exc.read(65536))
+            why = f"{err.get('error', '')}: {str(err.get('error_description', '')).splitlines()[0][:200]}"
+        except Exception:                               # noqa: BLE001
+            why = ""
+        print(f"  Refresh token refused (HTTP {exc.code}) {why}".rstrip())
+        return ""
+    except Exception as exc:                            # noqa: BLE001 - network: the token is asked instead
+        print(f"  Refresh token: the token address could not be reached ({type(exc).__name__})")
+        return ""
+    new = str(answer.get("access_token") or "")
+    if new and answer.get("refresh_token"):
+        tok["refresh"] = str(answer["refresh_token"])
+    if new:
+        print("  Token renewed automatically with the refresh token: " + describe(new))
+    return new
 
 
 def keyboard() -> bool:
@@ -571,7 +708,7 @@ def ask_width(default: int, n: int, ask=input) -> int:
         print("  Please type a whole number, 1 or more.")
 
 
-def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=input, ask_secret=getpass.getpass,
+def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=input, ask_secret=shown_input,
                  clock=time.monotonic) -> int:
     cfg = S.load_config()
     S.context(cfg)                                      # storage rules + write guard
@@ -617,7 +754,7 @@ def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=inpu
     if cfg.mission_control_auth == "token" and not token:
         print("No token - nothing was sent. Set MC_TOKEN or paste the token when asked.")
         return 2
-    tok, stopped = {"v": token}, ""
+    tok, stopped = {"v": token, "refresh": refresh_of(cfg, ask_secret)}, ""
     if pending:                                         # earlier sends: one look each before sending more
         print(f"\nCollecting {len(pending)} earlier result(s)...")
         stopped = collect(cfg, out, pending, tok, ask_secret, opener, sleep, clock, once=True)
@@ -701,7 +838,7 @@ def with_token(cfg, tok: dict, ask_secret, call):
                 if tok.get("stop"):
                     raise
                 if tok["v"] == used:
-                    fresh = fresh_token(cfg, ask_secret)
+                    fresh = (refreshed(cfg, tok) if tok.get("refresh") else "") or fresh_token(cfg, ask_secret)
                     if not fresh:
                         tok["stop"] = True
                         raise
@@ -874,7 +1011,7 @@ def test_bundle(cfg, path: Path, opener, sleep, ask_secret, clock) -> int:
     if cfg.mission_control_auth == "token" and not token:
         print("No token - nothing was sent. Set MC_TOKEN or paste the token when asked.")
         return 2
-    tok, t0 = {"v": token}, clock()
+    tok, t0 = {"v": token, "refresh": refresh_of(cfg, ask_secret)}, clock()
     try:
         review, failed = converted_bundle(cfg, out, bundle, tok, ask_secret, opener, sleep, clock)
         print(f"  {gid}: {len(bundle.get('documents') or [])} file(s), {len(failed)} could not be converted "

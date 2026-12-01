@@ -402,6 +402,10 @@ DEFAULTS = {
     "mission_control_auth": "token",  # "token" (Bearer: MC_TOKEN or pasted at send time, never saved), "key" or "none"
     "mission_control_key": "",        # SECRET: never printed, never in a report
     "mission_control_key_header": "api-key",
+    # Refresh token (pasted in menu 5, never saved): where it is exchanged, as in Insomnia ("" = found from the token)
+    "mission_control_token_url": "",  # the token address (https://.../token); "" = read from the access token's issuer
+    "mission_control_client_id": "",  # "" = the access token's own client ID (azp / appid)
+    "mission_control_scope": "",      # "" = the access token's own scopes
     "mission_control_timeout": 120,   # seconds to wait for Mission Control to accept one bundle
     "mission_control_parallel": 1,    # bundles worked on at the same time (menu 5 asks; Enter there = this)
     "mission_control_warn_mb": 5,     # a bundle bigger than this is warned about (still sent; the real limit is unknown)
@@ -540,6 +544,11 @@ def ask_mission_control(cur: dict) -> None:
         cur["mission_control_key"] = ask_secret("  Mission Control key", cur.get("mission_control_key") or "")
     else:                                         # no key kept on disk when it is not used
         cur["mission_control_key"] = ""
+    if cur["mission_control_auth"] == "token":
+        print("  Refresh token (optional, pasted in menu 5): copy these from Insomnia's OAuth 2 tab; Enter = found from the token.")
+        cur["mission_control_token_url"] = ask_text("  Access Token URL", cur.get("mission_control_token_url") or "", True)
+        cur["mission_control_client_id"] = ask_text("  Client ID", cur.get("mission_control_client_id") or "", True)
+        cur["mission_control_scope"] = ask_text("  Scope", cur.get("mission_control_scope") or "", True)
     print(f"  Key: {'set' if cur.get('mission_control_key') else 'not set'}")
 
 

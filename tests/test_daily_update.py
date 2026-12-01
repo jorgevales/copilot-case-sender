@@ -20,6 +20,7 @@ import textwrap
 import threading
 import types
 import urllib.error
+import urllib.parse
 import zipfile
 from pathlib import Path
 
@@ -401,7 +402,7 @@ def test_a_refused_token_stops_the_sending():
         MC.send_body(mc_cfg(), b"{}", "T", opener, sleep=lambda s: None)
 
 
-def test_the_token_comes_from_mc_token_or_a_hidden_question(monkeypatch):
+def test_the_token_comes_from_mc_token_or_a_shown_question(monkeypatch):
     monkeypatch.setenv("MC_TOKEN", "Bearer FROM-ENV")
     assert MC.token_of(mc_cfg(), ask=lambda p: pytest.fail("not asked")) == "FROM-ENV"
     monkeypatch.delenv("MC_TOKEN")
@@ -680,3 +681,36 @@ def test_the_menu_shows_your_system_names_and_exits_cleanly(base, monkeypatch, c
             "are prepared (send them with 5)") in out
     assert "5  Mission Control only - send the bundles a full run prepared" in out
     assert "2  Studio Test only" in out and "5  Mission Control only" in out and "Please type a number" in out
+
+def test_an_expired_token_is_renewed_with_the_refresh_token_and_shown_when_pasted(monkeypatch, capsys):
+    import base64 as b64
+    claims = b64.urlsafe_b64encode(json.dumps({"iss": "https://login.example.invalid/t1/v2.0", "azp": "CLIENT-1",
+                                               "scp": "Read", "aud": "API-1", "exp": 1}).encode()).decode().rstrip("=")
+    old = f"h.{claims}.s"
+    monkeypatch.delenv("MC_TOKEN", raising=False)
+    monkeypatch.delenv("MC_REFRESH_TOKEN", raising=False)
+    assert MC.token_of(mc_cfg(), ask=lambda p: old) == old
+    assert "EXPIRED" in capsys.readouterr().out                           # the check line says it is an old token
+    assert MC.refresh_of(mc_cfg(), ask=lambda p: " RT-1 ") == "RT-1"
+    seen = []
+
+    def opener(req, timeout):
+        seen.append((req.full_url, urllib.parse.parse_qs(req.data.decode())))
+        return Resp(200, json.dumps({"access_token": "NEW", "refresh_token": "RT-2"}).encode())
+    tok = {"v": old, "refresh": "RT-1"}
+    cfg = mc_cfg(mission_control_token_url="https://login.example.invalid/t1/oauth2/v2.0/token")
+    assert MC.refreshed(cfg, tok, opener) == "NEW" and tok["refresh"] == "RT-2"
+    url, form = seen[0]
+    assert url.endswith("/token") and form["grant_type"] == ["refresh_token"] and form["refresh_token"] == ["RT-1"]
+    assert form["client_id"] == ["CLIENT-1"] and form["scope"] == ["API-1/Read offline_access"]
+    monkeypatch.setattr(MC, "refreshed", lambda cfg, tok: "FROM-REFRESH")
+    calls = []
+
+    def call(t):
+        calls.append(t)
+        if t == "OLD":
+            raise MC.KeyRefused("401")
+        return "ok"
+    tok = {"v": "OLD", "refresh": "RT"}
+    assert MC.with_token(mc_cfg(), tok, lambda p: pytest.fail("not asked"), call) == "ok"
+    assert calls == ["OLD", "FROM-REFRESH"] and tok["v"] == "FROM-REFRESH"

@@ -367,7 +367,7 @@ def third_script(reviewer: str, systems: str) -> Path:
 
 
 def run_mission_send() -> int:
-    """Menu 5 with Mission Control: its 'send' in THIS console (the run choice and the hidden token question)."""
+    """Menu 5 with Mission Control: its 'send' in THIS console (the run choice and the token questions)."""
     return subprocess.call([sys.executable, "-B", "-E", "-s", str(MISSION_SCRIPT), "send"])
 
 
