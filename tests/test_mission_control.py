@@ -442,6 +442,7 @@ def test_a_bundle_too_big_for_memory_is_listed_by_its_size_and_never_crashes_men
     out = base / "run"
     (out / MC.BUNDLES).mkdir(parents=True)
     (out / MC.BUNDLES / "G-huge.json").write_text(json.dumps({"documents": [], "instructions": []}) + " " * 2048, "utf-8")
+    from pathlib import Path
     real = Path.read_text
 
     def read_text(self, *a, **k):
