@@ -15,9 +15,8 @@ The older three-block snapshots have another name and are never reused.
   second Playwright driver is started, and no cookie is ever written to a file. Its check: the `system2_url` page
   shows "logout".
 - **Access Denied** (HTTP 401/403, or a page titled Access Denied / Forbidden / Not authorised): after **one** retry
-  the whole run **stops** (shared stop signal), so the system is not hammered. Answers already sent to Copilot are
-  still collected.
-- **Expired sign-in** (a page without "logout", or a sign-in page): this part **pauses**. The sender's console asks
+  the whole run **stops** (shared stop signal), so the system is not hammered.
+- **Expired sign-in** (a page without "logout", or a sign-in page): this part **pauses**. Mission Control's console asks
   you to sign in again in the systems Edge and press Enter, then it continues with fresh cookies.
 - **Any other failure**: the account is retried once, then reported in `status\part2-failed.json`. Its cases are
   held ("no System 2 snapshot"), never sent without one.
