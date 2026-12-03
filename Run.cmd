@@ -8,6 +8,7 @@ rem   Run.cmd setup       paste/edit your paths, URLs, system names and options 
 rem   Run.cmd check       validate everything without sending (settings, storage, Edge driver, Mission Control)
 rem   Run.cmd test-bundle "<bundle file>"   Mission Control test: convert, send and read ONE ready bundle
 rem                       (no run records written; the answer is saved as <run>\<groupId>.test-result.json)
+rem   Run.cmd ui          the CCLA AI window in Edge (ui\server.py on this computer only; keep this window open)
 rem Keep this folder together on S:.  The only thing asked here is where python.exe is (saved once in local_python.cmd,
 rem never committed).
 
@@ -37,6 +38,7 @@ set "TARGET=%~dp0orchestrator\run_pipeline.py"
 if /i "%~1"=="setup" set "TARGET=%~dp0shared\core.py"
 if /i "%~1"=="check" set "TARGET=%~dp0shared\core.py"
 if /i "%~1"=="test-bundle" set "TARGET=%~dp03_mission_control\mission_control.py"
+if /i "%~1"=="ui" set "TARGET=%~dp0ui\server.py"
 "%SENDER_PY%" -B -E -s "%TARGET%" %*
 set "SENDER_EXIT=%ERRORLEVEL%"
 echo.

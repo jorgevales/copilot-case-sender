@@ -1,0 +1,618 @@
+#!/usr/bin/env python3
+"""CCLA AI - Statics Daily Oversight: the UI's small server (Run.cmd ui).  Stdlib only, this computer only.
+
+Serves the built page (ui/static, made from ui/web) and a small JSON API over the files the parts already write
+(shared/pipeline.py describes them).  It starts the SAME commands as the menu - `run_pipeline.py run --mode ...` and
+`mission_control.py send --run ...` - with DAILY_REVIEW_UI=1: each printed line arrives at once, and every question the
+pipeline asks (press Enter after signing in, a refused token ...) is shown as a card and answered through stdin.
+It never opens a System 1 / System 2 page and never reads the token file.  One job at a time, like the console.
+
+Safety: listens on 127.0.0.1 only; a request for another host name is refused; every POST needs the X-CCLA header
+(a web page elsewhere cannot send it without the browser asking this server first, and that is never answered).
+"""
+from __future__ import annotations
+
+import codecs
+import csv
+import json
+import mimetypes
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
+
+HERE = Path(os.path.abspath(__file__)).parent      # never .resolve(): it turns a mapped drive (S:) into its UNC form
+PROJECT = HERE.parent
+for _p in (PROJECT, PROJECT / "orchestrator", PROJECT / "3_mission_control"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+from shared import core as sender                  # noqa: E402
+from shared import pipeline as P                   # noqa: E402
+from shared import run_scope as RS                 # noqa: E402
+from shared import done_log as DL                  # noqa: E402
+
+STATIC = HERE / "static"
+RUN_SCRIPT = PROJECT / "orchestrator" / "run_pipeline.py"
+MISSION_SCRIPT = PROJECT / "3_mission_control" / "mission_control.py"
+UI_ENV = "DAILY_REVIEW_UI"
+PORTS = range(8765, 8776)
+HOSTS = {"127.0.0.1", "localhost"}
+UPLOAD_MAX = 60 * 1024 * 1024
+KEEP_LINES = 3000                                   # console lines kept for the page (older ones are dropped)
+QUIET = 0.4                                         # seconds without output before a question is shown
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+ASKS = re.compile(r"press enter|enter = |paste |type clean|your choice|which ones\?", re.I)
+RUN_MODES = ("full", "s1", "s2", "s12")
+mimetypes.add_type("font/woff2", ".woff2")
+mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("image/svg+xml", ".svg")
+
+
+def cfg():
+    return sender.load_config()
+
+
+def mc():
+    import mission_control as MC                    # noqa: E402  (heavy: loaded on first use)
+    return MC
+
+
+def reports_folder(c) -> Path:
+    return Path(getattr(c, "bam_reports_dir", "") or PROJECT / "BAM Reports")
+
+
+def runs_root(c) -> Path:
+    return Path(c.runtime_root) / "pipeline" / "runs"
+
+
+def run_label(name: str) -> str:
+    m = re.match(r"(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})", name)
+    if not m:
+        return name
+    y, mo, d, h, mi = m.groups()
+    return f"{int(d)} {'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split()[int(mo) - 1]} {y}, {h}:{mi}"
+
+
+def safe_name(name: str) -> str:
+    """A run or bundle name from the page: letters, digits and '-' only (never a path)."""
+    if not re.fullmatch(r"[A-Za-z0-9-]{1,80}", name or ""):
+        raise ValueError("not a valid name")
+    return name
+
+
+# ---------------------------------------------------------------------------------------------- the job (one at a time)
+
+class Job:
+    """One pipeline command, its output kept line by line; a question = output stopped on a prompt."""
+
+    def __init__(self, kind: str, cmd: list, label: str, groups=()):
+        self.kind, self.label, self.groups = kind, label, list(groups)
+        self.started = time.time()
+        self.lines, self.dropped, self.partial = [], 0, ""
+        self.chunks, self.answered_at, self.answered_line, self.last_out = 0, -1, 0, time.monotonic()
+        self.run_dir = None
+        self.lock = threading.Lock()
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        self.proc = subprocess.Popen(cmd, cwd=str(PROJECT), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, env={**os.environ, UI_ENV: "1"}, creationflags=flags)
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        dec = codecs.getincrementaldecoder("utf-8")("replace")
+        while True:
+            chunk = self.proc.stdout.read1(8192)
+            if not chunk:
+                break
+            text = ANSI.sub("", dec.decode(chunk)).replace("\r\n", "\n").replace("\r", "\n")
+            with self.lock:
+                *done, self.partial = (self.partial + text).split("\n")
+                self.lines += done
+                if len(self.lines) > KEEP_LINES:
+                    cut = len(self.lines) - KEEP_LINES
+                    self.lines, self.dropped = self.lines[cut:], self.dropped + cut
+                self.chunks += 1
+                self.last_out = time.monotonic()
+
+    def code(self):
+        return self.proc.poll()
+
+    def question(self):
+        """{'text', 'context'} when the command waits for an answer, else None."""
+        with self.lock:
+            if self.code() is not None or self.answered_at == self.chunks or time.monotonic() - self.last_out < QUIET:
+                return None
+            new = len(self.lines) - max(0, self.answered_line - self.dropped)   # only lines after the last answer
+            tail = [l for l in self.lines[-min(10, new):] if l.strip()] if new > 0 else []
+            if self.partial.strip():
+                return {"text": self.partial.strip(), "context": tail[-6:]}
+            for n in range(len(tail) - 1, max(-1, len(tail) - 7), -1):
+                if ASKS.search(tail[n]):
+                    start = n
+                    while start > 0 and not set(tail[start - 1].strip()) <= {"="} and n - start < 6:
+                        start -= 1
+                    return {"text": tail[n].strip(" =-"), "context": [l for l in tail[start:] if l != tail[n]
+                                                                      and not set(l.strip()) <= {"="}]}
+            return None
+
+    def answer(self, text: str):
+        with self.lock:
+            if self.partial:                        # the prompt keeps its own line; the answer's output starts a new one
+                self.lines.append(self.partial)
+                self.partial = ""
+            self.answered_at, self.answered_line = self.chunks, self.dropped + len(self.lines)
+        self.proc.stdin.write((text.replace("\n", " ") + "\n").encode("utf-8"))
+        self.proc.stdin.flush()
+
+    def view(self, since: int) -> dict:
+        with self.lock:
+            total = self.dropped + len(self.lines)
+            start = max(since - self.dropped, 0, len(self.lines) - 400)
+            out = {"kind": self.kind, "label": self.label, "started": self.started, "code": self.code(),
+                   "lines": self.lines[start:], "next": total, "groups": self.groups,
+                   "run": self.run_dir.name if self.run_dir else None}
+        out["question"] = self.question()
+        return out
+
+
+JOB: Job | None = None
+JOB_LOCK = threading.Lock()
+
+
+def start_job(kind, cmd, label, groups=()):
+    global JOB
+    with JOB_LOCK:
+        if JOB is not None and JOB.code() is None:
+            raise RuntimeError("something is already running - wait for it to finish (or stop it) first")
+        JOB = Job(kind, cmd, label, groups)
+        return JOB
+
+
+def job_run_dir(c) -> Path | None:
+    """The run folder the current run job made (the newest one started after it)."""
+    if JOB is None or JOB.kind != "run":
+        return None
+    if JOB.run_dir is None:
+        root = runs_root(c)
+        try:
+            found = [d for d in root.iterdir() if d.is_dir() and d.stat().st_mtime >= JOB.started - 5]
+        except OSError:
+            found = []
+        if found:
+            JOB.run_dir = max(found, key=lambda d: d.name)
+    return JOB.run_dir
+
+
+# ---------------------------------------------------------------------------------------------- reading the files
+
+def runs(c, limit=30) -> list:
+    try:
+        dirs = sorted((d for d in runs_root(c).iterdir() if (d / "plan.json").is_file()), key=lambda d: d.name,
+                      reverse=True)[:limit]
+    except OSError:
+        return []
+    out = []
+    for d in dirs:
+        plan = P.read_json(d / "plan.json") or {}
+        out.append({"name": d.name, "label": run_label(d.name), "mode": plan.get("mode", ""), "bam": plan.get("bam", ""),
+                    "scope": plan.get("scope", ""), "cases": len(plan.get("cases") or []),
+                    "hasMap": (d / "relationship_map.json").is_file()})
+    return out
+
+
+def names_in(folder: Path) -> dict:
+    try:
+        with os.scandir(folder) as it:
+            return {e.name: e.stat().st_mtime for e in it if e.is_file()}
+    except OSError:
+        return {}
+
+
+def tail_events(run: Path, keep=40) -> list:
+    out = []
+    for f in (run / "events").glob("*.jsonl"):
+        try:
+            with open(f, "rb") as fh:
+                fh.seek(max(0, fh.seek(0, 2) - 24000))
+                raw = fh.read().decode("utf-8", "replace").splitlines()[1:]
+        except OSError:
+            continue
+        for line in raw:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass
+    out.sort(key=lambda e: e.get("at", ""))
+    return out[-keep:]
+
+
+DOWNLOAD_CACHE = {}
+
+
+def download_summary(path: Path, mtime: float) -> dict:
+    hit = DOWNLOAD_CACHE.get(path)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    d = P.read_json(path) or {}
+    s = {"documents": len(d.get("documents") or []), "audit": bool(d.get("audit")),
+         "sub": d.get("sub_worktype", ""), "warnings": d.get("warnings") or []}
+    DOWNLOAD_CACHE[path] = (mtime, s)
+    return s
+
+
+def run_view(c, run: Path) -> dict:
+    paths = P.Paths(c.runtime_root, c.cases_root, run)
+    plan = P.read_json(paths.plan) or {}
+    control = P.Control(paths)
+    systems = plan.get("systems", "")
+    held = control.held()
+    downloads, handed = names_in(paths.downloads), names_in(paths.cases)
+    snaps = names_in(paths.snapshots(run.name[:4] + "-" + run.name[4:6] + "-" + run.name[6:8]))
+    cases, counts = [], {"queued": 0, "working": 0, "complete": 0, "held": 0, "done": 0}
+    for c_ in plan.get("cases") or []:
+        iid, account = c_["iid"], c_.get("account", "")
+        dl = downloads.get(f"{iid}.json")
+        doc = download_summary(paths.downloads / f"{iid}.json", dl) if dl else {}
+        snap = f"{P.norm_account(account)}{P.SNAPSHOT_SUFFIX}" in snaps or (
+            "2" not in systems and paths.latest_snapshot(account) is not None)
+        if c_.get("needs") in ("done", "held") or iid in held:
+            stage = "held" if (c_.get("needs") == "held" or iid in held) else "done"
+        elif f"{iid}.json" in handed:
+            stage = "complete"
+        elif dl or snap:
+            stage = "working"
+        else:
+            stage = "queued"
+        counts[stage] += 1
+        cases.append({"iid": iid, "account": account, "client": c_.get("client_number", ""),
+                      "clientName": c_.get("client_name", ""), "sub": doc.get("sub") or c_.get("sub_worktype_csv", ""),
+                      "received": c_.get("received_date", ""), "needs": c_.get("needs"), "stage": stage,
+                      "s1": bool(dl), "s2": bool(snap), "documents": doc.get("documents", 0), "audit": doc.get("audit", False),
+                      "reason": (held.get(iid) or {}).get("reason") or (c_.get("note") if stage in ("held", "done") else ""),
+                      "warnings": doc.get("warnings", [])})
+    out = mc_outbox(c, run.name)
+    return {"name": run.name, "label": run_label(run.name), "mode": plan.get("mode", ""), "systems": systems,
+            "bam": plan.get("bam", ""), "scope": plan.get("scope", ""), "sendAfter": bool(plan.get("mc_send_after")),
+            "cases": cases, "counts": counts, "excluded": len(plan.get("skipped") or []),
+            "control": {"go": control.is_go(), "stopped": control.stopped(), "paused": control.paused(),
+                        "feedClosed": control.feed_closed(),
+                        "finished": {p: bool(control.is_finished(p)) for p in ("part1", "part2", "part3")}},
+            "parts": plan.get("parts", {}), "events": tail_events(run),
+            "mc": {"prepared": len(names_in(out / "prepared")) if out else 0,
+                   "bundles": len([n for n in names_in(out / "bundles") if n.endswith(".json")]) if out else 0,
+                   "held": len([n for n in names_in(out / "held") if n.endswith(".json")]) if out else 0},
+            "hasMap": (run / "relationship_map.json").is_file()}
+
+
+def mc_outbox(c, name: str) -> Path | None:
+    out = Path(c.runtime_root) / "mission-control" / name
+    return out if out.is_dir() else None
+
+
+RESULT_CACHE = {}
+
+
+def result_summary(MC, f: Path) -> dict | None:
+    try:
+        mtime = f.stat().st_mtime
+    except OSError:
+        return None
+    hit = RESULT_CACHE.get(f)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    try:
+        r = json.loads(f.read_text("utf-8"))
+    except (OSError, ValueError, MemoryError):
+        return None
+    r.pop("run", None)                              # the run's raw details: big, never shown
+    kind = MC.verdict_kind(r)
+    statuses = {}
+    for i in (r.get("review") or {}).get("instructions") or []:
+        if isinstance(i, dict):
+            s = str(i.get("status", "?"))
+            statuses[s] = statuses.get(s, 0) + 1
+    s = {"kind": kind, "outcome": r.get("outcome"), "runId": r.get("runId", ""), "collectedAt": r.get("collectedAt", ""),
+         "fileWarning": r.get("fileWarning", ""), "error": (r.get("error") or "")[:300], "statuses": statuses}
+    RESULT_CACHE[f] = (mtime, s)
+    return s
+
+
+def csv_rows(path: Path) -> list:
+    try:
+        with open(path, encoding="utf-8", newline="") as fh:
+            return list(csv.DictReader(fh))
+    except OSError:
+        return []
+
+
+def mc_view(c, name: str) -> dict:
+    MC = mc()
+    out = MC.outbox(c, name)
+    index = P.read_json(out / MC.INDEX) or {}
+    logged = MC.sent_log(out)
+    runlog = {r.get("groupId"): r for r in csv_rows(out / MC.RUN_LOG)}
+    limit = float(getattr(c, "mission_control_inline_mb", 5) or 5)
+    sending = JOB.groups if JOB is not None and JOB.kind == "send" and JOB.code() is None else []
+    rows = []
+    for f in MC.bundle_files(out):
+        gid, s = f.stem, index.get(f.stem) or {}
+        mb = s.get("mb") or MC.file_mb(f)
+        res = result_summary(MC, out / MC.RESULTS / f"{gid}.json")
+        sent = logged.get(gid) or {}
+        state = ("result" if res and res.get("runId") == sent.get("runId") else
+                 "uncertain" if sent.get("httpStatus") == MC.NO_ANSWER else
+                 "reviewing" if MC.already_sent(sent) else "unsent")
+        if state != "result" and gid in sending:
+            state = "reviewing" if MC.already_sent(sent) else "queued"
+        rows.append({"gid": gid, "client": s.get("clientId", ""), "sub": s.get("subWorktype", ""), "mb": round(mb, 2),
+                     "documents": s.get("documents"), "instructions": s.get("instructionIds") or [],
+                     "big": mb * 4 / 3 > limit, "state": state, "sentAt": sent.get("sentAt", ""),
+                     "result": res if state == "result" else None,
+                     "route": (runlog.get(gid) or {}).get("route", ""),
+                     "seconds": (runlog.get(gid) or {}).get("seconds", "")})
+    rows.sort(key=lambda r: r["mb"], reverse=True)
+    held = [h[:-5] for h in names_in(out / "held") if h.endswith(".json")]
+    return {"name": name, "label": run_label(name), "bundles": rows, "held": held, "limit": limit,
+            "sending": bool(sending)}
+
+
+def mc_runs(c) -> list:
+    MC = mc()
+    out = []
+    for d in MC.prepared_runs(c)[:20]:
+        logged = MC.sent_log(d)
+        out.append({"name": d.name, "label": run_label(d.name), "bundles": len(MC.bundle_files(d)),
+                    "sent": sum(1 for r in logged.values() if MC.already_sent(r))})
+    return out
+
+
+def report_rows(path: Path):
+    cases, excluded, warnings = P.read_report(path)
+    return cases, excluded, warnings
+
+
+def lists_of(cases: list) -> dict:
+    out = {}
+    for key, (field, _) in RS.FIELDS.items():
+        seen = {}
+        for c_ in cases:
+            v = c_.get(field, "") or RS.BLANK
+            e = seen.setdefault(v, {"value": v, "count": 0, "label": ""})
+            e["count"] += 1
+            if key == "client" and c_.get("client_name"):
+                e["label"] = c_["client_name"]
+        out[key] = sorted(seen.values(), key=lambda e: (-e["count"], e["value"]))
+    days = [d for d in (RS.day_of(c_.get("received_date")) for c_ in cases) if d]
+    out["received"] = {"from": min(days).strftime("%d/%m/%Y"), "to": max(days).strftime("%d/%m/%Y")} if days else None
+    return out
+
+
+def case_row(c_: dict) -> dict:
+    return {"iid": c_["iid"], "account": c_.get("account", ""), "client": c_.get("client_number", ""),
+            "clientName": c_.get("client_name", ""), "sub": c_.get("sub_worktype_csv", ""),
+            "received": c_.get("received_date", ""), "source": c_.get("case_source", ""), "fund": c_.get("fund", ""),
+            "row": c_.get("row_number")}
+
+
+def report_path(c, name: str) -> Path:
+    name = Path(str(name or "")).name
+    path = reports_folder(c) / name
+    if not name.lower().endswith(".xlsx") or not path.is_file():
+        raise ValueError("that BAM Report is not in the BAM Reports folder")
+    return path
+
+
+# ---------------------------------------------------------------------------------------------- the API
+
+def api_get(route: str, q: dict):
+    c = cfg()
+    arg = lambda k: (q.get(k) or [""])[0]
+    if route == "overview":
+        folder = reports_folder(c)
+        reports = sorted(({"name": n, "mtime": t} for n, t in names_in(folder).items()
+                          if n.lower().endswith(".xlsx") and not n.startswith("~$")), key=lambda r: -r["mtime"])
+        names = DL.default_names(c)
+        return {"names": names, "reportsFolder": str(folder), "reports": reports,
+                "mc": {"combined": bool(c.mission_control_url),
+                       "convert": bool(getattr(c, "mission_control_convert_url", "")),
+                       "review": bool(getattr(c, "mission_control_review_url", ""))},
+                "runs": runs(c, 12), "job": JOB.view(10 ** 9) if JOB else None}
+    if route == "live":
+        if JOB is None:
+            return {"job": None}
+        view = JOB.view(int(arg("since") or 0))
+        run = job_run_dir(c)
+        view["run"] = run.name if run else None
+        return {"job": view, "runView": run_view(c, run) if run else None}
+    if route == "run":
+        return run_view(c, runs_root(c) / safe_name(arg("name")))
+    if route == "runs":
+        return runs(c)
+    if route == "map":
+        m = P.read_json(runs_root(c) / safe_name(arg("run")) / "relationship_map.json")
+        return m or {"customers": [], "instructions": {}, "summary": {}}
+    if route == "report":
+        paths = P.Paths(c.runtime_root, c.cases_root, runs_root(c) / safe_name(arg("run")))
+        plan = P.read_json(paths.plan) or {"cases": [], "skipped": []}
+        rows = P.daily_report(paths, plan, P.Control(paths))
+        for r in rows:
+            r["needsYou"] = P.needs_you(r)
+        return {"rows": rows, "workload": P.workload_line(rows), "bam": plan.get("bam", ""),
+                "label": run_label(paths.run.name)}
+    if route == "mc/runs":
+        return mc_runs(c)
+    if route == "mc/run":
+        return mc_view(c, safe_name(arg("name")))
+    if route == "mc/result":
+        MC = mc()
+        r = P.read_json(MC.outbox(c, safe_name(arg("run"))) / MC.RESULTS / f"{safe_name(arg('gid'))}.json") or {}
+        r.pop("run", None)
+        return r
+    raise KeyError(route)
+
+
+def api_post(route: str, body: dict, raw: bytes, headers):
+    c = cfg()
+    if route == "upload":
+        name = Path(unquote(headers.get("X-Name", ""))).name
+        if not name.lower().endswith(".xlsx") or name.startswith("~$") or not raw.startswith(b"PK"):
+            raise ValueError("only an Excel .xlsx BAM Report can be added")
+        folder = reports_folder(c)
+        folder.mkdir(parents=True, exist_ok=True)
+        target, n = folder / name, 2
+        while target.exists():
+            target, n = folder / f"{Path(name).stem} ({n}).xlsx", n + 1
+        tmp = folder / f".{target.name}.part"
+        tmp.write_bytes(raw)
+        os.replace(tmp, target)
+        return {"name": target.name}
+    if route == "inspect":
+        cases, excluded, warnings = report_rows(report_path(c, body.get("report")))
+        return {"cases": len(cases), "excluded": [{"row": e.get("row_number"), "iid": e.get("iid"), "reason": e["reason"]}
+                                                  for e in excluded],
+                "warnings": warnings, "lists": lists_of(cases), "sample": [case_row(x) for x in cases[:300]]}
+    if route == "scope":
+        cases, excluded, _ = report_rows(report_path(c, body.get("report")))
+        scope = RS.from_text(str(body.get("scope") or "all"), cases, excluded)
+        systems = P.MODES.get(body.get("mode") or "full", "123")
+        done = DL.DoneLog(c.runtime_root, "ui").done_before([x["iid"] for x in scope.cases],
+                                                            [f"system{s}" for s in systems])
+        return {"count": len(scope.cases), "label": scope.label, "notes": scope.notes, "done": len(done),
+                "cases": [case_row(x) for x in scope.cases[:300]]}
+    if route == "start":
+        mode = body.get("mode")
+        if mode not in RUN_MODES:
+            raise ValueError("unknown run type")
+        report = report_path(c, body.get("report"))
+        scope = str(body.get("scope") or "all")
+        cases, excluded, _ = report_rows(report)
+        RS.from_text(scope, cases, excluded)            # a bad choice is refused here, before anything starts
+        cmd = [sys.executable, "-B", "-E", "-s", str(RUN_SCRIPT), "run", "--mode", mode, "--report", str(report),
+               "--scope", scope, "--again", "no" if body.get("again") == "skip" else "yes"]
+        if mode == "full":
+            cmd += ["--send-too", "yes" if body.get("sendToo") else "no"]
+        start_job("run", cmd, body.get("label") or mode)
+        return {"ok": True}
+    if route == "send":
+        MC = mc()
+        name = safe_name(body.get("run"))
+        out = MC.outbox(c, name)
+        have = {f.stem for f in MC.bundle_files(out)}
+        groups = [safe_name(g) for g in body.get("groups") or []]
+        if not groups or not set(groups) <= have:
+            raise ValueError("choose at least one bundle of this run")
+        start_job("send", [sys.executable, "-B", "-E", "-s", str(MISSION_SCRIPT), "send", "--run", name,
+                           "--groups", ",".join(groups)], f"Mission Control - {run_label(name)}", groups)
+        return {"ok": True}
+    if route == "answer":
+        if JOB is None or JOB.code() is not None:
+            raise ValueError("nothing is waiting for an answer")
+        JOB.answer(str(body.get("text") or ""))
+        return {"ok": True}
+    if route == "stop":
+        run = job_run_dir(c)
+        if JOB is None or JOB.code() is not None or run is None:
+            raise ValueError("no run is going")
+        P.Control(P.Paths(c.runtime_root, c.cases_root, run)).stop("ui", "stopped from the CCLA AI window")
+        return {"ok": True}
+    raise KeyError(route)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "CCLA-AI"
+
+    def log_message(self, *_):                      # quiet console: the window shows only what matters
+        pass
+
+    def _host_ok(self) -> bool:
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+        return host in HOSTS
+
+    def _send(self, code: int, body: bytes, ctype: str):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, code: int, obj):
+        self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"), "application/json")
+
+    def _api(self, fn, *args):
+        try:
+            self._json(200, fn(*args))
+        except KeyError:
+            self._json(404, {"error": "not found"})
+        except (ValueError, RuntimeError, P.CsvError, RS.ScopeError, sender.SenderError) as exc:
+            self._json(400, {"error": str(exc)})
+        except Exception as exc:                    # noqa: BLE001 - shown on the page, never crashes the server
+            self._json(500, {"error": f"{type(exc).__name__}: {exc}"})
+
+    def do_GET(self):
+        if not self._host_ok():
+            return self._send(403, b"forbidden", "text/plain")
+        url = urlsplit(self.path)
+        if url.path.startswith("/api/"):
+            return self._api(api_get, url.path[5:], parse_qs(url.query))
+        rel = unquote(url.path).lstrip("/") or "index.html"
+        path = STATIC.joinpath(*[p for p in rel.split("/") if p not in ("", ".", "..")])
+        if path.is_dir():
+            path = path / "index.html"
+        if not path.is_file():
+            path = STATIC / "index.html"
+        try:
+            body = path.read_bytes()
+        except OSError:
+            return self._send(404, b"The UI files are missing (ui/static).", "text/plain")
+        self._send(200, body, mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+
+    def do_POST(self):
+        if not self._host_ok() or self.headers.get("X-CCLA") != "1":
+            return self._send(403, b"forbidden", "text/plain")
+        size = int(self.headers.get("Content-Length") or 0)
+        if size > UPLOAD_MAX:
+            return self._json(413, {"error": "that file is too big"})
+        raw = self.rfile.read(size) if size else b""
+        route = urlsplit(self.path).path[5:]
+        body = {}
+        if route != "upload" and raw:
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except ValueError:
+                return self._json(400, {"error": "not JSON"})
+        self._api(api_post, route, body, raw, self.headers)
+
+
+def serve(port: int | None = None, open_browser: bool = True):
+    for p in ([port] if port else PORTS):
+        try:
+            httpd = ThreadingHTTPServer(("127.0.0.1", p), Handler)
+            break
+        except OSError:
+            continue
+    else:
+        print("No free port for the UI (8765-8775). Close the other window that uses it, then try again.")
+        return 2
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/"
+    print(f"CCLA AI - Statics Daily Oversight is open at {url}\nKeep this window open while you use it: closing it "
+          "closes the UI and ends a run it started.", flush=True)
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(serve(int(os.environ["CCLA_UI_PORT"]) if os.environ.get("CCLA_UI_PORT") else None,
+                   open_browser="--no-browser" not in sys.argv))

@@ -651,6 +651,22 @@ def test_menu_5_reads_the_results_back_and_offers_a_bundle_that_failed_in_missio
     assert code == 0 and "0 to send" in out and len(Trigger.reads) == 2
 
 
+def test_the_ui_can_send_only_the_bundles_it_picked(base, monkeypatch, capsys, trigger):
+    cases = [BH.case(hexid(1), "AB100000", client="C1"), BH.case(hexid(4), "AB400000", client="C2")]
+    code, out, rows, runtime, _ = whole_run(base, monkeypatch, capsys, "full", cases, dict(trigger), ["--scope", "all"])
+    assert code == 0, out
+    run_out = next((runtime / MC.OUTBOX).iterdir())
+    gids = sorted(f.stem for f in (run_out / "bundles").glob("*.json"))
+    assert len(gids) == 2
+    done = subprocess.run([sys.executable, "-B", str(TP.PROJECT / "3_mission_control" / "mission_control.py"), "send",
+                           "--run", run_out.name, "--groups", gids[1]], stdin=subprocess.DEVNULL, capture_output=True,
+                          text=True, env={**os.environ, "MC_TOKEN": "TOKEN-X", "SENDER_CONFIG": str(base / "sender_config.json"),
+                                                "NO_PROXY": "127.0.0.1,localhost"})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert len(Trigger.got) == 1 and "Which ones?" not in done.stdout       # no list question
+    assert list(MC.sent_log(run_out)) == [gids[1]]
+
+
 def test_systems_1_and_2_only_prepare_nothing_and_leave_the_cases_ready(base, monkeypatch, capsys, trigger):
     cases = [BH.case(hexid(1), "AB100000"), BH.case(hexid(4), "AB400000")]
     code, out, rows, runtime, cases_root = whole_run(base, monkeypatch, capsys, "s12", cases,

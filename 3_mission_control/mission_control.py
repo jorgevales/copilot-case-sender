@@ -78,7 +78,8 @@ import bundles as B                                 # noqa: E402
 import ccla_prepare_documents as CP                 # noqa: E402
 import results_workbook as RW                       # noqa: E402
 
-OUTBOX = "mission-control"                          # RUNTIME_ROOT\mission-control\<run>\...
+UI_ENV = "DAILY_REVIEW_UI"                          # set by ui/server.py: questions come from the UI through stdin
+OUTBOX = "mission-control"                       # RUNTIME_ROOT\mission-control\<run>\...
 PREPARED, BUNDLES, HELD, SENT_LOG = "prepared", "bundles", "held", "sent_log.csv"
 SENT_COLUMNS = ["groupId", "runId", "httpStatus", "sentAt"]
 NO_ANSWER = "no answer"                             # httpStatus of an uncertain send (never re-sent by itself)
@@ -512,7 +513,7 @@ def already_sent(row: dict) -> bool:
 def shown_input(prompt: str = "") -> str:
     """Like getpass (one key at a time, so a long pasted token is never cut), but what is pasted IS shown (user,
     2026-12-01: to check it is the right token)."""
-    if os.name != "nt":
+    if os.name != "nt" or os.environ.get(UI_ENV):      # the UI sends the whole line at once (no console keys)
         return input(prompt)
     import msvcrt
     sys.stdout.write(prompt)
@@ -897,7 +898,9 @@ def refreshed(cfg, tok: dict, opener=urllib.request.urlopen) -> str:
 
 
 def keyboard() -> bool:
-    """True when stdin is a real console (on Windows the NUL device also claims to be a terminal)."""
+    """True when stdin is a real console (on Windows the NUL device also claims to be a terminal), or the UI's pipe."""
+    if os.environ.get(UI_ENV):                          # ui/server.py answers every question through stdin
+        return True
     try:
         if not sys.stdin or not sys.stdin.isatty():
             return False
@@ -1112,7 +1115,9 @@ def send_run(cfg, out: Path, whole: bool, args, opener, sleep, ask, ask_secret, 
     limit = float(cfg.mission_control_inline_mb)
     marks = {f: "failed in MC" for f in todo if f.stem in mc_failed}
     index = bundle_index(out, todo) if todo else {}
-    chosen = set(todo if whole else ask_bundles(bundle_rows(todo, index), limit, ask, marks, index) if todo else ())
+    groups = {g for g in (getattr(args, "groups", None) or "").split(",") if g}
+    chosen = set([f for f in todo if f.stem in groups] if groups else todo if whole
+                 else ask_bundles(bundle_rows(todo, index), limit, ask, marks, index) if todo else ())
     todo = [f for f in todo if f in chosen]                # still smallest first
     if not todo and not pending:
         print("Nothing chosen - nothing was sent.")
@@ -1631,8 +1636,8 @@ def check_command(args, opener=urllib.request.urlopen) -> int:
 
 def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(errors="replace")
+        try:                                            # the UI (ui/server.py) reads each line the moment it is printed
+            stream.reconfigure(errors="replace", **({"encoding": "utf-8", "line_buffering": True} if os.environ.get(UI_ENV) else {}))
         except Exception:
             pass
     ap = argparse.ArgumentParser(description="Mission Control - System 3 of the daily review.")
@@ -1645,6 +1650,7 @@ def main(argv=None) -> int:
     s.add_argument("--run", metavar="NAME", help="this prepared run (no run question)")
     s.add_argument("--all", action="store_true", help="every unsent bundle, no questions (menu 1 'send too'; tokens "
                    "from MC_TOKEN / MC_REFRESH_TOKEN)")
+    s.add_argument("--groups", metavar="ID,ID", help="only these bundles (groupIds), no list question (the UI's pick)")
     t = sub.add_parser("test-bundle", help="the same as send --bundle FILE (Run.cmd test-bundle \"<file>\")")
     t.add_argument("bundle", metavar="FILE")
     sub.add_parser("check", help="settings + whether the endpoint answers (nothing is sent)")

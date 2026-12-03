@@ -52,7 +52,8 @@ PART_SCRIPTS = {"part1": PROJECT / "1_system1_documents" / "system1_documents.py
                 "part2": PROJECT / "2_system2_snapshots" / "system2_snapshots.py"}
 CORE_SCRIPT = PROJECT / "shared" / "core.py"         # setup + check
 MISSION_SCRIPT = PROJECT / "3_mission_control" / "mission_control.py"
-EDGE_SECONDS = 30                                   # the systems Edge's debugging endpoint should answer by then
+UI_ENV = "DAILY_REVIEW_UI"                          # set by ui/server.py: questions come from the UI through stdin
+EDGE_SECONDS = 30                                # the systems Edge's debugging endpoint should answer by then
 STOP_WAIT_SECONDS = 600                            # after System 3 ends: how long Part 1 / Part 2 may take to finish
 MENU = [("full", "Full run - {s1} + {s2}, then the Mission Control bundles"),
         ("s1", "{s1} only - download the case documents"),
@@ -439,7 +440,9 @@ def run_mode(cfg, mode: str, args) -> int:
     if not any(c["needs"] in ("download", "send") for c in plan["cases"]):
         print("\nNothing to do in this run.")
         return finish(paths, plan, control, 0, cfg=cfg, log=log)
-    tok = ask_send_too(cfg, plan, early=early)
+    send_too = getattr(args, "send_too", None)
+    tok = None if send_too == "no" else ask_send_too(cfg, plan, early=early, **(
+        {"ask": lambda *_: ""} if send_too == "yes" else {}))          # "" = Enter = yes
     if tok is not None:
         plan["mc_send_after"] = True                # the Mission Control console says so on its banner
         P.write_json(paths.plan, plan)
@@ -599,8 +602,8 @@ def clean_everything(cfg, ask=ask_line) -> int:
 
 def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(errors="replace")
+        try:                                        # the UI (ui/server.py) reads each line the moment it is printed
+            stream.reconfigure(errors="replace", **({"encoding": "utf-8", "line_buffering": True} if os.environ.get(UI_ENV) else {}))
         except Exception:
             pass
     ap = argparse.ArgumentParser(description="Daily review: the menu, or one run (--mode).")
@@ -611,6 +614,7 @@ def main(argv=None) -> int:
     ap.add_argument("--scope", help="the run choice in one line, e.g. all, first:5, type:Change of Address")
     ap.add_argument("--again", choices=("yes", "no"), help="cases done before: run again (yes) or skip (no)")
     ap.add_argument("--detail", choices=("minimal", "full"), help="console detail for this run")
+    ap.add_argument("--send-too", choices=("yes", "no"), help="full run: send the bundles at the end too (else asked)")
     args = ap.parse_args(argv)
     try:
         if not sender.config_path().exists():

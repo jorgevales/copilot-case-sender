@@ -31,3 +31,9 @@ tests/azure_synthetic/.synthetic-venv/
 # Mission Control tokens (VDI only, menu 1 / menu 5 read them): never committed
 mission_control_tokens.txt
 .mission_control_tokens.txt.tmp
+
+# The UI's build tooling (ui/static is the built page and IS committed)
+ui/web/node_modules/
+ui/web/.next/
+ui/web/out/
+ui/web/next-env.d.ts

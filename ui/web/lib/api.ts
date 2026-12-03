@@ -1,0 +1,83 @@
+"use client"
+import { useEffect, useRef, useState } from "react"
+
+/** The pipeline's own words come back as-is; only the transport lives here. */
+export async function get<T = any>(path: string): Promise<T> {
+  const r = await fetch(`/api/${path}`, { cache: "no-store" })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(j.error || r.statusText)
+  return j
+}
+
+export async function post<T = any>(path: string, body?: unknown, file?: File): Promise<T> {
+  const r = await fetch(`/api/${path}`, {
+    method: "POST",
+    headers: { "X-CCLA": "1", ...(file ? { "X-Name": encodeURIComponent(file.name) } : { "Content-Type": "application/json" }) },
+    body: file ?? JSON.stringify(body ?? {}),
+  })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(j.error || r.statusText)
+  return j
+}
+
+/** Polls `fn` every `ms` (paused while the tab is hidden); keeps the last good answer on a failed look. */
+export function usePoll<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = []) {
+  const [data, setData] = useState<T | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const fnRef = useRef(fn)
+  fnRef.current = fn
+  useEffect(() => {
+    let alive = true
+    let timer: ReturnType<typeof setTimeout>
+    const tick = async () => {
+      if (!document.hidden) {
+        try {
+          const d = await fnRef.current()
+          if (alive) {
+            setData(d)
+            setError(null)
+          }
+        } catch (e: any) {
+          if (alive) setError(e.message)
+        }
+      }
+      if (alive) timer = setTimeout(tick, ms)
+    }
+    tick()
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ms, ...deps])
+  return { data, error, setData }
+}
+
+export const spring = { type: "spring", bounce: 0, duration: 0.4 } as const
+export const snappy = { type: "spring", bounce: 0, duration: 0.28 } as const
+export const bouncy = { type: "spring", bounce: 0.22, duration: 0.45 } as const
+
+export function runLabel(name?: string | null) {
+  const m = name?.match(/^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})/)
+  if (!m) return name || ""
+  const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")
+  return `${+m[3]} ${months[+m[2] - 1]} ${m[1]}, ${m[4]}:${m[5]}`
+}
+
+export const MODES: Record<string, { title: string; text: string }> = {
+  full: { title: "Full run", text: "Documents and snapshots, then the Mission Control bundles" },
+  s1: { title: "{s1} only", text: "Download the case documents and Audit Trail" },
+  s2: { title: "{s2} only", text: "Capture the account snapshots" },
+  s12: { title: "{s1} + {s2}", text: "Documents and snapshots, no review" },
+}
+
+export function named(text: string, names?: Record<string, string>) {
+  return text.replace("{s1}", names?.system1 || "System 1").replace("{s2}", names?.system2 || "System 2")
+}
+
+export type Kind = "pass" | "review" | "fail"
+export const KIND: Record<Kind, { label: string; fg: string; bg: string; dot: string }> = {
+  pass: { label: "Pass", fg: "text-pass", bg: "bg-pass/10", dot: "bg-pass" },
+  review: { label: "Review", fg: "text-review", bg: "bg-review/12", dot: "bg-review" },
+  fail: { label: "Fail", fg: "text-fail", bg: "bg-fail/10", dot: "bg-fail" },
+}

@@ -296,6 +296,13 @@ or the copy bundled in the package is used – `check` shows which.
 Console + `RUNTIME_ROOT\logs\events-*.txt` (one JSON event per line) use aliases and labels only; paths, IDs, URLs and
 exception text are redacted. Real paths exist **only** in `RUNTIME_ROOT\state\` (local).
 
+## The CCLA AI window (UI)
+
+`Run.cmd ui` opens **CCLA AI - Statics Daily Oversight** in the browser: the same runs as menu 1-4 (a step-by-step
+form), a live board while a run goes, Mission Control's bundles to tick and send (menu 5), the relationship map and
+the daily report. Every question the pipeline asks appears as a card. No Node or install on the VDI; see
+[ui/README.md](ui/README.md).
+
 ## Tests
 
 ```
