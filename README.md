@@ -7,7 +7,7 @@ Three parts work **at the same time**; Mission Control (the company's review wor
 |---|---|---|---|
 | `1_system1_documents/` | **System 1** | Per case: every Received Document + the Audit Trail from System 1 | the ONE System 1 tab of the **systems Edge** (port 9223) |
 | `2_system2_snapshots/` | **System 2** | All account snapshots from System 2, in bulk (usually done before case 1) | signed-in requests with the systems Edge's cookies (no tab) |
-| `3_mission_control/` | **Mission Control** | Packs the run's cases into **bundles** (one customer + one Sub Worktype each), converts each document, sends each review and reads the results back (see its README) | no browser |
+| `3_mission_control/` | **Mission Control** | Packs the run's cases into **bundles** (one customer + one Sub Worktype each), sends each one with its files to the merged workflow (which converts them), one run at a time, and reads the results back (see its README) | no browser |
 | `orchestrator/` | Coordinator | The **menu**; asks for the BAM Report and the run choice, starts everything, hands complete cases over, writes the reports | no browser |
 | `shared/core.py` | Core | Settings + setup + check, storage rules and write guard, redaction, the console log, the fast Playwright start on S:, the hand-over feed | — |
 | `shared/pipeline.py` | Contract | The small files the parts use to work together (read its header) | — |
@@ -43,7 +43,8 @@ stay in your local, git-ignored `sender_config.json`.
      (each with `{account}`) and the customer summary page (with `{customer}`; see `2_system2_snapshots/README.md`).
    - **A name for each system** (shown on screen, in the menu and in your own `Already sent log.xlsx`; the shareable
      reports keep "System 1" / "System 2").
-   - **Mission Control**: the review and conversion trigger addresses (leave them empty until you have them: bundles
+   - **Mission Control**: the trigger address of the merged "with conversion" workflow (leave it empty until you have
+     it and it is approved: bundles
      are then prepared and saved, not sent), how to sign in (`token`, `key` or `none`), the refresh-token details
      from Insomnia (optional) and which Sub Worktypes it reviews.
 
@@ -63,16 +64,22 @@ stay in your local, git-ignored `sender_config.json`.
   3  <System 2> only - capture the account snapshots
   4  <System 1> + <System 2> - documents and snapshots, no review
   5  Mission Control - send the bundles a full run prepared
-  6  Setup          7  Check          0  Exit
+  6  Setup          7  Check          8  Clean everything          0  Exit
 ```
 
 - Systems 1 and 2 **always run in parallel** when both are in the run.
 - **Full run**: each case's files are prepared the moment it is complete; once System 1 and System 2 have finished
   **every** case, the run's cases are packed into **bundles**. At the start it asks whether to **send them at the end
   of the run too** (tokens from the token file; the refresh is tested before anything is retrieved). Otherwise
-  **menu 5** sends them: it lists them biggest first, you choose which and how many go side by side, then each
-  document is converted, each review sent and its result read back (coloured: red = fail, yellow = review, green =
-  pass) into `CASES_ROOT\Mission Control results <run>.xlsx`. See `3_mission_control/README.md`.
+  **menu 5** sends them: it lists them biggest first, you choose which, then they go ONE run at a time - each sent
+  with its files and its result read back (up to 45 minutes) before the next (coloured: red = fail, yellow = review,
+  green = pass) into `CASES_ROOT\Mission Control results <run>.xlsx`. See `3_mission_control/README.md`.
+- **Clean everything** (menu 8): a fresh start. It lists what will go - in RUNTIME_ROOT the pipeline runs,
+  downloads, snapshots, Mission Control bundles / results / logs, the already-done log, logs, reports and tmp; in
+  CASES_ROOT the case folders the tool made (`<instruction ID> - <account>`), `.work`, `_Document maps`, `Mission
+  Control results *.xlsx` and `Already sent log.xlsx` - and deletes them only when you type `CLEAN` (S: has no
+  Recycle Bin). Your settings, the token file, the BAM Reports folder, the systems Edge profile and the installed
+  tools are kept.
 - **System 1 only / System 2 only**: what the other system already made is used. A case is moved into CASES_ROOT as
   soon as both halves exist; the rest is reported as **not complete yet** (not a problem). Without System 2 in the
   run, the newest snapshot of the account (any day) is used.
@@ -299,7 +306,7 @@ Needs `pytest`; refuses to run without `SENDER_TEST_ROOT` (never uses system Tem
 | `tests/test_account_details.py`, `tests/test_customer_summary.py` | Part 2's nine account-detail pages and the customer summary page |
 | `tests/test_document_map.py` | the documents table, document map and relationship map |
 | `tests/test_daily_update.py` | BAM Report, run choices, already-done log, menu, whole runs with a fake Mission Control |
-| `tests/test_mission_control.py` | bundles, conversion, results, tokens, the index and memory limits |
+| `tests/test_mission_control.py` | bundles, file preparation (image pages, PDF parts), one-run-at-a-time sending, results, tokens, the index and memory limits |
 | `tests/test_code_checks.py` | code checks (keyword clashes, every part parses) |
 
 Real System 1 / System 2 pages, the cookie read over DevTools and the real Mission Control endpoints: **need your VDI**.

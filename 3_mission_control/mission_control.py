@@ -11,15 +11,17 @@ trigger.  Agreed with the user 2026-11-30:
                              It is also the run's console when System 3 is not in the run (menu 2-4): it then only shows
                              the progress and the sign-in step (plan 'send' = false).
   send                       menu 5: pick a prepared run (Enter = the newest), its unsent bundles are listed biggest
-                             first, you choose which (`pick`) and how many go side by side (Enter = the setting
-                             `mission_control_parallel`, default 1); they go smallest first.  Bundles already sent (or
+                             first, you choose which (`pick`); they go smallest first.  Bundles already sent (or
                              with an uncertain send) in that run's sent_log.csv are skipped, so a stopped run resumes.
-                             Each bundle (user, 2026-12-01): every document through the CONVERSION workflow, one at a
-                             time (converted/<documentId>.md; a failure gets the workflow's own CONVERSION FAILED note),
-                             its whole text into instructions[].documents[].markdown, top-level documents = [], then
-                             the REVIEW is sent.  Then every review's final answer is read back (GET
-                             .../teams/<team>/workflow-runs/<runId>; results/<groupId>.json + the CASES_ROOT workbook
-                             'Mission Control results <run>.xlsx'); a bundle that FAILED in Mission Control is offered again.
+                             2026-12-03: ONE merged workflow ("CCLA Daily Statics Oversight AI Review - with
+                             conversion") converts the files itself: each bundle goes as it was prepared, its files in
+                             the top-level documents[] (contentBase64).  ONE run at a time: each is read back (GET
+                             .../teams/<team>/workflow-runs/<runId>) until Completed / Failed / Cancelled, up to 45
+                             minutes, before the next is sent (results/<groupId>.json + the CASES_ROOT workbook
+                             'Mission Control results <run>.xlsx').  Failed with OutOfMemoryException = sent once
+                             more after 60 s; any other failure is logged and the next goes.  Still going after 45
+                             minutes = labelled 'review inside Mission Control', never sent again by itself.  A bundle
+                             that FAILED is offered again in menu 5's list (never by menu 1's 'send too').
   send --bundle <file>       the same on ONE ready bundle file, for testing: no run record is written.
   check                      the settings, and whether the endpoint answers at all (nothing is sent)
 
@@ -28,8 +30,8 @@ The send:  POST <trigger address>   Content-Type: application/json
            body {"triggerInput": "<one JSON string>"}  ->  202 {"runId": ...} (the run is asynchronous: read by GET)
   401/403 = renewed with the refresh token (MC_REFRESH_TOKEN or pasted; optional), else a fresh one is asked, and the work goes on (started runs are read again, never re-sent); Enter =
   stop; timeout = uncertain (never re-sent by itself); 5xx/429 retried 3x; other 4xx = failed, the next bundle goes.
-  sent_log.csv keeps groupId, runId, httpStatus, sentAt; conversion_log.csv groupId, documentId, runId, status,
-  seconds (IDs only: converted text never goes in a log).
+  sent_log.csv keeps groupId, runId, httpStatus, sentAt; run_log.csv one line per finished run (RUN_COLUMNS: IDs,
+  counts and sizes only - no file content).
 Nothing here reads the Sub Worktype instructions files: Mission Control's agents already have them.
 """
 from __future__ import annotations
@@ -78,25 +80,22 @@ PREPARE_CASES = 2                                   # cases prepared at the same
 EXTRA_PHASES = {"mission-control", "mc-prepared", "mc-held", "mc-failed", "mc-out_of_scope", "mc-bundle", "safe-stop",
                 "mc-waiting"}
 RESULTS = "results"                                 # RUNTIME_ROOT\mission-control\<run>\results\<groupId>.json
-POLL = 4                                            # seconds between two looks at a running conversion / review
-CONVERT_WAIT = 15 * 60                              # a conversion still running after this = failed (local note)
-MAX_WAIT = 10 * 60                                  # a review still running after this is left for a later menu 5
+POLL = 4                                            # seconds between two looks at a running review
+RUN_WAIT = 45 * 60                                  # Mission Control may restart a run from the start: long waits are normal
+NOT_FINISHED = "Run didn't complete in more than 45 minutes. Please review inside Mission Control"
+OOM, OOM_WAIT = "OutOfMemoryException", 60          # a run failed with this is sent once more after OOM_WAIT s
 FINAL = ("completed", "failed", "cancelled", "canceled")
 KNOWN = FINAL + ("pending",)                        # any other status is shown once (the list is not documented)
-CONVERTED, CONVERSION_LOG, FAILURES = "converted", "conversion_log.csv", "conversion_failures.json"
-CONVERSION_COLUMNS = ["groupId", "documentId", "runId", "status", "seconds", "at"]
-CONVERT_KEYS = ("documentId", "instructionId", "fileName", "fileType", "uploadedAt", "mapOriginLabel", "contentBase64")
-FAILED_TEXT = ("CONVERSION FAILED - this file type could not be converted or the file could not be read. Treat every "
-               "value that depends on it as not evidenced and set the case to Review.")
-FILE_WARNING = ("WARNING - one or more files could not be read. See the 'Unreadable file' findings and check those "
-                "files manually before relying on this review.")
-LOCK = threading.Lock()                             # the token, the logs and conversion_failures.json
-FILE_LOCK = threading.Lock()                        # the open CSV logs, the conversion memory, the conversion slots
-OPEN_FILES, CONV_STARTED, SLOTS = {}, {}, {}        # path -> open log; run -> {documentId: runId}; "convert" -> limit
+RUN_LOG = "run_log.csv"                             # one line per finished run (spec section 7)
+RUN_COLUMNS = ["groupId", "runId", "workflowVersion", "status", "seconds", "documents", "filesMB", "conversionFailed",
+               "blankOrUnreadablePages", "at"]
+BLANK_PAGE = re.compile(r"\[Page \d+: blank or unreadable")
+LOCK = threading.Lock()                             # the token and the pending runs
+FILE_LOCK = threading.Lock()                        # the open CSV logs
+OPEN_FILES = {}                                     # path -> open log
 INDEX = "bundle_index.json"                         # RUNTIME_ROOT\mission-control\<run>\bundle_index.json (summaries)
 BUILD_WORKERS = 6                                   # bundles built side by side at the end of menu 1
 READ_WORKERS = 8                                    # bundle files read side by side when the index lacks them
-DOC_LOCKS = {}                                      # documentId -> lock: shared by two running bundles = converted once
 SAFE_ID = re.compile(r"[A-Za-z0-9-]{1,80}")
 READ_LIMIT = 64 * 1024 * 1024
 STATES = {"prepared": "mc_prepared", "held": "mc_held", "failed": "mc_failed", "out_of_scope": "mc_out_of_scope"}
@@ -389,21 +388,21 @@ def headers_of(cfg, token: str = "") -> dict:
     return headers
 
 
-def post(cfg, body: bytes, token: str = "", opener=urllib.request.urlopen, url: str = "") -> tuple:
-    """One POST (to the review trigger unless `url`) -> (http status, answer body).  Raises urllib errors / timeouts."""
+def post(cfg, body: bytes, token: str = "", opener=urllib.request.urlopen) -> tuple:
+    """One POST to the trigger -> (http status, answer body).  Raises urllib errors / timeouts."""
     headers = {**headers_of(cfg, token), "Content-Type": "application/json"}
-    req = urllib.request.Request(url or cfg.mission_control_url, data=body, headers=headers, method="POST")
+    req = urllib.request.Request(cfg.mission_control_url, data=body, headers=headers, method="POST")
     with opener(req, timeout=int(cfg.mission_control_timeout)) as resp:
         return resp.status, resp.read(65536)
 
 
-def send_body(cfg, body: bytes, token: str = "", opener=urllib.request.urlopen, sleep=time.sleep, url: str = "") -> tuple:
-    """One bundle (or one document to convert), up to TRIES times -> (outcome sent / failed / uncertain, plain detail,
-    http status, run ID).  Raises KeyRefused on 401/403."""
+def send_body(cfg, body: bytes, token: str = "", opener=urllib.request.urlopen, sleep=time.sleep) -> tuple:
+    """One bundle, up to TRIES times -> (outcome sent / failed / uncertain, plain detail, http status, run ID).
+    Raises KeyRefused on 401/403."""
     last, code = "", ""
     for n in range(1, TRIES + 1):
         try:
-            status, answer = post(cfg, body, token, opener, url)
+            status, answer = post(cfg, body, token, opener)
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403):
                 raise KeyRefused(f"Mission Control refused the sign-in (HTTP {exc.code}) - the token is wrong or "
@@ -912,6 +911,8 @@ def bundle_label(gid: str, index: dict | None = None) -> str:
 
 def verdict_kind(result: dict) -> str:
     """fail / review / pass for the colour of a result line."""
+    if result.get("outcome") == "not finished":
+        return "review"
     if result.get("outcome") != "reviewed":
         return "fail"
     found = {str(i.get("status", "")).strip().lower() for i in (result.get("review") or {}).get("instructions") or []
@@ -1026,23 +1027,6 @@ def ask_bundles(rows: list, warn: float, ask=input, marks=None, index=None) -> l
             return [rows[i][0] for i in chosen]
 
 
-def ask_width(default: int, n: int, ask=input) -> int:
-    """How many bundles are worked on side by side (each converts its own files one at a time)."""
-    if n < 2:
-        return 1
-    while True:
-        try:
-            answer = ask(f"How many bundles at once (each converts its files one at a time)? Enter = {default}: ")
-        except EOFError:
-            answer = ""
-        answer = answer.strip()
-        if not answer:
-            return default
-        if answer.isdigit() and int(answer) >= 1:
-            return min(int(answer), n)
-        print("  Please type a whole number, 1 or more.")
-
-
 def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=input, ask_secret=shown_input,
                  clock=time.monotonic) -> int:
     cfg = S.load_config()
@@ -1076,13 +1060,13 @@ def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=inpu
 
 
 def send_run(cfg, out: Path, whole: bool, args, opener, sleep, ask, ask_secret, clock, early=None) -> int:
-    CONV_STARTED.pop(str(out), None)                    # read from conversion_log.csv once, then kept in memory
     logged = sent_log(out)
     results = load_results(out)
     mc_failed = {g for g, r in results.items() if r.get("outcome") == "failed"
                  and r.get("runId") == (logged.get(g) or {}).get("runId")}
     files = bundle_files(out)                           # smallest first
-    todo = [f for f in files if not already_sent(logged.get(f.stem)) or f.stem in mc_failed]
+    # failed in Mission Control: offered again only in menu 5's list, where you pick it (never by --all - user 2026-12-03)
+    todo = [f for f in files if not already_sent(logged.get(f.stem)) or (f.stem in mc_failed and not whole)]
     pending = {g: r["runId"] for g, r in logged.items() if already_sent(r) and r.get("runId")
                and (results.get(g) or {}).get("runId") != r["runId"]}
     unsure = [f.stem for f in files if (logged.get(f.stem) or {}).get("httpStatus") == NO_ANSWER]
@@ -1101,35 +1085,14 @@ def send_run(cfg, out: Path, whole: bool, args, opener, sleep, ask, ask_secret, 
     if not todo and not pending:
         print("Nothing chosen - nothing was sent.")
         return 0
-    width = (max(1, int(getattr(args, "width", 0) or cfg.mission_control_parallel)) if whole
-             else ask_width(max(1, int(cfg.mission_control_parallel)), len(todo), ask))
     tok = finish_sign_in(early, cfg, ask_secret, ask_refresh=not whole)   # the file's (tested already), else asked
     if tok is None:
         print("No token - nothing was sent. Set MC_TOKEN or paste the token when asked.")
         return 2
-    stopped = ""
-    if pending:                                         # earlier sends: one look each before sending more
-        print(f"\nCollecting {len(pending)} earlier result(s)...")
-        stopped = collect(cfg, out, pending, tok, ask_secret, opener, sleep, clock, once=True)
-    if todo and not stopped:                            # results are read WHILE the bundles are sent (user, 2026-12-01)
-        sending, box = threading.Event(), {}
-        sending.set()
-        reader = threading.Thread(target=lambda: box.setdefault("r", collect(
-            cfg, out, pending, tok, ask_secret, opener, sleep, clock, sending=sending)), daemon=True)
-        reader.start()
-        try:
-            stopped = send_bundles(cfg, out, todo, tok, warn, width, ask_secret, opener, sleep, clock, pending, index)
-        finally:
-            sending.clear()
-        while reader.is_alive():
-            reader.join(0.5)                            # short joins: Ctrl+C still reaches this thread
-        stopped = stopped or box.get("r", "")
-    elif pending and not stopped:
-        stopped = collect(cfg, out, pending, tok, ask_secret, opener, sleep, clock)
+    stopped = send_bundles(cfg, out, todo, tok, warn, ask_secret, opener, sleep, clock, pending, index)
     if stopped:
-        print(f"STOPPED: {stopped}. Set a fresh token (MC_TOKEN, or paste it) and choose menu 5 again: bundles "
-              "already sent are skipped, conversions already started are read again, results not read yet are "
-              "collected.")
+        print(f"STOPPED: {stopped}. Choose menu 5 again to go on: bundles already sent are not sent again, and runs "
+              "still going in Mission Control are waited for first.")
     path = RW.save(cfg.cases_root, out.name, result_entries(out, pending))
     print(f"Results workbook: {path}" if path else "WARNING: the results workbook could not be written "
           f"(the results are kept in {out / RESULTS}).")
@@ -1140,76 +1103,113 @@ def send_run(cfg, out: Path, whole: bool, args, opener, sleep, ask, ask_secret, 
     return 3 if stopped else 0
 
 
-def send_bundles(cfg, out: Path, todo: list, tok: dict, warn: float, width: int, ask_secret, opener, sleep, clock,
+def send_bundles(cfg, out: Path, todo: list, tok: dict, warn: float, ask_secret, opener, sleep, clock,
                  pending: dict, index: dict | None = None) -> str:
-    """Each bundle: its documents converted (side by side, see convert_slots), then its review sent; `width` bundles
-    side by side, smallest first.  Each sent bundle's runId goes into `pending`.  -> "" or why the sending stopped."""
+    """ONE run at a time (2026-12-03): runs still going from an earlier menu 5 are waited for first (a group is never
+    sent while its run is Pending / Running), then each bundle is sent and waited for (finish) before the next.  A run
+    that ends Failed with an OutOfMemoryException is sent once more after OOM_WAIT s; any other failure is logged and
+    the next bundle goes.  Each sent bundle's runId is in `pending` while it runs.  -> "" or why the sending stopped."""
     done = DL.DoneLog(cfg.runtime_root, "mission-control")
-    index = index or {}
+    index, counts = index or {}, collections.Counter()
 
     def one(path: Path) -> str:
-        if tok.get("stop"):                                 # the token was refused and no fresh one given
-            return "not sent"
-        gid, t0, failed = path.stem, clock(), []
+        gid, label = path.stem, bundle_label(path.stem, index)
         mb = (index.get(gid) or {}).get("mb")
         mb = file_mb(path) if mb is None else mb
         if mb > warn:
-            print(f"  WARNING: {gid} has {mb:.1f} MB of files (over {warn:g} MB) - sent anyway")
+            print(f"  WARNING: {label} has {mb:.1f} MB of files (over {warn:g} MB) - sent anyway")
         try:
             bundle = json.loads(path.read_text("utf-8"))
-        except MemoryError:
-            print(f"  {gid}: NOT SENT - not enough memory to open this {mb:.0f} MB bundle while others are being "
-                  "worked on. Choose menu 5 again with 1 bundle at once: it is offered again.")
+            docs = bundle.get("documents") or []
+            sizes = (len(docs), sum(raw_size(d.get("contentBase64") or "") for d in docs) / (1024 * 1024))
+            body = B.body(bundle)
+        except MemoryError:                                 # nothing sent or logged: offered again by the next menu 5
+            print(paint(f"{label}: NOT SENT - not enough memory to open this {mb:.0f} MB bundle", "fail"))
             return "not sent"
-        try:
-            review, failed = converted_bundle(cfg, out, bundle, tok, ask_secret, opener, sleep, clock)
-            save_failures(out, gid, failed)
-            bundle["documents"] = []                         # the base64 files are no longer needed: free them
-            body = B.body(review)
-            review = None
-            outcome, detail, status, ref = with_token(cfg, tok, ask_secret,
-                                                      lambda t: send_body(cfg, body, t, opener, sleep))
-        except KeyRefused as exc:
-            outcome, detail, status, ref = "refused", str(exc), "401/403", ""
-        except MemoryError:                                 # before its review was sent: nothing logged, offered again
-            bundle = None
-            print(f"  {gid}: NOT SENT - not enough memory for this {mb:.0f} MB bundle while others are being worked "
-                  "on. Choose menu 5 again with 1 bundle at once (its converted files are kept).")
-            return "not sent"
-        with LOCK:
+        rows = [(i.get("instructionId", ""), (bundle.get("documentMap") or {}).get("instructions", {})
+                 .get(i.get("instructionId", ""), {})) for i in bundle.get("instructions") or []]
+        bundle = docs = None                                # only the body stays in memory while it is sent
+        for attempt in (1, 2):
+            t0 = clock()
+            try:
+                outcome, detail, status, ref = with_token(cfg, tok, ask_secret,
+                                                          lambda t: send_body(cfg, body, t, opener, sleep))
+            except KeyRefused:
+                log_send(out, gid, "", "401/403")
+                raise
             log_send(out, gid, ref, status)
-            if outcome == "sent" and ref:
-                pending[gid] = ref
-            if outcome != "refused":                        # the bundle's lines in ONE write (was one per instruction)
-                rows = []
-                for i in bundle.get("instructions") or []:
-                    iid = i.get("instructionId", "")
-                    e = (bundle.get("documentMap") or {}).get("instructions", {}).get(iid, {})
-                    rows.append(("system3", iid, outcome, e.get("client_account_number", ""), f"bundle {gid}: {detail}",
-                                 out.name, e.get("sub_worktype", "")))
+            if attempt == 1:                                # the bundle's lines in ONE write
                 try:
-                    done.add_many(rows)
+                    done.add_many([("system3", iid, outcome, e.get("client_account_number", ""),
+                                    f"bundle {gid}: {detail}", out.name, e.get("sub_worktype", "")) for iid, e in rows])
                 except OSError:
                     print(f"  WARNING: the already-done log could not be written for bundle {gid}")
-        line = (f"  {bundle_label(gid, index)}: " + ("sent" if outcome == "sent" else f"{outcome} - {detail}")
-                + (f", {len(failed)} file(s) could not be converted" if failed else "") + f" ({clock() - t0:.0f} s)")
-        print(line if outcome == "sent" and not failed else paint(line.strip(), "fail" if outcome != "sent" else "warn"))
+            if outcome != "sent" or not ref:
+                print(paint(f"{label}: {outcome} - {detail}", "fail"))
+                return outcome
+            print(f"  {label}: sent ({sizes[0]} file(s), {sizes[1]:.1f} MB), run {ref} - waiting for it to finish "
+                  f"(up to {RUN_WAIT // 60} min) ...")
+            with LOCK:
+                pending[gid] = ref
+            run = finish(cfg, out, gid, ref, tok, ask_secret, opener, sleep, clock, pending, index, t0, *sizes)
+            if attempt == 1 and run and str(run.get("status", "")).lower() == "failed" and OOM in str(run.get("error")):
+                print(paint(f"{label}: out of memory in Mission Control - sent once more in {OOM_WAIT} s", "warn"))
+                sleep(OOM_WAIT)
+                continue
+            return outcome
         return outcome
 
-    with concurrent.futures.ThreadPoolExecutor(max(1, width)) as pool:
-        counts = collections.Counter(pool.map(one, todo))
-    print("\nSent: " + ", ".join(f"{v} {k}" for k, v in sorted(counts.items())))
-    left = counts["refused"] + counts["not sent"]
-    return f"Mission Control refused the token - {left} bundle(s) not sent yet" if tok.get("stop") else ""
+    try:
+        for gid, run_id in list(pending.items()):
+            print(f"  {bundle_label(gid, index)}: run {run_id} from an earlier menu 5 - waiting for it first ...")
+            finish(cfg, out, gid, run_id, tok, ask_secret, opener, sleep, clock, pending, index, clock())
+        for path in todo:
+            counts[one(path)] += 1
+    except KeyRefused:
+        return "Mission Control refused the token and no fresh one was given"
+    except KeyboardInterrupt:
+        return "stopped by you (Ctrl+C) - a run already started goes on in Mission Control"
+    finally:
+        if counts:
+            print("\nSent: " + ", ".join(f"{v} {k}" for k, v in sorted(counts.items())))
+    return ""
 
 
-# ---------------------------------------------------------------------------------------------- converting (menu 5)
-# Mission Control cannot run the conversion workflow inside the review workflow (user, 2026-12-01): this script
-# converts each document first and embeds the text.  Converted text: memory + <run>\converted\ only, never a log.
+def raw_size(b64: str) -> int:
+    """A file's size before base64."""
+    return len(b64) * 3 // 4 - b64[-2:].count("=")
+
+
+def finish(cfg, out: Path, gid: str, run_id: str, tok: dict, ask_secret, opener, sleep, clock, pending: dict,
+           index: dict, t0: float, documents="", mb="") -> dict | None:
+    """Waits for one run (RUN_WAIT), saves its result - or NOT_FINISHED when it is still going - shows it and writes
+    its run_log.csv line.  -> the finished run (None = still going after RUN_WAIT).  Raises KeyRefused."""
+    run = wait_run(cfg, run_id, tok, ask_secret, opener, sleep, clock, RUN_WAIT, gid)
+    result = result_of(run) if run else {"outcome": "not finished", "runStatus": "", "fileWarning": "", "review": None,
+                                         "error": NOT_FINISHED}
+    save_result(out, gid, run_id, result, run or {})
+    with LOCK:
+        pending.pop(gid, None)
+    text = final_text(run) if run else ""
+    version = str((run or {}).get("workflowVersion") or (run or {}).get("version")
+                  or ((run or {}).get("workflow") or {}).get("version") or "unknown")
+    status = str((run or {}).get("status") or "not finished")
+    failed, blank, seconds = text.count("CONVERSION FAILED"), len(BLANK_PAGE.findall(text)), clock() - t0
+    size = f"{mb:.2f}" if isinstance(mb, float) else mb
+    append_row(out / RUN_LOG, RUN_COLUMNS, [gid, run_id, version, status, f"{seconds:.0f}", documents, size, failed,
+                                            blank, P.now()])
+    print(paint(f"{bundle_label(gid, index)}: {verdict_line(result)}", verdict_kind(result))
+          + f"\n    run {run_id}, version {version}, {status}, {seconds:.0f} s"
+          + (f", {documents} file(s), {size} MB" if documents != "" else "")
+          + f", {failed} CONVERSION FAILED, {blank} blank or unreadable page(s)")
+    return run
+
+
+# ---------------------------------------------------------------------------------------------- token + run reading
 
 def with_token(cfg, tok: dict, ask_secret, call):
-    """call(token) -> its answer.  On 401/403 a fresh token is asked ONCE for every bundle running and the call is
-    made again (a refused call started nothing).  No fresh token -> KeyRefused, and every bundle stops."""
+    """call(token) -> its answer.  On 401/403 a fresh token is asked ONCE and the call is made again (a refused call
+    started nothing).  No fresh token -> KeyRefused, and the sending stops."""
     while True:
         used = tok["v"]
         try:
@@ -1231,13 +1231,10 @@ def unwrap(answer):
     return answer.get("run") if isinstance(answer, dict) and isinstance(answer.get("run"), dict) else answer
 
 
-def variable(run, key: str):
-    return {v.get("key"): v.get("value") for v in (run or {}).get("variables") or [] if isinstance(v, dict)}.get(key)
-
-
 def wait_run(cfg, run_id: str, tok: dict, ask_secret, opener, sleep, clock, limit: float, label: str):
-    """Reads one run every POLL s until it is finished -> the run; None after `limit` s or 3 "not found".  A status
-    not seen before is shown once (IDs only).  Raises KeyRefused when the token is refused and no fresh one given."""
+    """Reads one run every POLL s until it is finished -> the run; None after `limit` s; 3 "not found" -> a Failed
+    run saying so.  A status not seen before is shown once (IDs only).  Raises KeyRefused when the token is refused
+    and no fresh one given."""
     start, misses, odd, looks = clock(), 0, set(), 0
     while True:
         looks += 1
@@ -1249,7 +1246,7 @@ def wait_run(cfg, run_id: str, tok: dict, ask_secret, opener, sleep, clock, limi
         if code == 404:
             misses += 1
             if misses >= 3:
-                return None
+                return {"id": run_id, "status": "Failed", "error": "run not found in Mission Control (HTTP 404)"}
         elif code == 200 and isinstance(run, dict):
             status = str(run.get("status", ""))
             if status.lower() in FINAL:
@@ -1262,157 +1259,9 @@ def wait_run(cfg, run_id: str, tok: dict, ask_secret, opener, sleep, clock, limi
         sleep(min(POLL, looks))                         # 1, 2, 3, then every POLL s: a quick run is seen quickly
 
 
-def failed_note(e: dict) -> str:
-    """The conversion workflow's own note for a file it could not convert, built here when its run fails."""
-    did = e.get("documentId", "")
-    return "\n".join([f"=== DOCUMENT {did} ===", *(f"{k}: {e.get(k, '')}" for k in CONVERT_KEYS[1:6]),
-                      f"conversion: {FAILED_TEXT}", f"=== END DOCUMENT {did} ==="])
-
-
-def for_instruction(text: str, iid: str) -> str:
-    """The same converted text for another instruction: only its header line 'instructionId: ...' changes."""
-    return re.sub(r"(?m)^instructionId: .*$", lambda _: f"instructionId: {iid}", text, count=1)
-
-
-def log_conversion(out: Path, gid: str, did: str, run_id: str, status: str, seconds: float) -> None:
-    started_runs(out)                                   # the memory copy exists before it is changed
-    with FILE_LOCK:
-        known = CONV_STARTED[str(out)]
-        if status == "started" and run_id:
-            known[did] = run_id
-        else:
-            known.pop(did, None)
-    append_row(out / CONVERSION_LOG, CONVERSION_COLUMNS, [gid, did, run_id, status, f"{seconds:.0f}", P.now()])
-
-
-def started_runs(out: Path) -> dict:
-    """documentId -> runId of a conversion started earlier and never finished (stopped, refused token).  The file is
-    read ONCE per menu 5 and then kept in memory (it was read again before every document)."""
-    with FILE_LOCK:
-        known = CONV_STARTED.get(str(out))
-        if known is None:
-            try:
-                with open(out / CONVERSION_LOG, encoding="utf-8", newline="") as fh:
-                    last = {r["documentId"]: r for r in csv.DictReader(fh)}
-            except FileNotFoundError:
-                last = {}
-            known = CONV_STARTED[str(out)] = {d: r["runId"] for d, r in last.items()
-                                              if r["status"] == "started" and r["runId"]}
-        return known
-
-
-def convert_one(cfg, out: Path, gid: str, entry: dict, tok: dict, ask_secret, opener, sleep, clock) -> tuple:
-    """One document through the conversion workflow -> (its whole text, failed?).  A text converted earlier in this
-    run is reused; a run started earlier and never finished is read again, never started twice.  Only a good text is
-    kept, so a failed document is tried again by the next menu 5."""
-    did = entry.get("documentId", "")
-    cached = out / CONVERTED / (B.prepared_name(did)[:-len(".json")] + ".md")
-    with DOC_LOCKS.setdefault(did, threading.Lock()):
-        if cached.is_file():
-            return cached.read_text("utf-8"), False
-        t0 = clock()
-        run_id = started_runs(out).get(did, "")
-        if not run_id:
-            body = json.dumps({"triggerInput": json.dumps({k: entry.get(k, "") for k in CONVERT_KEYS},
-                                                          ensure_ascii=False)}, ensure_ascii=False).encode("utf-8")
-            outcome, _, status, run_id = with_token(cfg, tok, ask_secret, lambda t: send_body(
-                cfg, body, t, opener, sleep, cfg.mission_control_convert_url))
-            if outcome != "sent" or not run_id:
-                log_conversion(out, gid, did, run_id, f"not started ({outcome} {status})".strip(), clock() - t0)
-                return failed_note(entry), True
-            log_conversion(out, gid, did, run_id, "started", 0)
-        run = wait_run(cfg, run_id, tok, ask_secret, opener, sleep, clock, CONVERT_WAIT, did)
-        status = str(run.get("status", "")) if run else "not finished in time"
-        text = str(variable(run, "convertedDocument") or "") if status.lower() == "completed" else ""
-        failed = not text.strip() or "CONVERSION FAILED" in text
-        note = " - no usable text" if failed and status.lower() == "completed" else ""
-        log_conversion(out, gid, did, run_id, status + note, clock() - t0)
-        if failed:
-            return failed_note(entry), True
-        cached.parent.mkdir(exist_ok=True)
-        tmp = cached.with_name("." + cached.name + ".tmp")
-        tmp.write_text(text, "utf-8")
-        os.replace(tmp, cached)
-        return text, False
-
-
-def convert_width(cfg) -> int:
-    try:
-        return max(1, int(getattr(cfg, "mission_control_convert_parallel", 6) or 6))
-    except (TypeError, ValueError):
-        return 6
-
-
-def convert_slots(cfg) -> threading.BoundedSemaphore:
-    """ONE limit for every running bundle together: no more than mission_control_convert_parallel conversions at once."""
-    with FILE_LOCK:
-        if "convert" not in SLOTS:
-            SLOTS["convert"] = threading.BoundedSemaphore(convert_width(cfg))
-        return SLOTS["convert"]
-
-
-def converted_bundle(cfg, out: Path, bundle: dict, tok: dict, ask_secret, opener, sleep, clock) -> tuple:
-    """The bundle as the review workflow gets it -> (bundle, documentIds that could not be converted): each unique
-    document converted once (one at a time), its WHOLE text in instructions[].documents[].markdown of every
-    instruction that lists it; e-mail attachments and an unread Audit Trail get their own entry; documents = []."""
-    gid, texts, failed, unique = bundle.get("groupId", ""), {}, [], {}
-    for e in bundle.get("documents") or []:
-        unique.setdefault(e.get("documentId", ""), e)
-
-    def conv(e):                                            # side by side, at most convert_slots() in the whole menu 5
-        with convert_slots(cfg):
-            return convert_one(cfg, out, gid, e, tok, ask_secret, opener, sleep, clock)
-    if unique:
-        with concurrent.futures.ThreadPoolExecutor(min(len(unique), convert_width(cfg))) as pool:
-            for did, (text, bad) in zip(unique, pool.map(conv, unique.values())):
-                texts[did] = text
-                if bad:
-                    failed.append(did)
-    instructions = []
-    for inst in bundle.get("instructions") or []:
-        iid, docs = inst.get("instructionId", ""), list(inst.get("documents") or [])
-        listed = {d.get("documentId") for d in docs}
-        docs += [{k: e.get(k, "") for k in ("documentId", "fileName", "uploadedAt", "mapOriginLabel")}
-                 for e in bundle.get("documents") or []
-                 if e.get("instructionId") == iid and e.get("documentId") not in listed]
-        for d in docs:
-            did = d.get("documentId", "")
-            if did not in texts:                            # listed, but no file entry: nothing could be converted
-                texts[did] = failed_note({**d, "instructionId": iid})
-                failed.append(did)
-        instructions.append({**inst, "documents": [{**d, "markdown": for_instruction(texts[d.get("documentId", "")], iid)}
-                                                   for d in docs]})
-    return {**bundle, "instructions": instructions, "documents": []}, list(dict.fromkeys(failed))
-
-
-def save_failures(out: Path, gid: str, failed: list) -> None:
-    with LOCK:
-        found = P.read_json(out / FAILURES) or {}
-        found[gid] = failed
-        P.write_json(out / FAILURES, found)
-
-
-def with_failures(result: dict, failed: list, gid: str, out: Path) -> dict:
-    """Any conversion failed -> the fixed fileWarning + conversionFailures (the review itself is never changed).  A
-    failed document without an 'Unreadable file' finding is a check failure (console + conversion_log.csv)."""
-    if not failed:
-        return result
-    review = result.get("review") if isinstance(result.get("review"), dict) else None
-    if review is not None:
-        findings = [f for i in review.get("instructions") or [] if isinstance(i, dict) for f in i.get("findings") or []]
-        findings += review.get("findings") or [] if isinstance(review.get("findings"), list) else []
-        unreadable = [s for s in (json.dumps(f, ensure_ascii=False) for f in findings) if "unreadable file" in s.lower()]
-        for did in failed:
-            if not any(did in s for s in unreadable):
-                print(f"  CHECK FAILURE {gid}: document {did} could not be converted, but the review has no "
-                      "'Unreadable file' finding for it")
-                log_conversion(out, gid, did, "", "check failure: no 'Unreadable file' finding", 0)
-    return {**result, "fileWarning": FILE_WARNING, "conversionFailures": list(failed)}
-
-
 def test_bundle(cfg, path: Path, opener, sleep, ask_secret, clock) -> int:
-    """send --bundle <file>: convert -> send -> read on ONE ready bundle file, for testing.  No run record is written
-    (sent_log, already-done log, results, workbook); the answer -> <run>\\<groupId>.test-result.json."""
+    """send --bundle <file>: send -> read on ONE ready bundle file, for testing.  No run record is written (sent_log,
+    run_log, already-done log, results, workbook); the answer -> <run>\\<groupId>.test-result.json."""
     bundle = json.loads(path.read_text("utf-8"))
     out = path.parent.parent if path.parent.name == BUNDLES else path.parent
     gid = bundle.get("groupId") or path.stem
@@ -1421,22 +1270,20 @@ def test_bundle(cfg, path: Path, opener, sleep, ask_secret, clock) -> int:
         print("No token - nothing was sent. Set MC_TOKEN or paste the token when asked.")
         return 2
     try:
-        review, failed = converted_bundle(cfg, out, bundle, tok, ask_secret, opener, sleep, clock)
-        print(f"  {gid}: {len(bundle.get('documents') or [])} file(s), {len(failed)} could not be converted "
-              f"({clock() - t0:.0f} s)")
-        body = B.body(review)
+        print(f"  {gid}: {len(bundle.get('documents') or [])} file(s) - sending ...")
+        body, bundle = B.body(bundle), None
         outcome, detail, _, ref = with_token(cfg, tok, ask_secret, lambda t: send_body(cfg, body, t, opener, sleep))
         print(f"  {gid}: review {outcome} - {detail}")
         if outcome != "sent" or not ref:
             return 3
-        run = wait_run(cfg, ref, tok, ask_secret, opener, sleep, clock, MAX_WAIT, gid)
+        run = wait_run(cfg, ref, tok, ask_secret, opener, sleep, clock, RUN_WAIT, gid)
     except KeyRefused as exc:
         print(f"STOPPED: {exc}")
         return 3
     if run is None:
-        print(f"  {gid}: review run {ref} not finished after {MAX_WAIT // 60} minutes (or not found) - nothing saved")
+        print(f"  {gid}: run {ref} - {NOT_FINISHED} (nothing saved)")
         return 3
-    result = with_failures(result_of(run), failed, gid, out)
+    result = result_of(run)
     saved = out / f"{gid}.test-result.json"
     P.write_json(saved, {"groupId": gid, "runId": ref, "testedAt": P.now(), **result, "run": run})
     print(paint(f"{gid}: {verdict_line(result)} ({clock() - t0:.0f} s in all)", verdict_kind(result)) + f"\n  saved: {saved}")
@@ -1445,7 +1292,7 @@ def test_bundle(cfg, path: Path, opener, sleep, ask_secret, clock) -> int:
 
 # ---------------------------------------------------------------------------------------------- results (menu 5)
 # GET <server>/api/mission-control/teams/<team>/workflow-runs/<runId>: the team from the trigger address, same token.
-# Read-only, for conversions and reviews (the flows are approved; user 2026-12-01).  The answer holds customer data:
+# Read-only, for the review runs (the flows are approved; user 2026-12-01).  The answer holds customer data:
 # kept only in RUNTIME_ROOT\mission-control\<run>\results\<groupId>.json and the results workbook in CASES_ROOT.
 
 def run_url(cfg, run_id: str) -> str:
@@ -1484,6 +1331,17 @@ def parsed(value, times: int = 2):
     return value
 
 
+def final_text(run: dict) -> str:
+    """The run's final output as text: the finalOutput variable, else the 'Return final file' End node's text."""
+    final = {v.get("key"): v.get("value") for v in run.get("variables") or [] if isinstance(v, dict)}.get("finalOutput")
+    if not final:
+        for node in run.get("nodeExecutions") or []:
+            if (isinstance(node, dict) and node.get("nodeType") == "End" and str(node.get("status")).lower() ==
+                    "completed" and "return final file" in str(node.get("nodeLabel", "")).lower()):
+                final = str(node.get("output") or "").split("Output:", 1)[-1].strip()
+    return final if isinstance(final, str) else json.dumps(final, ensure_ascii=False) if final else ""
+
+
 def result_of(run: dict) -> dict:
     """A finished run -> {outcome reviewed / failed, runStatus, fileWarning, review, error}."""
     status = str(run.get("status") or "")
@@ -1491,13 +1349,7 @@ def result_of(run: dict) -> dict:
     failed = {"outcome": "failed", "runStatus": status, "fileWarning": "", "review": None}
     if status.lower() != "completed":
         return {**failed, "error": str(run.get("error") or f"run {status}")[:2000]}
-    final = variables.get("finalOutput")
-    if not final:                                       # fallback: the 'Return final file' End node's text
-        for node in run.get("nodeExecutions") or []:
-            if (isinstance(node, dict) and node.get("nodeType") == "End" and str(node.get("status")).lower() ==
-                    "completed" and "return final file" in str(node.get("nodeLabel", "")).lower()):
-                final = str(node.get("output") or "").split("Output:", 1)[-1].strip()
-    final = parsed(final)
+    final = parsed(final_text(run))
     review = parsed(final.get("review")) if isinstance(final, dict) else None
     if isinstance(review, dict):
         return {"outcome": "reviewed", "runStatus": status, "fileWarning": str(final.get("fileWarning") or "none"),
@@ -1528,92 +1380,11 @@ def save_result(out: Path, gid: str, run_id: str, result: dict, run: dict) -> No
     os.replace(tmp, out / RESULTS / f"{gid}.json")
 
 
-def read_width(cfg) -> int:
-    try:
-        return max(1, int(getattr(cfg, "mission_control_read_parallel", 8) or 8))
-    except (TypeError, ValueError):
-        return 8
-
-
-def collect(cfg, out: Path, pending: dict, tok: dict, ask_secret, opener, sleep, clock, once: bool = False,
-            sending: threading.Event | None = None) -> str:
-    """Reads each pending run (groupId -> runId) every POLL s until it is finished, saves it and takes it out of
-    `pending`; mission_control_read_parallel runs are read at the same time.  Still running after MAX_WAIT, or Ctrl+C
-    -> left in `pending` (collected by a later menu 5).  once = one look each, no waiting.  `sending` set = bundles are
-    still being sent (new runIds arrive in `pending`): keep going until it is cleared.
-    -> "" or why it stopped (the token was refused and no fresh one given)."""
-    if sending is not None:
-        print(f"\nResults are read while the bundles are sent ({read_width(cfg)} at a time, every {POLL} s).")
-    elif not once:
-        print(f"\nWaiting for {len(pending)} Mission Control result(s) - checked every {POLL} s, about a minute each. "
-              "Ctrl+C stops waiting (they are collected by a later menu 5).")
-    start, misses, gave_up = {}, collections.Counter(), set()
-    labels = P.read_json(out / INDEX) or {}
-    odd = set()
-
-    def look(item):
-        gid, run_id = item
-        try:
-            return item + with_token(cfg, tok, ask_secret, lambda t: get_run(cfg, run_id, t, opener)) + ("",)
-        except KeyRefused:
-            return item + (0, None, "refused")
-        except (urllib.error.URLError, OSError, ValueError):
-            return item + (0, None, "")
-    pool = concurrent.futures.ThreadPoolExecutor(read_width(cfg))
-    try:
-        while True:
-            with LOCK:
-                items = [(g, r) for g, r in pending.items() if g not in gave_up]
-            if not items:
-                if sending is not None and sending.is_set() and not tok.get("stop"):
-                    sleep(1)                                # nothing sent yet: look again soon
-                    continue
-                break
-            for gid, run_id, code, answer, err in pool.map(look, items):
-                if err:
-                    return "Mission Control refused the token while reading results"
-                start.setdefault(gid, clock())
-                if code == 404:
-                    misses[gid] += 1
-                    if misses[gid] >= 3:
-                        print(f"  {gid}: run {run_id} not found (HTTP 404) - not read")
-                        with LOCK:
-                            pending.pop(gid, None)
-                    continue
-                run = unwrap(answer)
-                if code == 200 and isinstance(run, dict):
-                    status = str(run.get("status", ""))
-                    if status.lower() not in KNOWN and status not in odd:
-                        odd.add(status)
-                        print(f"  {gid}: run {run_id} is '{status[:40]}' - still waiting")
-                    if status.lower() in FINAL:
-                        failures = (P.read_json(out / FAILURES) or {}).get(gid) or []
-                        result = with_failures(result_of(run), failures, gid, out)
-                        save_result(out, gid, run_id, result, run)
-                        with LOCK:
-                            pending.pop(gid, None)
-                        print(paint(f"{bundle_label(gid, labels)}: {verdict_line(result)}", verdict_kind(result)))
-                        continue
-                if not once and clock() - start.get(gid, clock()) > MAX_WAIT:
-                    print(f"  {gid}: still running after {MAX_WAIT // 60} minutes - collected by a later menu 5")
-                    gave_up.add(gid)
-            if once:
-                break
-            with LOCK:
-                left = set(pending) - gave_up
-            if not left and not (sending is not None and sending.is_set() and not tok.get("stop")):
-                break
-            sleep(POLL)
-    except KeyboardInterrupt:
-        print("\nStopped waiting - the results not read yet are collected by a later menu 5.")
-    finally:
-        pool.shutdown(wait=True)
-    return ""
-
-
 def verdict_line(result: dict) -> str:
+    if result["outcome"] == "not finished":
+        return NOT_FINISHED
     if result["outcome"] != "reviewed":
-        return f"FAILED in Mission Control - {result['error'][:200]} (menu 5 offers it again)"
+        return f"FAILED in Mission Control - {result['error'][:200]} (menu 5 lists it again)"
     n = collections.Counter(str(i.get("status", "?")) for i in result["review"].get("instructions") or []
                             if isinstance(i, dict))
     return "reviewed: " + (", ".join(f"{k} {v}" for k, v in sorted(n.items())) or "no instruction listed")
@@ -1650,7 +1421,8 @@ def check_command(args, opener=urllib.request.urlopen) -> int:
         print("Mission Control: Audit Trail text reading available (pypdf).")
     except ImportError:
         print("Mission Control: pypdf is not installed - each Audit Trail will be sent as a document instead of text.")
-    print("Mission Control: menu 5 converts each document first, then sends each review and reads its result back.")
+    print("Mission Control: menu 5 sends each bundle with its files to the merged workflow (it converts them), one "
+          "run at a time, and reads each result back before the next.")
     if not cfg.mission_control_url:
         print("Mission Control: not connected yet (no endpoint address) - bundles are prepared and saved, not sent.")
         return 0
@@ -1677,12 +1449,11 @@ def main(argv=None) -> int:
     r = sub.add_parser("run", help="the daily pipeline's System 3: prepare the bundles (started by the coordinator)")
     r.add_argument("--pipeline", metavar="RUN_DIR", required=True)
     r.add_argument("--detail", choices=("minimal", "full"))
-    s = sub.add_parser("send", help="convert + send the bundles of a prepared run and read the results (menu 5)")
-    s.add_argument("--bundle", metavar="FILE", help="test: convert, send and read ONE ready bundle file (no run records)")
+    s = sub.add_parser("send", help="send the bundles of a prepared run, one run at a time, and read the results (menu 5)")
+    s.add_argument("--bundle", metavar="FILE", help="test: send and read ONE ready bundle file (no run records)")
     s.add_argument("--run", metavar="NAME", help="this prepared run (no run question)")
     s.add_argument("--all", action="store_true", help="every unsent bundle, no questions (menu 1 'send too'; tokens "
                    "from MC_TOKEN / MC_REFRESH_TOKEN)")
-    s.add_argument("--width", type=int, default=0, help="bundles at once with --all (0 = mission_control_parallel)")
     t = sub.add_parser("test-bundle", help="the same as send --bundle FILE (Run.cmd test-bundle \"<file>\")")
     t.add_argument("bundle", metavar="FILE")
     sub.add_parser("check", help="settings + whether the endpoint answers (nothing is sent)")

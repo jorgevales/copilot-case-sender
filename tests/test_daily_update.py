@@ -347,7 +347,6 @@ MC_BASE = "https://mc.example.invalid/api/mission-control/integrations/teams/T-1
 
 def mc_cfg(**kw):
     return types.SimpleNamespace(**{**S.DEFAULTS, "mission_control_url": MC_BASE + "W-9/trigger",
-                                    "mission_control_convert_url": MC_BASE + "W-C/trigger",
                                     "mission_control_auth": "token", **kw})
 
 
@@ -406,7 +405,7 @@ def test_the_mission_control_settings_are_checked_without_showing_the_key():
     assert any("https://" in p for p in bad) and any("mission_control_key is not set" in p for p in bad)
     assert any("mission_control_in_scope" in p for p in bad) and any("mission_control_warn_mb" in p for p in bad)
     local = "http://127.0.0.1:9/api/mission-control/integrations/teams/T-1/workflows/W/trigger"
-    assert S.mission_control_problems(mc_cfg(mission_control_url=local, mission_control_convert_url=local)) == []
+    assert S.mission_control_problems(mc_cfg(mission_control_url=local)) == []
     assert all("SECRET" not in p for p in bad)
 
 
@@ -422,10 +421,8 @@ def test_skipping_a_case_already_sent_skips_its_whole_bundle():
 # ---------------------------------------------------------------------------------------------- whole runs
 
 class Trigger(http.server.BaseHTTPRequestHandler):
-    """Mission Control: the review workflow (W-9) and the conversion workflow (W-C), and the runs read back."""
-    got = []                                          # (bundle, Authorization header) per accepted review send
-    converted = []                                    # the single-file object of each conversion started
-    fail_docs = set()                                 # documentIds whose conversion run ends Failed
+    """Mission Control: the merged workflow (W-9, it converts the files itself), and the runs read back."""
+    got = []                                          # (bundle, Authorization header) per accepted send
     refuse = 0                                        # how many POSTs to refuse with 401 first
 
     def do_POST(self):
@@ -435,30 +432,14 @@ class Trigger(http.server.BaseHTTPRequestHandler):
             self.send_response(401)
             self.end_headers()
             return
-        if "/W-C/" in self.path:
-            Trigger.converted.append(json.loads(body["triggerInput"]))
-            run_id = f"CONV-{len(Trigger.converted)}"
-        else:
-            Trigger.got.append((json.loads(body["triggerInput"]), self.headers.get("Authorization")))
-            run_id = f"RUN-{len(Trigger.got)}"
+        Trigger.got.append((json.loads(body["triggerInput"]), self.headers.get("Authorization")))
+        run_id = f"RUN-{len(Trigger.got)}"
         self.send_response(202)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(json.dumps({"runId": run_id, "status": "Pending"}).encode())
 
     def do_GET(self):                                 # runs read back: the run as its trace file wraps it
-        run_id = self.path.rsplit("/", 1)[1]
-        if run_id.startswith("CONV-"):
-            doc = Trigger.converted[int(run_id[5:]) - 1]
-            did = doc["documentId"]
-            text = (f"=== DOCUMENT {did} ===\ninstructionId: {doc['instructionId']}\nfileName: {doc['fileName']}\n"
-                    f"conversion: converted text of {did}\n=== END DOCUMENT {did} ===")
-            run = {"id": run_id, "status": "Failed" if did in Trigger.fail_docs else "Completed",
-                   "variables": [{"key": "convertedDocument", "value": text}]}
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(json.dumps(run).encode())
-            return
         Trigger.reads.append((self.path, self.headers.get("Authorization")))
         status = Trigger.run_status.pop(0) if Trigger.run_status else "Completed"
         review = {"instructions": [{"caseId": "C1", "status": "Fail", "findings": []}]}
@@ -514,8 +495,8 @@ def whole_run(base, monkeypatch, capsys, mode, cases, extra=None, argv_extra=(),
         return done.returncode
     monkeypatch.setattr(R, "run_mission_send", mission_send)
     if send_too:                                      # menu 1 "send too": tokens given up front, the send's text into capsys
-        monkeypatch.setattr(R, "ask_send_too", lambda cfg, plan, **k: ({"v": "TOKEN-X", "refresh": ""}, 1)
-                            if plan.get("mode") == "full" else (None, 0))
+        monkeypatch.setattr(R, "ask_send_too", lambda cfg, plan, **k: {"v": "TOKEN-X", "refresh": ""}
+                            if plan.get("mode") == "full" else None)
         run = subprocess.run
         def call(cmd, env=None, **k):
             done = run(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
@@ -540,11 +521,10 @@ def whole_run(base, monkeypatch, capsys, mode, cases, extra=None, argv_extra=(),
 @pytest.fixture
 def trigger():
     Trigger.got, Trigger.refuse, Trigger.reads, Trigger.run_status = [], 0, [], []
-    Trigger.converted, Trigger.fail_docs = [], set()
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Trigger)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     teams = f"http://127.0.0.1:{server.server_address[1]}/api/mission-control/integrations/teams/T-1/workflows/"
-    yield {"mission_control_url": teams + "W-9/trigger", "mission_control_convert_url": teams + "W-C/trigger"}
+    yield {"mission_control_url": teams + "W-9/trigger"}
     server.shutdown()
 
 
@@ -558,7 +538,7 @@ def test_a_full_run_prepares_the_bundles_and_menu_5_sends_them(base, monkeypatch
     code, out, rows, runtime, cases_root = whole_run(base, monkeypatch, capsys, "full", cases, extra,
                                                      ["--scope", "all"])
     assert code == 0, out
-    assert Trigger.got == [] and Trigger.converted == []                     # a full run never sends
+    assert Trigger.got == []                                                # a full run never sends
     run_out = next((runtime / MC.OUTBOX).iterdir())
     saved = list((run_out / MC.BUNDLES).glob("*.json"))
     assert [p.stem for p in saved] == [f"{run_out.name}-c1-change-of-address"]
@@ -573,8 +553,8 @@ def test_a_full_run_prepares_the_bundles_and_menu_5_sends_them(base, monkeypatch
     assert rows[hexid(5)]["outcome"] == "not for Mission Control (Sub Worktype not in scope)"
     assert rows[hexid(2)]["outcome"] == "excluded automatically"
 
-    # Menu 5: the token is refused first (at the first conversion) -> stopped, nothing logged as sent; the next
-    # menu 5 resumes: each document converted ONCE, its text embedded per instruction, no file content in the review.
+    # Menu 5: the token is refused first -> stopped, nothing logged as sent; the next menu 5 sends the bundle as it
+    # was prepared: its files in documents[] (the merged workflow converts them), no markdown of ours.
     monkeypatch.setenv("MC_TOKEN", "TOKEN-X")
     Trigger.refuse = 1
     code, out, *_ = whole_run(base, monkeypatch, capsys, "s3", cases, extra)
@@ -582,18 +562,12 @@ def test_a_full_run_prepares_the_bundles_and_menu_5_sends_them(base, monkeypatch
     code, out, *_ = whole_run(base, monkeypatch, capsys, "s3", cases, extra)
     assert code == 0, out
     assert [(b["groupId"], auth) for b, auth in Trigger.got] == [(saved[0].stem, "Bearer TOKEN-X")]
-    converted = [c["documentId"] for c in Trigger.converted]
-    assert sorted(converted) == sorted({d["documentId"] for d in bundle["documents"]})   # each unique document once
-    assert set(Trigger.converted[0]) == set(MC.CONVERT_KEYS) and Trigger.converted[0]["contentBase64"]
-    review = Trigger.got[0][0]
-    assert review["documents"] == [] and "contentBase64" not in json.dumps(review)
-    for inst in review["instructions"]:
-        doc = next(d for d in inst["documents"] if d["documentId"] == "DOC-SHARED")
-        assert doc["markdown"].startswith("=== DOCUMENT DOC-SHARED ===")
-        assert f"instructionId: {inst['instructionId']}" in doc["markdown"] and "converted text of" in doc["markdown"]
-    assert "CHECK FAILURE" not in out and "WARNING - one or more" not in out
-    conv_log = list(csv.DictReader(io.StringIO((run_out / MC.CONVERSION_LOG).read_text("utf-8"))))
-    assert {r["status"] for r in conv_log} == {"started", "Completed"} and "converted text" not in str(conv_log)
+    sent = Trigger.got[0][0]
+    assert sent["documents"] == bundle["documents"] and "markdown" not in json.dumps(sent)
+    assert all(list(d) == list(MC.B.DOCUMENT_FIELDS) for d in sent["documents"])
+    run_log = list(csv.DictReader(io.StringIO((run_out / MC.RUN_LOG).read_text("utf-8"))))
+    assert [(r["groupId"], r["runId"], r["status"]) for r in run_log] == [(saved[0].stem, "RUN-1", "Completed")]
+    assert run_log[0]["documents"] == str(len(bundle["documents"]))
     log = list(csv.DictReader(io.StringIO((run_out / MC.SENT_LOG).read_text("utf-8"))))
     assert [(r["groupId"], r["httpStatus"]) for r in log] == [(saved[0].stem, "401/403"), (saved[0].stem, "202")]
     assert log[1]["runId"] == "RUN-1"
@@ -611,26 +585,20 @@ def test_menu_5_reads_the_results_back_and_offers_a_bundle_that_failed_in_missio
                                                      ["--scope", "all"])
     assert code == 0, out
     monkeypatch.setenv("MC_TOKEN", "TOKEN-X")
-    Trigger.run_status = ["Failed"]
-    Trigger.fail_docs = {"DOC-SHARED"}                                     # its conversion fails: the local note
+    Trigger.run_status = ["Failed"]                                         # not out of memory: never sent again by itself
     code, out, *_ = whole_run(base, monkeypatch, capsys, "s3", cases, extra)
     assert code == 0, out
     assert [p for p, _ in Trigger.reads] == ["/api/mission-control/teams/T-1/workflow-runs/RUN-1"]
+    assert len(Trigger.got) == 1
     assert Trigger.reads[0][1] == "Bearer TOKEN-X" and "TOKEN-X" not in out
     assert "FAILED in Mission Control - agent crashed" in out and "has: run, toolCalls" not in out   # no debugging noise
     code, out, *_ = whole_run(base, monkeypatch, capsys, "s3", cases, extra)   # offered again, re-sent, reviewed
     assert code == 0, out
     assert "failed in MC" in out and "1 to send" in out and "reviewed: Fail 1" in out and len(Trigger.got) == 2
     assert Trigger.reads[-1][0].endswith("/RUN-2")
-    assert [c["documentId"] for c in Trigger.converted].count("DOC-SHARED") == 2   # a failure is tried again
-    for inst in Trigger.got[1][0]["instructions"]:
-        doc = next(d for d in inst["documents"] if d["documentId"] == "DOC-SHARED")
-        assert MC.FAILED_TEXT in doc["markdown"] and f"instructionId: {inst['instructionId']}" in doc["markdown"]
-    assert "CHECK FAILURE" in out and "DOC-SHARED could not be converted" in out
     run_out = next((runtime / MC.OUTBOX).iterdir())
     result = json.loads(next((run_out / MC.RESULTS).glob("*.json")).read_text("utf-8"))
-    assert result["runId"] == "RUN-2" and result["fileWarning"] == MC.FILE_WARNING
-    assert result["conversionFailures"] == ["DOC-SHARED"] and result["review"]["instructions"][0]["status"] == "Fail"
+    assert result["runId"] == "RUN-2" and result["review"]["instructions"][0]["status"] == "Fail"
     book = cases_root / f"Mission Control results {run_out.name}.xlsx"
     assert book.exists() and b"Fail" in zipfile.ZipFile(book).read("xl/sharedStrings.xml")
     code, out, *_ = whole_run(base, monkeypatch, capsys, "s3", cases, extra)   # all done: nothing sent or read
@@ -667,8 +635,31 @@ def test_the_menu_shows_your_system_names_and_exits_cleanly(base, monkeypatch, c
     assert R.main([]) == 0
     out = capsys.readouterr().out
     assert "1  Full run - Studio Test + Register Test, then the Mission Control bundles" in out
-    assert "5  Mission Control - send the bundles a full run prepared" in out
+    assert "5  Mission Control - send the bundles a full run prepared" in out and "8  Clean everything" in out
     assert "2  Studio Test only" in out and "Copilot" not in out and "Azure" not in out and "Please type a number" in out
+
+def test_clean_everything_deletes_only_the_tools_output_after_you_type_clean(base, monkeypatch, capsys):
+    R = TP.load("run_pipeline", "orchestrator/run_pipeline.py")
+    monkeypatch.setattr(R.sender, "context", lambda cfg: None)
+    rt, cases = base / "runtime", base / "cases"
+    for d in ("pipeline/runs/x", "mission-control/r/bundles", "already_done_log", "logs/captures", "state",
+              "profile-systems"):
+        (rt / d).mkdir(parents=True)
+    case = cases / f"{hexid(1)} - AB100000"
+    for d in (case, cases / ".work" / "y", cases / "_Document maps", cases / "My own notes"):
+        d.mkdir(parents=True)
+    (case / "D1_form.pdf").write_bytes(b"%PDF")
+    for f in ("Already sent log.xlsx", "Mission Control results 20261203-0900-ab12.xlsx", "Budget.xlsx"):
+        (cases / f).write_bytes(b"x")
+    cfg = types.SimpleNamespace(runtime_root=str(rt), cases_root=str(cases))
+    assert R.clean_everything(cfg, ask=lambda p: "") == 0 and case.is_dir()       # Enter = cancel, nothing deleted
+    shown = capsys.readouterr().out
+    assert "1 case folder(s)" in shown and "RUNTIME_ROOT\\mission-control" in shown and "Cancelled" in shown
+    assert R.clean_everything(cfg, ask=lambda p: "clean") == 0
+    assert sorted(p.name for p in rt.iterdir()) == ["profile-systems", "state"]   # the Edge profile and state stay
+    assert sorted(p.name for p in cases.iterdir()) == ["Budget.xlsx", "My own notes"]
+    assert R.clean_everything(cfg, ask=lambda p: pytest.fail("not asked")) == 0   # nothing left: no question
+
 
 def test_an_expired_token_is_renewed_with_the_refresh_token_and_shown_when_pasted(monkeypatch, capsys):
     import base64 as b64
@@ -718,11 +709,11 @@ def test_the_refresh_is_tested_when_the_tokens_are_given_and_picks_the_route(mon
     assert MC.sign_in(mc_cfg(), ask=lambda p: "") is None                  # no token: nothing sent
     RP = TP.load("run_pipeline", "orchestrator/run_pipeline.py")
     plan = {"mode": "full", "reviewer": "mission_control"}
-    assert RP.ask_send_too(mc_cfg(), plan, ask=lambda p, d="": "n") == (None, 0)
+    assert RP.ask_send_too(mc_cfg(), plan, ask=lambda p, d="": "n") is None
     answers = iter(["ACCESS", ""])
-    tok, width = RP.ask_send_too(mc_cfg(), plan, ask=lambda p, d="": "", ask_secret=lambda p: next(answers))
-    assert tok == {"v": "ACCESS", "refresh": ""} and width == 4                # Enter = mission_control_parallel
-    assert RP.ask_send_too(mc_cfg(), {**plan, "mode": "s12"}, ask=lambda p, d="": pytest.fail("not asked")) == (None, 0)
+    tok = RP.ask_send_too(mc_cfg(), plan, ask=lambda p, d="": "", ask_secret=lambda p: next(answers))
+    assert tok == {"v": "ACCESS", "refresh": ""}
+    assert RP.ask_send_too(mc_cfg(), {**plan, "mode": "s12"}, ask=lambda p, d="": pytest.fail("not asked")) is None
 
 
 def test_menu_1_can_send_everything_at_the_end_with_the_tokens_given_up_front(base, monkeypatch, capsys, trigger):

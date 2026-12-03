@@ -8,7 +8,7 @@ User is a medium beginner: plain language, minimal jargon. Push each finished ch
 The daily statics review as ONE pipeline of three parts running at the same time: **System 1** (Part 1) downloads
 each case's documents + Audit Trail (UI, one tab, systems Edge on port 9223), **System 2** (Part 2) fetches every
 account's snapshot in bulk (requests with the systems Edge's cookies), **Mission Control** (Part 3) packs the complete
-cases into bundles, converts each document, sends each review and reads the results back. A coordinator hands each case
+cases into bundles, sends each (files inside; the merged workflow converts them) one run at a time and reads the results back. A coordinator hands each case
 over the moment it is complete.
 
 **2026-12-01 (user): Mission Control is the ONLY reviewer.** The Copilot sender, the Azure reviewer, the case-timing
@@ -18,7 +18,7 @@ them; a stash `azure-reviewer-wip` is parked). The shared core moved from `3_cop
 `sender_config.json` with Copilot/Azure keys still loads; save drops them.
 
 - **Menu** (`orchestrator/run_pipeline.py`, `Run.cmd`): 1 full / 2 System 1 / 3 System 2 / 4 System 1+2 / 5 Mission
-  Control send / 6 setup / 7 check (`P.MODES`: `full`=123, `s1`, `s2`, `s12`, `s3`). Systems 1+2 always in parallel.
+  Control send / 6 setup / 7 check / 8 clean everything (`clean_everything`: tool output only, after typing CLEAN) (`P.MODES`: `full`=123, `s1`, `s2`, `s12`, `s3`). Systems 1+2 always in parallel.
   Menu 5 runs inside the menu's own Python (`MC.main(["send"])`).
 - **Input** = the BAM Report `.xlsx` only (`shared/bam_report.py`): first sheet, headers in row 5, columns by header
   NAME; needed RequestId, Client Account Number, Process Status, Sub Worktype. Voided/invalid/duplicate rows =
@@ -32,11 +32,16 @@ them; a stash `azure-reviewer-wip` is parked). The shared core moved from `3_cop
   Worktype (`bundles.py`, allow-list `mission_control_in_scope`, whole bundle held if any instruction not ready, only
   the bundle's own accounts' snapshots). Menu 1 prepares (per case, cached per Document ID) and, if the user says so
   at the start, **sends at the end** (`ask_send_too` -> `send --run <run> --all`). Menu 5 lists a run's unsent bundles
-  biggest first, `pick`, `ask_width`, then per bundle: each unique document through the CONVERSION workflow
-  (`convert_one`, parallel under one global cap `mission_control_convert_parallel`), text embedded per instruction,
-  review POSTed, results read WHILE sending (`collect(..., sending=)`, `mission_control_read_parallel`), saved +
-  `CASES_ROOT\Mission Control results <run>.xlsx`. Timeout = uncertain, never auto-resent; `sent_log.csv` /
-  `conversion_log.csv` let a stopped run resume. `bundle_index.json` per run = summaries so listing never opens the
+  biggest first, `pick`, then **one run at a time** (2026-12-03, `send_bundles` / `finish`): the bundle POSTed as
+  prepared to the MERGED "with conversion" workflow (`mission_control_url`; no conversion workflow, no markdown),
+  read until Completed/Failed/Cancelled up to 45 min (`RUN_WAIT`; over = `NOT_FINISHED` label, never resent),
+  `OutOfMemoryException` = resent once after 60 s, other failures logged and next; earlier runs still going are waited
+  for first. Failed-in-MC bundles re-offered in menu 5's list only (never `--all`). `run_log.csv` one line per run
+  (version, status, seconds, documents, MB before base64, CONVERSION FAILED / blank-page counts). Prepare side:
+  images -> A4-max PDF pages (`images_to_pdf`, 2480 px, JPEG 85), PDFs > 10 pages split (`split_long_pdf`),
+  `bundles.run_documents` = exactly 7 fields ("unknown" when empty) + drop same bytes + same instructionId. Saved +
+  `CASES_ROOT\Mission Control results <run>.xlsx`. Timeout = uncertain, never auto-resent; `sent_log.csv` lets a
+  stopped run resume. `bundle_index.json` per run = summaries so listing never opens the
   big bundle files; sizes come from the file size (2026-12-01 VDI MemoryError: never `B.body()` just to measure, never
   hold many big bundles in parallel). CSV logs kept open per menu 5 (`append_row`, `close_files`).
 - **Tokens** (user, 2026-12-01): `mission_control_tokens.txt` beside `sender_config.json` (git-ignored, VDI only;
@@ -76,8 +81,8 @@ of System 1/2 lives only in the git-ignored config (pasted once in setup) - neve
 | `shared/bam_report.py`, `run_scope.py`, `done_log.py`, `document_map.py`, `relationship_map.py`, `xlsx_writer.py` | BAM Report, run choices, already-done log, maps, the small xlsx writer. |
 | `tests/` | `test_core.py`, `test_pipeline.py`, `test_account_details.py`, `test_customer_summary.py`, `test_document_map.py`, `test_daily_update.py`, `test_mission_control.py`, `test_code_checks.py`. |
 
-Tests: `set SENDER_TEST_ROOT=<folder>` then `<python> -B -m pytest -p no:cacheprovider tests` (147 pass, 67 skipped
-without requests/bs4/jsdom).
+Tests: `set SENDER_TEST_ROOT=<folder>` then `<python> -B -m pytest -p no:cacheprovider tests` (152 pass, 67 skipped
+without requests/bs4/jsdom; pypdf tests skip without pypdf).
 
 ## Pipeline rules that must not break
 
@@ -125,8 +130,8 @@ without requests/bs4/jsdom).
 ## Status
 
 - Git repo on `main`. Locally verified only (fakes + real processes); real System 1/2 pages, the DevTools cookie read
-  and real Mission Control endpoints are *Proposed* until the user runs them on the VDI. Speed settings (4 bundles /
-  6 conversions / 8 reads) are guesses; lower them on HTTP 429.
+  and real Mission Control endpoints are *Proposed* until the user runs them on the VDI (the merged workflow's run
+  field for its version is a guess: `workflowVersion` / `version` / `workflow.version`).
 - Best Edge/VDI/S: knowledge: the workspace's `VDI and S Drive Knowledge\` folder.
 
 ## Working rules for this project

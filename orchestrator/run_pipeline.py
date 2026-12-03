@@ -5,7 +5,7 @@
                          prepared - and sent too if you say so at the start (tokens read then, from the token file)
          2 System 1 only (documents)        3 System 2 only (snapshots)        4 System 1 + System 2 (no review)
          5 Mission Control - send the bundles a full run prepared (no BAM Report question)
-         6 Setup         7 Check
+         6 Setup         7 Check         8 Clean everything (a fresh start: asks you to type CLEAN first)
   (System 1 / System 2 show the names you gave them in setup.)
 
   Every run:
@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -59,7 +60,8 @@ MENU = [("full", "Full run - {s1} + {s2}, then the Mission Control bundles"),
         ("s12", "{s1} + {s2} - documents and snapshots, no review"),
         ("s3", "Mission Control - send the bundles a full run prepared"),
         ("setup", "Setup - names, pages, folders, Mission Control"),
-        ("check", "Check - test the settings (nothing is sent)")]
+        ("check", "Check - test the settings (nothing is sent)"),
+        ("clean", "Clean everything - delete all bundles, case folders, logs and results (asks first)")]
 
 
 def names_of(cfg) -> dict:
@@ -334,34 +336,32 @@ def run_mission_send() -> int:
 def ask_send_too(cfg, plan: dict, ask=ask_line, ask_secret=None, early=None):
     """Menu 1 with Mission Control (user, 2026-12-01): send the bundles at the end of this same run?  If yes, BOTH tokens
     are asked now, before any retrieval, and the refresh is tested at once (which route renews the token).
-    -> (tokens or None, bundles at once)."""
+    -> the tokens, or None (prepare only).  The bundles then go one run at a time."""
     if plan.get("mode") != "full" or not cfg.mission_control_url:
-        return None, 0
+        return None
     sys.path.insert(0, str(MISSION_SCRIPT.parent))
     import mission_control as MC                    # noqa: E402  (its imports are already on the path)
     if ask is ask_line and not MC.keyboard():       # no keyboard (scripted run): prepare only, as before
-        return None, 0
+        return None
     answer = ask("\nSend the bundles to Mission Control at the end of this run too? Enter = yes, n = prepare only "
                  "(send later with menu 5): ", "n").lower()
     if answer in ("n", "no"):
-        return None, 0
+        return None
     print("Mission Control sign-in - now, so everything can be sent when the bundles are ready:")
     tok = MC.finish_sign_in(early, cfg, ask_secret or MC.shown_input)   # the token file's, tested in the background
     if tok is None:
         print("  No token - this run only prepares the bundles (send them later with menu 5).")
-        return None, 0
-    width = MC.ask_width(max(1, int(cfg.mission_control_parallel)), 999, lambda p: ask(p, ""))
-    return tok, width
+    return tok
 
 
-def run_mission_send_all(paths: P.Paths, tok: dict, width: int) -> int:
+def run_mission_send_all(paths: P.Paths, tok: dict) -> int:
     """The end of menu 1 'send too': every bundle of this run, no questions.  The tokens go to that process only
     (its environment, never a file); with the AUTOMATIC route it renews them itself."""
     env = dict(os.environ) if tok.get("file") else \
         {**os.environ, "MC_TOKEN": tok.get("v", ""), "MC_REFRESH_TOKEN": tok.get("refresh", "")}   # file: read there
     print("\nSending this run's bundles to Mission Control ...\n", flush=True)
     return subprocess.call([sys.executable, "-B", "-E", "-s", str(MISSION_SCRIPT), "send", "--run", paths.run.name,
-                            "--all", "--width", str(width)], env=env)
+                            "--all"], env=env)
 
 
 def run_sender(paths: P.Paths, detail, script: Path) -> int:
@@ -439,7 +439,7 @@ def run_mode(cfg, mode: str, args) -> int:
     if not any(c["needs"] in ("download", "send") for c in plan["cases"]):
         print("\nNothing to do in this run.")
         return finish(paths, plan, control, 0, cfg=cfg, log=log)
-    tok, width = ask_send_too(cfg, plan, early=early)
+    tok = ask_send_too(cfg, plan, early=early)
     if tok is not None:
         plan["mc_send_after"] = True                # the Mission Control console says so on its banner
         P.write_json(paths.plan, plan)
@@ -491,7 +491,7 @@ def run_mode(cfg, mode: str, args) -> int:
         sweep_pointer(cfg, procs, control)
     if tok is not None:
         if code == 0 and control.feed_closed() and not control.stopped():
-            run_mission_send_all(paths, tok, width)
+            run_mission_send_all(paths, tok)
         else:
             print("\nMission Control: nothing sent (the run did not finish) - send the bundles with menu 5.")
     return finish(paths, plan, control, code, edge_offset, cfg=cfg, log=log)
@@ -536,6 +536,67 @@ def check(cfg) -> None:
     subprocess.call([sys.executable, "-B", "-E", "-s", str(MISSION_SCRIPT), "check"])
 
 
+# Menu 8 (user, 2026-12-03): a fresh start.  The tool's own output only: never the settings, the token file, the BAM
+# Reports folder, the systems Edge profile or the installed tools.
+CLEAN_RUNTIME = ("pipeline", "mission-control", "already_done_log", "logs", "reports", "tmp")   # in RUNTIME_ROOT
+CLEAN_CASES_FILES = (DL.XLSX_NAME[:-len(".xlsx")], "Mission Control results ")    # .xlsx in CASES_ROOT starting so
+
+
+def clean_targets(cfg) -> list:
+    """What 'Clean everything' deletes, as (label for the screen, path): only what exists."""
+    rt, cases = Path(cfg.runtime_root), Path(cfg.cases_root)
+    found = [(f"RUNTIME_ROOT\\{n}", rt / n) for n in CLEAN_RUNTIME]
+    found += [(f"CASES_ROOT\\{n}", cases / n) for n in (P.WORK_DIR, P.DOCUMENT_MAPS_DIR)]
+    try:
+        entries = sorted(cases.iterdir())
+    except OSError:
+        entries = []
+    for e in entries:                                   # case folders are '<32-hex instruction ID> - <account>'
+        iid, dash, _ = e.name.partition(" - ")
+        if (dash and P.ID_RE.match(iid) and e.is_dir()) or (
+                e.suffix.lower() == ".xlsx" and e.name.startswith(CLEAN_CASES_FILES) and e.is_file()):
+            found.append((f"CASES_ROOT\\{e.name}", e))
+    return [(label, p) for label, p in found if p.exists()]
+
+
+def clean_everything(cfg, ask=ask_line) -> int:
+    """Lists what will go, deletes it only when you type CLEAN (S: has no Recycle Bin), then says what is left."""
+    sender.context(cfg)                             # validates the folders + arms the write guard (approved storage only)
+    targets = clean_targets(cfg)
+    if not targets:
+        print("\nNothing to clean - no bundles, case folders, logs or results were found.")
+        return 0
+    is_case = lambda p: p.parent == Path(cfg.cases_root) and P.ID_RE.match(p.name.partition(" - ")[0])
+    print("\nCLEAN EVERYTHING - these will be DELETED for good (the S: drive has no Recycle Bin):")
+    for label, path in targets:
+        if not is_case(path):
+            print(f"  {label}")
+    cases = sum(1 for _, path in targets if is_case(path))
+    if cases:
+        print(f"  CASES_ROOT: {cases} case folder(s) ('<instruction ID> - <account>')")
+    print("Kept: your settings, the token file, the BAM Reports folder, the systems Edge profile and the tools.")
+    if ask("Type CLEAN to delete them all, or press Enter to cancel: ").strip().upper() != "CLEAN":
+        print("Cancelled - nothing was deleted.")
+        return 0
+    left = []
+    for label, path in targets:
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        if path.exists():
+            left.append(label)
+    if left:
+        print(f"Cleaned, except {len(left)} item(s) still in use (close Excel or other windows, then clean again):\n  "
+              + "\n  ".join(left))
+        return 1
+    print(f"Cleaned: {len(targets)} item(s) deleted. The next run starts fresh.")
+    return 0
+
+
 def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -566,6 +627,9 @@ def main(argv=None) -> int:
                 continue
             if choice == "check":
                 check(sender.load_config())
+                continue
+            if choice == "clean":
+                clean_everything(sender.load_config())
                 continue
             mode = choice
         return run_mode(sender.load_config(), mode, args)

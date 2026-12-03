@@ -14,13 +14,15 @@ workflow expects them (agreed with the user 2026-11-30; stdlib + the optional py
 
 Prepared files are cached per Document ID in <run>\\prepared\\ (mission_control.py fills it while cases still arrive),
 so a document shared by several instructions is prepared once and sent once per instruction (same documentId,
-each copy with its own instructionId).
+each copy with its own instructionId: the merged workflow's Interpreter only reads documents whose instructionId
+matches its instruction).  Only exact duplicates are dropped: same bytes AND same instructionId (run_documents).
 """
 from __future__ import annotations
 
 import base64
 import binascii
 import datetime
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -35,7 +37,8 @@ ORIGIN_LABELS = {DM.ORIGIN_CUSTOMER: "customer_likely", DM.ORIGIN_PROCESSOR: "pr
 GROUPING_RULES = ["same_client_id", "same_sub_worktype"]
 REQUIRED = ("groupId", "clientId", "subWorktype", "groupingRules", "reviewDate", "documentMap", "groupMap",
             "instructions", "documents", "registerSnapshots", "registerSupportingEvidence")
-PACKER_ONLY = ("preparationNote", "fileIssue")             # kept out of what is sent
+DOCUMENT_FIELDS = ("documentId", "instructionId", "fileName", "fileType", "uploadedAt", "mapOriginLabel",
+                   "contentBase64")                         # each documents[] entry: exactly these, never missing
 MAP_DROPPED = ("bam_report", "files_in_case_folder", "case_folder", "folder_location", "documents_table_file")
 AUDIT_FAILED = "AUDIT TRAIL SUPPLIED AS DOCUMENT {did} (text extraction failed)"
 
@@ -138,7 +141,7 @@ def _document_entries(inst: dict, folder: Path, prepared: Path, issues: list) ->
             if e.get("fileIssue"):
                 issues.append({"documentId": e["documentId"], "instructionId": iid, "fileName": e["fileName"],
                                "issue": e["fileIssue"]})
-            entries.append({k: v for k, v in e.items() if k not in PACKER_ONLY})
+            entries.append(e)
     return meta, entries
 
 
@@ -167,8 +170,7 @@ def build(run: str, key: tuple, iids: list, doc_map: dict, rel_map: dict, cases_
             history = AUDIT_FAILED.format(did=did) if audit_file else "NO AUDIT TRAIL FILE IN THE CASE FOLDER"
             if audit_file:
                 import ccla_prepare_documents as CP
-                for e in CP.prepare_file(str(folder / audit_file), did, iid, "", "unknown"):
-                    documents.append({k: v for k, v in e.items() if k not in PACKER_ONLY})
+                documents.extend(CP.prepare_file(str(folder / audit_file), did, iid, "", "unknown"))
                 notes.append(f"{iid}: Audit Trail text could not be read - sent as document {did}")
             else:
                 notes.append(f"{iid}: no Audit Trail file")
@@ -189,9 +191,24 @@ def build(run: str, key: tuple, iids: list, doc_map: dict, rel_map: dict, cases_
         "groupId": group_id(run, client, sub), "clientId": client, "subWorktype": sub,
         "groupingRules": list(GROUPING_RULES), "reviewDate": (doc_map.get("run_details") or {}).get("day", ""),
         "documentMap": document_map_slice(doc_map, iids, issues), "groupMap": group_map_slice(doc_map, rel_map, iids),
-        "instructions": instructions, "documents": documents, "registerSnapshots": list(snapshots.values()),
-        "registerSupportingEvidence": [],
+        "instructions": instructions, "documents": run_documents(documents),
+        "registerSnapshots": list(snapshots.values()), "registerSupportingEvidence": [],
     }, notes
+
+
+def run_documents(entries: list) -> list:
+    """The top-level documents as the merged workflow takes them: exactly DOCUMENT_FIELDS, none missing or empty
+    ('unknown' instead: a missing one shows as literal {{doc.…}} text in the file's header; only an unreadable
+    file's contentBase64 stays ''), and an exact duplicate - same bytes AND same instructionId - sent once."""
+    out, seen = [], set()
+    for e in entries:
+        e = {k: e.get(k) or ("" if k == "contentBase64" else "unknown") for k in DOCUMENT_FIELDS}
+        key = (e["instructionId"], hashlib.sha256(e["contentBase64"].encode("ascii")).hexdigest())  # same base64 = same bytes
+        if e["contentBase64"] and key in seen:
+            continue
+        seen.add(key)
+        out.append(e)
+    return out
 
 
 def document_map_slice(doc_map: dict, iids: list, issues: list) -> dict:

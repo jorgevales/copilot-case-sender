@@ -3,16 +3,16 @@ CCLA Static Oversight - prepare case files for the review bundle.
 
 Turns each file into one or more entries for the bundle's top-level "documents" list:
   {documentId, instructionId, fileName, fileType, uploadedAt, mapOriginLabel, contentBase64}
-plus two keys for the packer only (mission_control.py takes them out before sending):
+plus two keys for the packer only (bundles.run_documents takes them out before sending):
   preparationNote   what was done to the file (e.g. image wrapped in PDF)
   fileIssue         why the file may not be readable (locked, damaged, empty, unsupported) - the packer lists these
                     for the agents in documentMap.fileIssues.  A file with an issue is STILL sent (as it is), so
                     Mission Control reports it as an unreadable file and the rest of the bundle goes on.
 
-What it does, per file type:
+What it does, per file type (the merged workflow takes ONLY the ROUTED_TYPES below - it has no image route):
   PDF                         -> sent as is (application/pdf); checked for a PDF header and a password
-  JPG, PNG, TIFF, GIF, BMP    -> wrapped in a PDF (one page per image frame), sent as application/pdf
-                                 (without Pillow: sent as the image itself, which Mission Control also accepts)
+  JPG, PNG, TIFF, GIF, BMP    -> wrapped in a PDF (one page per image frame, each at most A4-sized: see images_to_pdf),
+                                 sent as application/pdf (without Pillow: sent as the image, flagged CONVERSION FAILED)
   XLSX, DOCX                  -> sent as is; a password-protected or damaged file is flagged
   CSV, HTML, TXT, JSON        -> sent as is with the exact type Mission Control routes on
   XLS, ODS                    -> converted to XLSX with LibreOffice (if installed)
@@ -22,6 +22,7 @@ What it does, per file type:
   MSG (Outlook e-mail)        -> same as EML if the extract_msg package is installed
   Anything else, or a conversion that fails -> sent with its own type; the workflow marks it
                                  CONVERSION FAILED and the final file warns the UK reviewer.
+  Any PDF over 10 pages (pypdf) -> split into parts of up to 10 pages, one entry each (see split_long_pdf).
 
 Bulk: prepare_many() prepares many files at once in parallel workers; one broken file never stops the others.
 Temporary files (LibreOffice, .msg) go under TEMP_DIR (set by the caller to a folder under RUNTIME_ROOT), never the
@@ -29,7 +30,7 @@ system drive.  Uses only the Python standard library plus Pillow (images) and py
 Nothing is uploaded anywhere.
 Test from the command line:  python ccla_prepare_documents.py <file> [<file> ...]
 """
-import base64, concurrent.futures, io, json, mimetypes, os, shutil, subprocess, sys, tempfile, zipfile
+import base64, concurrent.futures, io, json, logging, mimetypes, os, shutil, subprocess, sys, tempfile, zipfile
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
@@ -51,6 +52,11 @@ LIBREOFFICE_TARGET = {".xls": "xlsx", ".ods": "xlsx", ".doc": "docx", ".rtf": "d
 OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # a password-protected .docx/.xlsx is stored in this (old Office) container
 TEMP_DIR = None                           # the caller sets a folder under RUNTIME_ROOT (no writes on the system drive)
 WORKERS = 8
+MAX_SIDE = 2480                           # px: a longer image side is scaled down to this (A4 long side at ~212 dpi)
+A4_LONG_INCHES = 11.69
+A4_LONG_PT = 842                          # the vision step rejects bigger pages (run c445b681: a 55x41-inch page)
+PAGES_PER_PART = 10                       # longer PDFs are split: scanned pages take a lot of memory in Mission Control
+logging.getLogger("pypdf").setLevel(logging.ERROR)   # a damaged PDF is flagged in fileIssue, not as console noise
 
 
 def _entry(document_id, instruction_id, file_name, file_type, uploaded_at, origin, data, note="", issue=""):
@@ -93,19 +99,63 @@ def office_problem(data):
 
 
 def images_to_pdf(data):
-    """Wrap an image (every frame of a multi-page TIFF/GIF) in a PDF, one page per frame."""
+    """Wrap an image (every frame of a multi-page TIFF/GIF) in a PDF, one page per frame, no page bigger than A4:
+    a side over MAX_SIDE px is scaled down (proportions kept, LANCZOS), each page RGB or L stored as JPEG quality 85,
+    resolution = max(longest side px / 11.69, 150) - the longest side of all pages, so every page fits."""
     from PIL import Image, ImageSequence
     img = Image.open(io.BytesIO(data))
     pages = []
     for frame in ImageSequence.Iterator(img):
-        f = frame.convert("RGBA") if frame.mode in ("P", "LA", "RGBA") else frame.convert("RGB")
-        if f.mode == "RGBA":  # flatten transparency onto white
+        if frame.mode in ("P", "PA", "LA", "RGBA"):  # flatten transparency onto white
+            f = frame.convert("RGBA")
             bg = Image.new("RGB", f.size, "white"); bg.paste(f, mask=f.split()[3]); f = bg
-        pages.append(f.copy())
+        else:
+            f = frame.convert("L" if frame.mode in ("1", "L") else "RGB")   # a copy: the frames share one image
+        if max(f.size) > MAX_SIDE:
+            scale = MAX_SIDE / max(f.size)
+            f = f.resize((max(1, round(f.width * scale)), max(1, round(f.height * scale))), Image.Resampling.LANCZOS)
+        pages.append(f)
+    longest = max(max(p.size) for p in pages)
     out = io.BytesIO()
-    dpi = img.info.get("dpi", (200, 200))[0] or 200
-    pages[0].save(out, "PDF", save_all=True, append_images=pages[1:], resolution=float(dpi), quality=95)
+    pages[0].save(out, "PDF", save_all=True, append_images=pages[1:], quality=85,
+                  resolution=max(longest / A4_LONG_INCHES, 150.0))
     return out.getvalue()
+
+
+def oversized_pages(pdf):
+    """How many pages have a MediaBox longest side over A4 (842 pt); 0 when pypdf is not installed."""
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        return 0
+    return sum(max(float(p.mediabox.width), float(p.mediabox.height)) > A4_LONG_PT
+               for p in PdfReader(io.BytesIO(pdf)).pages)
+
+
+def split_long_pdf(e):
+    """A PDF entry over PAGES_PER_PART pages -> one entry per part of up to that many pages, same documentId,
+    instructionId, uploadedAt and mapOriginLabel, fileName '<name> (pages 11-20 of 34)' (the workflow's page markers
+    restart at 1 in each part: the name carries the real range).  pypdf missing or unable to read it -> sent whole."""
+    if e["fileType"] != PDF or not e["contentBase64"]:
+        return [e]
+    try:
+        from pypdf import PdfReader, PdfWriter
+        reader = PdfReader(io.BytesIO(base64.b64decode(e["contentBase64"])))
+        total = len(reader.pages)
+        if total <= PAGES_PER_PART:
+            return [e]
+        parts = []
+        for start in range(0, total, PAGES_PER_PART):
+            end = min(start + PAGES_PER_PART, total)
+            writer, buf = PdfWriter(), io.BytesIO()
+            for n in range(start, end):
+                writer.add_page(reader.pages[n])
+            writer.write(buf)
+            parts.append({**e, "fileName": f"{e['fileName']} (pages {start + 1}-{end} of {total})",
+                          "contentBase64": base64.b64encode(buf.getvalue()).decode("ascii")})
+        return parts
+    except Exception:  # noqa: BLE001 - encrypted, damaged, pypdf missing: the whole file goes
+        return [e]
 
 
 def libreoffice_convert(data, ext, target):
@@ -150,9 +200,13 @@ def prepare_bytes(data, file_name, document_id, instruction_id, uploaded_at, map
             return as_is(ROUTED_TYPES[ext])
         if ext in IMAGE_TYPES:
             try:
-                return [_entry(*base[:3], PDF, *base[3:], images_to_pdf(data), "image wrapped in PDF for the vision route")]
-            except ImportError:  # no Pillow: the image itself is a type Mission Control routes on
-                return as_is(IMAGE_TYPES[ext], "image sent as is (Pillow not installed)")
+                pdf = images_to_pdf(data)
+                big = oversized_pages(pdf)
+                return [_entry(*base[:3], PDF, *base[3:], pdf, "image wrapped in PDF for the vision route",
+                               f"{big} page(s) bigger than A4 after wrapping" if big else "")]
+            except ImportError:  # no Pillow: the merged workflow has no image route
+                return as_is(IMAGE_TYPES[ext], issue="image could not be wrapped in a PDF (Pillow not installed): "
+                                                     "Mission Control will mark it CONVERSION FAILED")
             except Exception:    # damaged, or too large to open safely (Pillow's decompression-bomb guard)
                 return as_is(IMAGE_TYPES[ext], issue="damaged or unreadable image")
         if ext in LIBREOFFICE_TARGET:
@@ -194,14 +248,15 @@ def prepare_bytes(data, file_name, document_id, instruction_id, uploaded_at, map
 
 
 def prepare_file(path, document_id, instruction_id, uploaded_at, map_origin_label):
-    """Returns a LIST of entries (an e-mail can produce several).  A file that cannot be read gives one entry with
-    no content and a fileIssue (the bundle still goes)."""
+    """Returns a LIST of entries (an e-mail can produce several, a long PDF one per part).  A file that cannot be read
+    gives one entry with no content and a fileIssue (the bundle still goes)."""
     try:
         data = open(path, "rb").read()
     except OSError as exc:
         return [_entry(document_id, instruction_id, os.path.basename(path), _own_type(path), uploaded_at,
                        map_origin_label, b"", issue=f"file could not be read ({type(exc).__name__})")]
-    return prepare_bytes(data, os.path.basename(path), document_id, instruction_id, uploaded_at, map_origin_label)
+    entries = prepare_bytes(data, os.path.basename(path), document_id, instruction_id, uploaded_at, map_origin_label)
+    return [part for e in entries for part in split_long_pdf(e)]
 
 
 def prepare_many(jobs, workers=WORKERS):

@@ -4,8 +4,8 @@ Stdlib only (an .xlsx is a zip of XML files).  Aptos 11, two real Excel tables, 
 colours.  Rewritten from RUNTIME_ROOT\\mission-control\\<run>\\results\\*.json every time; a copy open in Excel ->
 a time-stamped copy beside it.  Holds customer data: it stays on the approved storage, never committed or uploaded.
 
-  Review    one row per instruction: Status (Pass green / Review amber / Fail red / MC failed red / Still running grey),
-            case, client, work type, accounts, dates, SLA, processor, authoriser, comment, findings, challenger note,
+  Review    one row per instruction: Status (Pass green / Review amber / Fail red / MC failed red / Not finished
+            amber / Still running grey), case, client, work type, accounts, dates, SLA, processor, authoriser, comment, findings, challenger note,
             file check (a warning is amber: someone must read that file by hand), bundle
   Findings  one row per finding: case, status, finding, expected value, register value
 """
@@ -22,10 +22,11 @@ from xml.sax.saxutils import escape
 
 FONT = '<sz val="11"/>{color}<name val="Aptos"/><family val="2"/>'
 # (font colour, bold, fill) per look; xf index = position + 1 (0 is Excel's default)
-LOOKS = ["text", "wrap", "date", "head", "Pass", "Review", "Fail", "MC failed", "Still running", "late", "warning"]
+LOOKS = ["text", "wrap", "date", "head", "Pass", "Review", "Fail", "MC failed", "Still running", "Not finished", "late", "warning"]
 STATUS = {"Pass": ("006100", "C6EFCE"), "Review": ("9C5700", "FFEB9C"), "Fail": ("9C0006", "FFC7CE"),
-          "MC failed": ("9C0006", "FFC7CE"), "Still running": ("595959", "EDEDED")}
-RANK = {"Fail": 0, "MC failed": 1, "Review": 2, "Still running": 3, "Pass": 4}
+          "MC failed": ("9C0006", "FFC7CE"), "Still running": ("595959", "EDEDED"),
+          "Not finished": ("9C5700", "FFEB9C")}
+RANK = {"Fail": 0, "MC failed": 1, "Review": 2, "Not finished": 2, "Still running": 3, "Pass": 4}
 BAD_XML =re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
 EPOCH = datetime.datetime(1899, 12, 30)
 
@@ -213,13 +214,13 @@ def _sla(value):
 
 
 def build(entries: list) -> bytes:
-    """entries: one per bundle {groupId, clientId, subWorktype, instructionIds, outcome (reviewed / failed / running),
+    """entries: one per bundle {groupId, clientId, subWorktype, instructionIds, outcome (reviewed / failed / not finished / running),
     fileWarning, review, error}, in the order to show."""
     review, findings = [], []
     for e in entries:
         client, work, gid = e.get("clientId", ""), e.get("subWorktype", ""), e.get("groupId", "")
         if e.get("outcome") != "reviewed":
-            status = "Still running" if e.get("outcome") == "running" else "MC failed"
+            status = {"running": "Still running", "not finished": "Not finished"}.get(e.get("outcome"), "MC failed")
             for iid in e.get("instructionIds") or [""]:
                 review.append([(status, status), (iid, "text"), (client, "text"), (work, "text")]
                               + [("", "text")] * 6 + [(e.get("error", ""), "wrap")] + [("", "text")] * 4

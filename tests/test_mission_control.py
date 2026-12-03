@@ -5,6 +5,7 @@ Synthetic data only; files only under SENDER_TEST_ROOT.
     <PYTHON_EXECUTABLE> -B -m pytest -p no:cacheprovider tests
 """
 import base64
+import csv
 import io
 import json
 import urllib.error
@@ -64,7 +65,7 @@ def make_run(base):
         folder = cases_root / e["case_folder"]
         folder.mkdir(parents=True)
         for d in e["documents"]:
-            (folder / d["file_name"]).write_bytes(b"%PDF-1.4 synthetic")
+            (folder / d["file_name"]).write_bytes(b"%PDF-1.4 synthetic " + d["document_id"].encode())
         (folder / "Audit Trail.pdf").write_bytes(b"%PDF-1.4 no text layer")
         (folder / P.DOCUMENTS_TABLE_FILE).write_text("{}", "utf-8")
         P.write_json(folder / f"{e['client_account_number']}{P.SNAPSHOT_SUFFIX}",
@@ -193,6 +194,69 @@ def test_images_are_wrapped_in_a_pdf_and_a_damaged_one_is_flagged():
     assert bad["fileType"] == "image/png" and bad["fileIssue"] == "damaged or unreadable image"
 
 
+def test_a_big_image_is_scaled_onto_an_a4_page_and_every_tiff_page_fits():
+    PIL = pytest.importorskip("PIL.Image")
+    pypdf = pytest.importorskip("pypdf")
+    for size, side in (((4000, 3000), 841.68), ((600, 300), 600 * 72 / 150)):   # run c445b681's photo; a small one
+        buf = io.BytesIO()
+        PIL.new("RGB", size, "white").save(buf, "JPEG")
+        e = entry_of(buf.getvalue(), "D1_photo.jpg")[0]
+        assert e["fileType"] == CP.PDF and "fileIssue" not in e
+        box = pypdf.PdfReader(io.BytesIO(base64.b64decode(e["contentBase64"]))).pages[0].mediabox
+        assert abs(max(float(box.width), float(box.height)) - side) < 1
+    frames = [PIL.new("L", (5000, 1000), 128), PIL.new("RGB", (800, 600), "red")]
+    buf = io.BytesIO()
+    frames[0].save(buf, "TIFF", save_all=True, append_images=frames[1:])
+    pdf = base64.b64decode(entry_of(buf.getvalue(), "D1_scan.tif")[0]["contentBase64"])
+    pages = pypdf.PdfReader(io.BytesIO(pdf)).pages
+    assert len(pages) == 2 and CP.oversized_pages(pdf) == 0
+
+
+def test_without_pillow_an_image_is_sent_as_it_is_and_flagged(monkeypatch):
+    def no_pillow(data):
+        raise ImportError
+    monkeypatch.setattr(CP, "images_to_pdf", no_pillow)
+    e = entry_of(b"\xff\xd8 jpg", "D1_photo.jpg")[0]
+    assert e["fileType"] == "image/jpeg" and "CONVERSION FAILED" in e["fileIssue"]
+
+
+def pdf_of(pages):
+    pypdf = pytest.importorskip("pypdf")
+    writer, buf = pypdf.PdfWriter(), io.BytesIO()
+    for _ in range(pages):
+        writer.add_blank_page(200, 200)
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def test_a_pdf_over_10_pages_is_sent_in_parts_of_10_named_with_the_real_page_range(base):
+    pypdf = pytest.importorskip("pypdf")
+    f = base / "D1_scan.pdf"
+    f.write_bytes(pdf_of(34))
+    parts = CP.prepare_file(str(f), "D1", "I1", "2026-11-20T09:01:00", "customer_likely")
+    assert [p["fileName"] for p in parts] == [f"D1_scan.pdf (pages {a}-{b} of 34)"
+                                              for a, b in ((1, 10), (11, 20), (21, 30), (31, 34))]
+    assert {(p["documentId"], p["instructionId"], p["uploadedAt"], p["mapOriginLabel"]) for p in parts} == \
+        {("D1", "I1", "2026-11-20T09:01:00", "customer_likely")}
+    assert [len(pypdf.PdfReader(io.BytesIO(base64.b64decode(p["contentBase64"]))).pages) for p in parts] == [10, 10, 10, 4]
+    f.write_bytes(pdf_of(10))
+    assert len(CP.prepare_file(str(f), "D1", "I1", "", "unknown")) == 1
+    f.write_bytes(b"%PDF-1.4 not really a pdf")                              # pypdf cannot read it: sent whole
+    whole = CP.prepare_file(str(f), "D1", "I1", "", "unknown")
+    assert len(whole) == 1 and base64.b64decode(whole[0]["contentBase64"]) == b"%PDF-1.4 not really a pdf"
+
+
+def test_each_document_has_all_7_fields_and_only_exact_duplicates_of_one_instruction_go():
+    first = {**entry("D1", "i1", "D1_a.pdf"), "uploadedAt": "", "preparationNote": "x", "fileIssue": "y"}
+    copy = entry("D2", "i1", "D2_copy.pdf")                                 # same bytes, same instruction: dropped
+    other = entry("D1", "i2", "D1_a.pdf")                                   # same file, other instruction: kept
+    unreadable = [{**entry(d, "i1", f"{d}_x.pdf"), "contentBase64": ""} for d in ("D3", "D4")]   # no bytes: both kept
+    out = B.run_documents([first, copy, other, *unreadable])
+    assert [(d["documentId"], d["instructionId"]) for d in out] == [("D1", "i1"), ("D1", "i2"), ("D3", "i1"), ("D4", "i1")]
+    assert all(list(d) == list(B.DOCUMENT_FIELDS) for d in out) and out[0]["uploadedAt"] == "unknown"
+    assert out[2]["contentBase64"] == ""
+
+
 def test_many_files_are_prepared_in_order_and_one_missing_file_stops_nothing(base):
     a, b = base / "D1_a.pdf", base / "D2_b.pdf"
     a.write_bytes(b"%PDF-1.4 a")
@@ -256,8 +320,6 @@ def test_the_read_address_comes_from_the_trigger_address_and_never_trusts_the_ru
     assert MC.run_url(odd, "R-1") == ""                                             # not the standard address
     assert any("standard trigger address" in p for p in MC.S.mission_control_problems(odd))
     assert MC.S.mission_control_problems(DU.mc_cfg()) == []
-    assert any("mission_control_convert_url is not set" in p
-               for p in MC.S.mission_control_problems(DU.mc_cfg(mission_control_convert_url="")))
 
 
 def test_the_review_is_found_in_the_variable_the_end_node_or_reported_as_a_failure():
@@ -273,13 +335,13 @@ def test_the_review_is_found_in_the_variable_the_end_node_or_reported_as_a_failu
     assert got["outcome"] == "failed" and got["error"] == "agent crashed"
 
 
-def test_results_are_waited_for_a_fresh_token_asked_and_a_slow_run_left_for_later(base):
+def test_a_run_is_waited_for_a_fresh_token_asked_and_a_run_over_45_minutes_labelled(base, capsys):
     out = base / "run"
     out.mkdir()
     answers = {"R-1": [urllib.error.HTTPError("u", 401, "x", {}, io.BytesIO()),
                        DU.Resp(200, json.dumps({"run": {"status": "Pending"}, "toolCalls": []}).encode()),
-                       DU.Resp(200, json.dumps({"run": run_with(), "toolCalls": []}).encode())],
-               "R-2": [DU.Resp(200, json.dumps({"status": "Pending"}).encode())] * 9}
+                       DU.Resp(200, json.dumps({"run": run_with(workflowVersion=7), "toolCalls": []}).encode())],
+               "R-2": [DU.Resp(200, json.dumps({"status": "Running"}).encode())] * 999}
     seen, now = [], [0]
 
     def opener(req, timeout):
@@ -291,16 +353,33 @@ def test_results_are_waited_for_a_fresh_token_asked_and_a_slow_run_left_for_late
 
     def sleep(s):
         now[0] += s
-    pending, tok = {"G1": "R-1", "G2": "R-2"}, {"v": "OLD"}
-    stopped = MC.collect(DU.mc_cfg(mission_control_url=URL), out, pending, tok, lambda _: "Bearer NEW", opener,
-                         sleep, lambda: now[0] * 40)                      # each 4 s look counts as about 3 minutes
-    assert stopped == "" and pending == {"G2": "R-2"} and tok["v"] == "NEW"
+    cfg, pending, tok = DU.mc_cfg(mission_control_url=URL), {"G1": "R-1", "G2": "R-2"}, {"v": "OLD"}
+    run = MC.finish(cfg, out, "G1", "R-1", tok, lambda _: "Bearer NEW", opener, sleep, lambda: now[0], pending, {}, 0,
+                    3, 1.5)
+    assert run["id"] == "R-1" and pending == {"G2": "R-2"} and tok["v"] == "NEW"
     assert ("R-1", "Bearer OLD") in seen and seen[-1][1] == "Bearer NEW"
     saved = json.loads((out / MC.RESULTS / "G1.json").read_text("utf-8"))
     assert saved["runId"] == "R-1" and saved["outcome"] == "reviewed" and saved["run"]["id"] == "R-1"
-    assert MC.collect(DU.mc_cfg(mission_control_url=URL), out, {"G3": "R-3"}, {"v": "T"}, lambda _: "",
-                      lambda req, timeout: (_ for _ in ()).throw(urllib.error.HTTPError("u", 403, "x", {}, None)),
-                      sleep, lambda: 0) != ""                              # no fresh token: stops
+    assert MC.finish(cfg, out, "G2", "R-2", tok, None, opener, sleep, lambda: now[0], pending, {}, now[0]) is None
+    assert now[0] > MC.RUN_WAIT and pending == {}                            # waited the whole 45 minutes, then labelled
+    late = json.loads((out / MC.RESULTS / "G2.json").read_text("utf-8"))
+    assert late["outcome"] == "not finished" and late["error"] == MC.NOT_FINISHED
+    assert MC.NOT_FINISHED in capsys.readouterr().out
+    log = list(csv.DictReader(io.StringIO((out / MC.RUN_LOG).read_text("utf-8"))))
+    assert [(r["groupId"], r["workflowVersion"], r["status"], r["documents"], r["filesMB"]) for r in log] == \
+        [("G1", "7", "Completed", "3", "1.50"), ("G2", "unknown", "not finished", "", "")]
+    with pytest.raises(MC.KeyRefused):                                     # no fresh token: the caller stops
+        MC.finish(cfg, out, "G3", "R-3", {"v": "T"}, lambda _: "",
+                  lambda req, timeout: (_ for _ in ()).throw(urllib.error.HTTPError("u", 403, "x", {}, None)),
+                  sleep, lambda: 0, {"G3": "R-3"}, {}, 0)
+
+
+def test_the_final_output_is_counted_for_failed_conversions_and_blank_pages():
+    final = json.dumps({"fileWarning": "x", "review": json.dumps(REVIEW),
+                        "files": "CONVERSION FAILED a | [Page 2: blank or unreadable] | [Page 9: blank or unreadable"})
+    text = MC.final_text({"status": "Completed", "variables": [{"key": "finalOutput", "value": final}]})
+    assert text.count("CONVERSION FAILED") == 1 and len(MC.BLANK_PAGE.findall(text)) == 2
+    assert MC.final_text({"status": "Failed"}) == ""
 
 
 def test_the_results_workbook_is_a_clean_aptos_table_with_what_needs_a_person_first():
@@ -321,99 +400,86 @@ def test_the_results_workbook_is_a_clean_aptos_table_with_what_needs_a_person_fi
     assert "wrong &amp; late &lt;sort code&gt;" in strings and "65-43-21" in strings and "agent crashed" in strings
 
 
-# ---------------------------------------------------------------------------------------------- converting (menu 5)
+# ---------------------------------------------------------------------------------------------- sending (menu 5)
 
 class FakeMC:
-    """POST to the conversion workflow (W-C) -> CONV-n, to the review (W-9) -> RUN-n; GET -> the finished run."""
+    """The merged workflow: POST -> RUN-n; GET -> that run, with the status `statuses[n]` gives (default Completed).
+    `log` keeps the order of POSTs and finished reads, to prove one run at a time."""
 
-    def __init__(self, fail=()):
-        self.posts, self.gets, self.fail = [], [], set(fail)
+    def __init__(self, statuses=None):
+        self.posts, self.log, self.statuses = [], [], statuses or {}
 
     def __call__(self, req, timeout):
         if req.get_method() == "POST":
-            obj = json.loads(json.loads(req.data)["triggerInput"])
-            self.posts.append((req.full_url.split("/workflows/")[1].split("/")[0], obj))
-            kind = "CONV" if "/W-C/" in req.full_url else "RUN"
-            n = sum(1 for k, _ in self.posts if (k == "W-C") == (kind == "CONV"))
-            return DU.Resp(202, json.dumps({"runId": f"{kind}-{n}"}).encode())
+            self.posts.append(json.loads(json.loads(req.data)["triggerInput"]))
+            run_id = f"RUN-{len(self.posts)}"
+            self.log.append(("POST", run_id))
+            return DU.Resp(202, json.dumps({"runId": run_id}).encode())
         run_id = req.full_url.rsplit("/", 1)[1]
-        self.gets.append(run_id)
-        if run_id.startswith("CONV-"):
-            doc = [o for k, o in self.posts if k == "W-C"][int(run_id[5:]) - 1] if run_id != "CONV-OLD" else \
-                {"documentId": "D3", "instructionId": "i2"}
-            did = doc["documentId"]
-            run = {"status": "Failed" if did in self.fail else "Completed", "variables": [{
-                "key": "convertedDocument",
-                "value": f"=== DOCUMENT {did} ===\ninstructionId: {doc['instructionId']}\ntext of {did}"}]}
-        else:
-            run = run_with()
-        return DU.Resp(200, json.dumps(run).encode())
+        status, error = self.statuses.get(run_id, ("Completed", ""))
+        if status.lower() in MC.FINAL:
+            self.log.append(("DONE", run_id))
+        return DU.Resp(200, json.dumps({**run_with(status), "id": run_id, "error": error}).encode())
 
 
 def entry(did, iid, name):
     return {"documentId": did, "instructionId": iid, "fileName": name, "fileType": "application/pdf",
-            "uploadedAt": "", "mapOriginLabel": "unknown", "contentBase64": base64.b64encode(b"%PDF").decode()}
+            "uploadedAt": "2026-11-20T09:01:00", "mapOriginLabel": "unknown",
+            "contentBase64": base64.b64encode(b"%PDF").decode()}
 
 
-BUNDLE = {"groupId": "G1", "instructions": [
-    {"instructionId": "i1", "documents": [{"documentId": "D1", "fileName": "D1_a.pdf"},
-                                          {"documentId": "D2", "fileName": "D2_mail.eml"}]},
-    {"instructionId": "i2", "documents": [{"documentId": "D1", "fileName": "D1_a.pdf"},
-                                          {"documentId": "D3", "fileName": "D3_x.png"}]}],
-    "documents": [entry("D1", "i1", "D1_a.pdf"), entry("D2", "i1", "D2_mail.eml"), entry("D2-ATT1", "i1", "scan.pdf"),
-                  entry("D1", "i2", "D1_a.pdf"), entry("D3", "i2", "D3_x.png")]}
+BUNDLE = {"groupId": "G1", "instructions": [{"instructionId": "i1", "documents": [{"documentId": "D1"}]}],
+          "documents": [entry("D1", "i1", "D1_a.pdf")]}
 
 
-def test_each_document_is_converted_once_embedded_per_instruction_and_a_failure_tried_again(base):
-    cfg, mc = DU.mc_cfg(), FakeMC(fail={"D3"})
-    review, failed = MC.converted_bundle(cfg, base, BUNDLE, {"v": "T"}, None, mc, lambda s: None, lambda: 0)
-    assert sorted(o["documentId"] for k, o in mc.posts) == ["D1", "D2", "D2-ATT1", "D3"] and failed == ["D3"]   # side by side
-    assert review["documents"] == [] and "contentBase64" not in json.dumps(review)
-    i1, i2 = ({d["documentId"]: d for d in i["documents"]} for i in review["instructions"])
-    assert list(i1) == ["D1", "D2", "D2-ATT1"] and i1["D2-ATT1"]["fileName"] == "scan.pdf"   # attachment: own entry
-    assert "instructionId: i1\ntext of D1" in i1["D1"]["markdown"] and "instructionId: i2\ntext of D1" in i2["D1"]["markdown"]
-    assert i2["D3"]["markdown"] == MC.failed_note(entry("D3", "i2", "D3_x.png"))
-    assert i2["D3"]["markdown"].splitlines()[-2] == "conversion: " + MC.FAILED_TEXT
-    assert sorted(p.name for p in (base / MC.CONVERTED).iterdir()) == ["D1.md", "D2-ATT1.md", "D2.md"]
-    MC.converted_bundle(cfg, base, BUNDLE, {"v": "T"}, None, mc, lambda s: None, lambda: 0)
-    assert [o["documentId"] for k, o in mc.posts][4:] == ["D3"]               # cached ones never again; D3 retried
-    log = (base / MC.CONVERSION_LOG).read_text("utf-8")
-    assert "text of" not in log and "D3,CONV-4,Failed - " not in log and ",Failed," in log
+def bundles_in(base, names):
+    out = base / "run"
+    (out / MC.BUNDLES).mkdir(parents=True)
+    for n in names:
+        (out / MC.BUNDLES / f"{n}.json").write_text(json.dumps({**BUNDLE, "groupId": n}), "utf-8")
+    return out, [out / MC.BUNDLES / f"{n}.json" for n in names]
 
 
-def test_a_conversion_started_earlier_is_read_again_never_started_twice(base):
-    MC.log_conversion(base, "G1", "D3", "CONV-OLD", "started", 0)            # the earlier menu 5 stopped here
-    mc = FakeMC()
-    _, failed = MC.converted_bundle(DU.mc_cfg(), base, BUNDLE, {"v": "T"}, None, mc, lambda s: None, lambda: 0)
-    assert "D3" not in [o["documentId"] for k, o in mc.posts] and "CONV-OLD" in mc.gets and failed == []
+def test_bundles_go_one_run_at_a_time_and_only_out_of_memory_is_sent_again(base):
+    out, files = bundles_in(base, ["G1", "G2", "G3", "G4"])
+    oom = ("Failed", "System.OutOfMemoryException: page images")
+    mc = FakeMC({"RUN-1": oom, "RUN-4": ("Failed", "agent crashed"), "RUN-5": oom, "RUN-6": oom})
+    slept, pending = [], {}
+    stopped = MC.send_bundles(DU.mc_cfg(runtime_root=str(base)), out, files, {"v": "T"}, 5, None, mc, slept.append, lambda: 0, pending)
+    assert stopped == "" and pending == {}
+    # G1: OOM -> again after 60 s -> reviewed; G2 reviewed; G3 other failure: not again; G4: OOM twice -> failed
+    assert [p["groupId"] for p in mc.posts] == ["G1", "G1", "G2", "G3", "G4", "G4"]
+    assert mc.log == [x for n in range(1, 7) for x in (("POST", f"RUN-{n}"), ("DONE", f"RUN-{n}"))]   # never 2 at once
+    assert slept.count(MC.OOM_WAIT) == 2
+    assert mc.posts[0]["documents"] == BUNDLE["documents"]                 # the files go in the run itself
+    results = MC.load_results(out)
+    assert {g: (r["runId"], r["outcome"]) for g, r in results.items()} == {
+        "G1": ("RUN-2", "reviewed"), "G2": ("RUN-3", "reviewed"), "G3": ("RUN-4", "failed"), "G4": ("RUN-6", "failed")}
+    log = list(csv.DictReader(io.StringIO((out / MC.RUN_LOG).read_text("utf-8"))))
+    assert len(log) == 6 and {r["documents"] for r in log} == {"1"} and log[0]["filesMB"] == "0.00"
+
+
+def test_an_earlier_run_still_going_is_waited_for_before_anything_is_sent(base):
+    out, files = bundles_in(base, ["G2"])
+    mc, pending = FakeMC(), {"G1": "RUN-OLD"}
+    assert MC.send_bundles(DU.mc_cfg(runtime_root=str(base)), out, files, {"v": "T"}, 5, None, mc, lambda s: None, lambda: 0, pending) == ""
+    assert mc.log == [("DONE", "RUN-OLD"), ("POST", "RUN-1"), ("DONE", "RUN-1")]
 
 
 def test_the_test_bundle_option_leaves_no_run_record(base, monkeypatch):
-    run = base / "run"
-    (run / MC.BUNDLES).mkdir(parents=True)
-    path = run / MC.BUNDLES / "G1.json"
-    path.write_text(json.dumps(BUNDLE), "utf-8")
+    out, (path,) = bundles_in(base, ["G1"])
     monkeypatch.setenv("MC_TOKEN", "T")
-    mc = FakeMC(fail={"D3"})
+    mc = FakeMC()
     assert MC.test_bundle(DU.mc_cfg(), path, mc, lambda s: None, None, lambda: 0) == 0
-    saved = json.loads((run / "G1.test-result.json").read_text("utf-8"))
-    assert saved["runId"] == "RUN-1" and saved["fileWarning"] == MC.FILE_WARNING and saved["conversionFailures"] == ["D3"]
-    assert saved["review"] == REVIEW                                          # the review itself is never changed
-    assert not (run / MC.SENT_LOG).exists() and not (run / MC.RESULTS).exists() and not (run / MC.FAILURES).exists()
-
-
-def test_how_many_bundles_at_once_is_asked_with_the_setting_as_enter():
-    answers = iter(["x", "3"])
-    assert MC.ask_width(1, 5, lambda _: next(answers)) == 3
-    assert MC.ask_width(2, 5, lambda _: "") == 2 and MC.ask_width(1, 2, lambda _: "9") == 2
-    assert MC.ask_width(4, 1, lambda _: pytest.fail("not asked")) == 1
+    saved = json.loads((out / "G1.test-result.json").read_text("utf-8"))
+    assert saved["runId"] == "RUN-1" and saved["review"] == REVIEW and mc.posts[0]["documents"]
+    assert not any((out / f).exists() for f in (MC.SENT_LOG, MC.RESULTS, MC.RUN_LOG))
 
 
 @pytest.fixture(autouse=True)
 def _close_mission_control_logs():
     yield
     MC.close_files()                                  # menu 5 keeps its CSV logs open; a test leaves none behind
-    MC.CONV_STARTED.clear()
 
 
 def test_menu_5_lists_the_bundles_from_the_index_without_opening_them(base):

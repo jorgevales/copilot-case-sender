@@ -300,8 +300,7 @@ DEFAULTS = {
     "system1_name": "System 1", "system2_name": "System 2",
     "bam_reports_dir": "",            # the folder you drop each BAM Report .xlsx into ("" = <this folder>\BAM Reports)
     # System 3 = Mission Control.  Endpoints and keys live ONLY in the git-ignored sender_config.json.
-    "mission_control_url": "",        # the REVIEW workflow's /trigger endpoint (https://...); "" = not connected yet: bundles only saved
-    "mission_control_convert_url": "",   # the CONVERSION workflow's /trigger endpoint: each document is converted first
+    "mission_control_url": "",        # the merged workflow's /trigger endpoint (https://...; it converts the files too); "" = not connected yet: bundles only saved
     "mission_control_auth": "token",  # "token" (Bearer: mission_control_tokens.txt, MC_TOKEN or pasted), "key" or "none"
     "mission_control_key": "",        # SECRET: never printed, never in a report
     "mission_control_key_header": "api-key",
@@ -310,9 +309,6 @@ DEFAULTS = {
     "mission_control_client_id": "",  # "" = the access token's own client ID (azp / appid)
     "mission_control_scope": "",      # "" = the access token's own scopes
     "mission_control_timeout": 120,   # seconds to wait for Mission Control to accept one bundle
-    "mission_control_parallel": 4,    # bundles worked on at the same time (menu 5 asks; Enter there = this)
-    "mission_control_convert_parallel": 6,   # documents converted at the same time, all bundles together
-    "mission_control_read_parallel": 8,      # results read at the same time (while the bundles are still being sent)
     "mission_control_warn_mb": 5,     # a bundle bigger than this is warned about (still sent; the real limit is unknown)
     # Sub Worktypes packed into Mission Control bundles (System 1's labels, compared loosely); others are not sent
     "mission_control_in_scope": ["Change of Signature", "Change of Correspondent", "Change of Mandate",
@@ -375,13 +371,8 @@ def ask_mission_control(cur: dict) -> None:
     """Part 3 = Mission Control: its endpoint (empty = not connected yet) and how to sign in to it."""
     print("\nMISSION CONTROL - the run's cases are packed into bundles (one customer + one Sub Worktype each) for the\n"
           "  company workflow; a full run prepares them, menu 5 sends them.  Leave the address empty until you have it.")
-    cur["mission_control_url"] = ask_text("  Mission Control REVIEW trigger address (https://...; Enter = not connected yet)",
-                                          cur.get("mission_control_url") or "", True)
-    cur["mission_control_convert_url"] = ask_text("  Mission Control CONVERSION trigger address (https://...)",
-                                                  cur.get("mission_control_convert_url") or "", True)
-    value = ask_text("  Bundles worked on at the same time (menu 5 asks each time; this is its Enter answer)",
-                     str(cur.get("mission_control_parallel") or 1))
-    cur["mission_control_parallel"] = int(value) if value.strip().isdigit() else value
+    cur["mission_control_url"] = ask_text("  Mission Control trigger address of the merged 'with conversion' workflow "
+                                          "(https://...; Enter = not connected yet)", cur.get("mission_control_url") or "", True)
     auth = ask_text("  How to sign in: token (asked at send time, or MC_TOKEN), key, or none",
                     cur.get("mission_control_auth") or "token").strip().lower()
     cur["mission_control_auth"] = auth if auth in ("none", "key", "token") else "token"
@@ -409,18 +400,13 @@ def mission_control_problems(cfg) -> list:
     """Problems of the Mission Control settings (labels only: never the address or the key in the text)."""
     out = []
     url = str(getattr(cfg, "mission_control_url", "") or "")
-    convert = str(getattr(cfg, "mission_control_convert_url", "") or "")
-    if url and not convert:
-        out.append("mission_control_convert_url is not set (every document is converted before its review is sent)")
-    for key, value in (("mission_control_url", url), ("mission_control_convert_url", convert)):
-        if not value:
-            continue
-        u = urlparse(value)
+    if url:
+        u = urlparse(url)
         local = (u.hostname or "") in ("127.0.0.1", "localhost")
         if not u.netloc or not (u.scheme == "https" or (u.scheme == "http" and local)):
-            out.append(f"{key} must be an https:// address")
+            out.append("mission_control_url must be an https:// address")
         elif not RUNS_PATH.search(u.path):          # the runs are read back through the team in this address
-            out.append(f"{key} must be the workflow's standard trigger address "
+            out.append("mission_control_url must be the workflow's standard trigger address "
                        "(.../integrations/teams/<team>/workflows/<workflow>/trigger)")
     if getattr(cfg, "mission_control_auth", "none") not in ("none", "key", "token"):
         out.append("mission_control_auth must be 'token', 'key' or 'none'")
@@ -429,7 +415,7 @@ def mission_control_problems(cfg) -> list:
             out.append("mission_control_key is not set (mission_control_auth is 'key')")
         if not str(getattr(cfg, "mission_control_key_header", "") or "").strip():
             out.append("mission_control_key_header is not set")
-    for key, low in (("mission_control_timeout", 5), ("mission_control_parallel", 1)):
+    for key, low in (("mission_control_timeout", 5),):
         value = getattr(cfg, key, None)
         if not isinstance(value, int) or isinstance(value, bool) or value < low:
             out.append(f"{key} must be a whole number, {low} or more")
@@ -866,8 +852,7 @@ def register_redactions(red: Redactor, cfg, policy: PathPolicy | None) -> None:
               "edge_executable": "EDGE_EXECUTABLE", "node_executable": "NODE_EXECUTABLE",
               "dependency_directory": "DEPENDENCY_DIR", "approved_root": "APPROVED_ROOT",
               "approved_unc_root": "APPROVED_UNC_ROOT", "driver_cache_dir": "DRIVER_CACHE_DIR",
-              "bam_reports_dir": "BAM_REPORTS_DIR", "mission_control_url": "MISSION_CONTROL_ENDPOINT",
-              "mission_control_convert_url": "MISSION_CONTROL_CONVERSION_ENDPOINT"}
+              "bam_reports_dir": "BAM_REPORTS_DIR", "mission_control_url": "MISSION_CONTROL_ENDPOINT"}
     for key, label in labels.items():
         red.add(getattr(cfg, key, ""), label)
     for key, label in (("system1_name", "System 1"), ("system2_name", "System 2")):   # your names stay off shared logs
