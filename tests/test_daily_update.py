@@ -400,14 +400,23 @@ FAKE_JWT = "eyJhbGciOiJSUzI1NiJ9." + "A" * 200 + ".SIGNATURE-PART"           # a
 
 
 def test_setup_asks_for_the_token_file_never_a_token_and_removes_one_typed_in_the_wrong_place(base, monkeypatch, capsys):
-    answers = iter(["", "", "", "", "", "", "", str(base / "my tokens.txt")])  # flows, 3, 5 MB, token, scope, the file
-    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    url = "https://login.example.invalid/t1/oauth2/v2.0/token"
+    answers = iter(["", "", "", "", "", "", "", str(base / "my tokens.txt"),     # flows, 3, 5 MB, token, scope, file
+                    FAKE_JWT, url, "", "api://x/.default offline_access"])       # renewal: a token is refused
+    prompts = []
+
+    def typed(prompt=""):
+        prompts.append(prompt)
+        return next(answers)
+    monkeypatch.setattr("builtins.input", typed)
     cur = {"mission_control_token_url": FAKE_JWT, "mission_control_client_id": "C-1", "mission_control_scope": ""}
     S.ask_mission_control(cur)
-    shown = capsys.readouterr().out
-    assert cur["mission_control_token_url"] == "" and cur["mission_control_client_id"] == "C-1"
+    shown = capsys.readouterr().out + "".join(prompts)
+    assert cur["mission_control_token_url"] == url and cur["mission_control_client_id"] == "C-1"
+    assert cur["mission_control_scope"] == "api://x/.default offline_access"
     assert cur["mission_control_token_file"] == str(base / "my tokens.txt") and "Not found yet" in shown
-    assert FAKE_JWT[:30] not in shown and "Access Token URL" not in shown and "Removed a wrong value" in shown
+    assert FAKE_JWT[:30] not in shown and "Removed a wrong value" in shown and "looks like a token" in shown
+    assert "WEB ADDRESS where tokens are renewed" in shown and "Auth tab (OAuth 2.0)" in shown
     assert MC.token_file(types.SimpleNamespace(**cur)) == base / "my tokens.txt"
     assert MC.token_file(mc_cfg()) == MC.PROJECT / "mission_control_tokens.txt"      # the default: beside Run.cmd
     assert S.mission_control_problems(mc_cfg(mission_control_token_url=FAKE_JWT)) == [

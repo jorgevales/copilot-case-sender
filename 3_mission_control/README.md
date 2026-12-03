@@ -107,8 +107,8 @@ every 4 s. Menu 5 runs inside the menu's own Python (no second start from S:). A
    - **The refresh token** (optional, asked right after; or `MC_REFRESH_TOKEN`; Enter = none): on 401/403 the script
      renews the access token by itself, as Insomnia does (`grant_type=refresh_token` to the token address; a new
      refresh token that comes back replaces the old one, in memory only). The token address, client ID and scope come
-     from the access token itself (no longer asked in setup; `mission_control_token_url` / `_client_id` / `_scope`
-     can still be set in `sender_config.json`, and setup removes one that looks like a token) (issuer, `azp`/`appid`, `scp`). If the renewal is refused, the reason is
+     from setup (`mission_control_token_url` / `_client_id` / `_scope`: Insomnia's Auth tab, OAuth 2.0 fields Access
+     Token URL, Client ID, Scope; a token pasted there is refused) or, when empty, from the access token itself (issuer, `azp`/`appid`, `scp`). If the renewal is refused, the reason is
      printed and you are asked to paste a fresh token as before.
    - **HTTP 401/403** (token wrong or expired; it now lasts while you stay signed in to Mission Control): with no
      working refresh token you are asked ONCE for a fresh token (shown), whichever bundle met it, and the work goes on where it stopped (started

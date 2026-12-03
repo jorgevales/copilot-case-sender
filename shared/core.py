@@ -453,12 +453,45 @@ def ask_mission_control(cur: dict) -> None:
         cur["mission_control_token_file"] = "" if Path(path) == default else path
         if not Path(path).is_file():
             print("  Not found yet - create it before sending (menu 5); until then the token is asked when sending.")
-    for key in ("mission_control_token_url", "mission_control_client_id", "mission_control_scope"):
-        value = str(cur.get(key) or "")              # no longer asked: a token typed here by mistake is removed
-        if looks_like_token(value) or (key == "mission_control_token_url" and value and
-                                       not value.startswith("https://")):
+    for key, _, _ in RENEWAL:                       # a value that is wrong (a token pasted here) is never shown again
+        if renewal_problem(key, str(cur.get(key) or "")):
             cur[key] = ""
-            print(f"  Removed a wrong value from {key}: it looked like a token (tokens belong in the token file).")
+            print(f"  Removed a wrong value from {key} (it was not an address/ID - perhaps a token).")
+    if cur["mission_control_auth"] != "token":
+        return
+    print("\n  AUTOMATIC TOKEN RENEWAL (optional - press Enter alone to skip each one)\n"
+          "  When the access token expires, the tool can get a new one by itself, the way Insomnia does. For that it\n"
+          "  needs 3 values that are NOT tokens. In Insomnia: open your Mission Control request > Auth tab (OAuth 2.0)\n"
+          "  and copy the fields with these exact names. Left empty, the tool tries to work them out from the token.")
+    for key, label, hint in RENEWAL:
+        while True:
+            value = ask_text(f"  {label}\n    ({hint})", cur.get(key) or "", True).strip()
+            bad = renewal_problem(key, value)
+            if not bad:
+                cur[key] = value
+                break
+            print(f"  {bad} - paste it again, or press Enter alone to skip it.")
+            cur[key] = ""
+
+
+RENEWAL = (("mission_control_token_url", "Access Token URL",
+            "the WEB ADDRESS where tokens are renewed - it is not a token. It starts with https:// and usually\n"
+            "     ends with /token, e.g. https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token"),
+           ("mission_control_client_id", "Client ID",
+            "a short code, usually 36 characters like 1a2b3c4d-1111-2222-3333-444455556666"),
+           ("mission_control_scope", "Scope",
+            "words separated by spaces, e.g. api://<something>/.default offline_access"))
+
+
+def renewal_problem(key: str, value: str) -> str:
+    """'' when `value` is empty or fits the renewal setting `key`, else what is wrong (never the value itself)."""
+    if not value:
+        return ""
+    if looks_like_token(value):
+        return "That looks like a token, not this value"
+    if key == "mission_control_token_url" and not value.startswith("https://"):
+        return "The Access Token URL must be a web address starting with https://"
+    return ""
 
 
 def looks_like_token(value: str) -> bool:

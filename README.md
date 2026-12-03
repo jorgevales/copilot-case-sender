@@ -49,8 +49,9 @@ stay in your local, git-ignored `sender_config.json`.
      bundle goes here; empty = bundles are prepared and saved, not sent), **flow 1, conversion only** and **flow 2,
      review only** (the backup route for a bundle over the size limit or out of memory; optional) - which flow reviews
      the backup route's text (3 = combined, recommended; or 2), the size limit (default 5 MB), how to sign in
-     (`token`, `key` or `none`), where the token file is (default `mission_control_tokens.txt` beside `Run.cmd`; setup never asks for a token)
-     and which Sub Worktypes it reviews.
+     (`token`, `key` or `none`), where the token file is (default `mission_control_tokens.txt` beside `Run.cmd`; setup never asks for a token),
+     the automatic renewal values from Insomnia's Auth tab (Access Token URL = the web address where tokens are
+     renewed, Client ID, Scope; optional, a token pasted there is refused) and which Sub Worktypes it reviews.
 
    These stay only in your local, git-ignored `sender_config.json`, so **updating the project (git pull) never
    changes them**. **No System 1 / System 2 address is written in the code.** Run setup again at any time (menu 6, or
