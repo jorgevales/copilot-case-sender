@@ -176,9 +176,9 @@ def start_job(kind, cmd, label, groups=()):
 
 def job_run_dir(c) -> Path | None:
     """The run folder the current run job made (the newest one started after it)."""
-    if JOB is None or JOB.kind != "run":
+    if JOB is None:
         return None
-    if JOB.run_dir is None:
+    if JOB.run_dir is None and JOB.kind == "run":
         root = runs_root(c)
         try:
             found = [d for d in root.iterdir() if d.is_dir() and d.stat().st_mtime >= JOB.started - 5]
@@ -358,8 +358,19 @@ def mc_view(c, name: str) -> dict:
                      "seconds": (runlog.get(gid) or {}).get("seconds", "")})
     rows.sort(key=lambda r: r["mb"], reverse=True)
     held = [h[:-5] for h in names_in(out / "held") if h.endswith(".json")]
+    book = workbook(c, name)
     return {"name": name, "label": run_label(name), "bundles": rows, "held": held, "limit": limit,
-            "sending": bool(sending)}
+            "sending": bool(sending),
+            "workbook": {"name": book.name, "mtime": book.stat().st_mtime} if book else None}
+
+
+def workbook(c, name: str) -> Path | None:
+    """CASES_ROOT/Mission Control results <run>.xlsx - or the newest time-stamped copy written while it was open."""
+    try:
+        found = [p for p in Path(c.cases_root).glob(f"Mission Control results {name}*.xlsx") if not p.name.startswith("~$")]
+    except OSError:
+        return None
+    return max(found, key=lambda p: p.stat().st_mtime, default=None)
 
 
 def mc_runs(c) -> list:
@@ -507,8 +518,18 @@ def api_post(route: str, body: dict, raw: bytes, headers):
         groups = [safe_name(g) for g in body.get("groups") or []]
         if not groups or not set(groups) <= have:
             raise ValueError("choose at least one bundle of this run")
-        start_job("send", [sys.executable, "-B", "-E", "-s", str(MISSION_SCRIPT), "send", "--run", name,
-                           "--groups", ",".join(groups)], f"Mission Control - {run_label(name)}", groups)
+        job = start_job("send", [sys.executable, "-B", "-E", "-s", str(MISSION_SCRIPT), "send", "--run", name,
+                                 "--groups", ",".join(groups)], f"Mission Control - {run_label(name)}", groups)
+        if (runs_root(c) / name).is_dir():
+            job.run_dir = runs_root(c) / name           # the live page shows this run while its bundles go
+        return {"ok": True}
+    if route == "mc/open-workbook":
+        path = workbook(c, safe_name(body.get("run")))
+        if path is None:
+            raise ValueError("there is no results file for this run yet")
+        if os.name != "nt":
+            raise ValueError("opening Excel works on Windows only - use Download")
+        os.startfile(str(path))                         # noqa: S606 - this computer's own Excel, the user's click
         return {"ok": True}
     if route == "answer":
         if JOB is None or JOB.code() is not None:
@@ -560,6 +581,20 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._send(403, b"forbidden", "text/plain")
         url = urlsplit(self.path)
+        if url.path == "/api/mc/workbook":
+            try:
+                path = workbook(cfg(), safe_name((parse_qs(url.query).get("run") or [""])[0]))
+                body = path.read_bytes() if path else None
+            except (ValueError, OSError, sender.SenderError):
+                body = None
+            if body is None:
+                return self._send(404, b"No results file for this run yet.", "text/plain")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            self.send_header("Content-Disposition", f'attachment; filename="{path.name}"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            return self.wfile.write(body)
         if url.path.startswith("/api/"):
             return self._api(api_get, url.path[5:], parse_qs(url.query))
         rel = unquote(url.path).lstrip("/") or "index.html"

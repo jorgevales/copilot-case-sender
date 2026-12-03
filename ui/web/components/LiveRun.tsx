@@ -4,6 +4,7 @@ import { Activity, ArrowRight, ChevronDown, FileText, KeyRound, Network, Send, T
 import { useEffect, useMemo, useRef, useState } from "react"
 import { get, post, runLabel, spring, usePoll } from "@/lib/api"
 import { Button, Chip, Count, cx, Dot, Empty, HoldButton, PageHead, RunPicker } from "./ui"
+import { caseStates, McBadge, McPanel } from "./McProgress"
 
 const COLUMNS = [
   { id: "work", title: "In progress", stages: ["queued", "working"] },
@@ -15,7 +16,7 @@ const VISIBLE = 40
 export function LiveRun({ live, overview, go }: { live: any; overview: any; go: (v: any, run?: string | null) => void }) {
   const job = live?.job
   const running = job && job.code === null
-  const fromJob = job?.kind === "run" ? live?.runView : null
+  const fromJob = live?.runView || null              // a run, or the run whose bundles Mission Control is reviewing
   const runs = overview?.runs || []
   const [pick, setPick] = useState<string | null>(null)
   const picked = usePoll(() => (pick && !fromJob ? get(`run?name=${pick}`) : Promise.resolve(null)), 4000, [pick, !!fromJob])
@@ -24,6 +25,8 @@ export function LiveRun({ live, overview, go }: { live: any; overview: any; go: 
   }, [runs[0]?.name])
   const rv = fromJob || picked.data
   const names = overview?.names
+  const mc = usePoll(() => (rv?.name && rv.mode === "full" ? get(`mc/run?name=${rv.name}`).catch(() => null) : Promise.resolve(null)), 2000, [rv?.name, rv?.mode])
+  const mcCases = useMemo(() => caseStates(mc.data), [mc.data])
 
   if (!rv && !running)
     return (
@@ -71,10 +74,11 @@ export function LiveRun({ live, overview, go }: { live: any; overview: any; go: 
         )}
       </AnimatePresence>
 
-      {rv && <Flow rv={rv} names={names} />}
+      {rv && <Flow rv={rv} names={names} mc={mc.data} />}
+      {rv && mc.data && <McPanel mc={mc.data} run={rv.name} />}
 
       <div className="mt-8 grid grid-cols-[1fr_340px] gap-6">
-        {rv ? <Board cases={rv.cases} /> : <div className="card h-64 shimmer" />}
+        {rv ? <Board cases={rv.cases} mc={mcCases} /> : <div className="card h-64 shimmer" />}
         <div className="space-y-6">
           <Feed events={rv?.events || []} />
           {job && <Console lines={job.lines || []} />}
@@ -82,6 +86,15 @@ export function LiveRun({ live, overview, go }: { live: any; overview: any; go: 
       </div>
     </div>
   )
+}
+
+function mcStation(rv: any, mc: any) {
+  const bundles: any[] = mc?.bundles || []
+  const done = bundles.filter((b) => b.state === "result").length
+  const busy = bundles.some((b) => b.state === "reviewing" || b.state === "queued")
+  if (bundles.length && (done || busy))
+    return { label: "Mission Control", n: done, sub: `of ${bundles.length} bundles reviewed`, state: busy ? "work" : "done" }
+  return { label: "Mission Control", n: rv.mc.bundles || rv.mc.prepared, sub: rv.mc.bundles ? `bundle${rv.mc.bundles === 1 ? "" : "s"} ready${rv.sendAfter ? " · sent at the end" : ""}` : "cases prepared", state: rv.mc.bundles ? "done" : rv.mc.prepared ? "work" : "idle" }
 }
 
 function modeTitle(mode: string, names: any) {
@@ -99,7 +112,7 @@ function Banner({ children, tone, icon }: { children: React.ReactNode; tone: "bl
 }
 
 /** The pipeline as one line of stations, each with its running count. */
-function Flow({ rv, names }: { rv: any; names: any }) {
+function Flow({ rv, names, mc }: { rv: any; names: any; mc: any }) {
   const cases = rv.cases || []
   const inRun = cases.filter((c: any) => c.needs === "download" || c.needs === "send").length
   const fin = rv.control?.finished || {}
@@ -109,7 +122,7 @@ function Flow({ rv, names }: { rv: any; names: any }) {
     rv.parts?.part1 && { label: names?.system1 || "System 1", n: cases.filter((c: any) => c.s1).length, sub: "documents + Audit Trail", state: fin.part1 ? "done" : go ? "work" : "wait" },
     rv.parts?.part2 && { label: names?.system2 || "System 2", n: cases.filter((c: any) => c.s2).length, sub: "account snapshots", state: fin.part2 ? "done" : go ? "work" : "wait" },
     { label: "Complete", n: rv.counts.complete, sub: `${rv.counts.held} held`, state: rv.control?.feedClosed ? "done" : rv.counts.complete ? "work" : "idle" },
-    rv.mode === "full" && { label: "Mission Control", n: rv.mc.bundles || rv.mc.prepared, sub: rv.mc.bundles ? `bundle${rv.mc.bundles === 1 ? "" : "s"} ready${rv.sendAfter ? " · sent at the end" : ""}` : "cases prepared", state: rv.mc.bundles ? "done" : rv.mc.prepared ? "work" : "idle" },
+    rv.mode === "full" && mcStation(rv, mc),
   ].filter(Boolean) as any[]
   return (
     <div className="card flex items-stretch overflow-hidden p-2">
@@ -134,7 +147,7 @@ function Flow({ rv, names }: { rv: any; names: any }) {
   )
 }
 
-function Board({ cases }: { cases: any[] }) {
+function Board({ cases, mc }: { cases: any[]; mc: Record<string, any> }) {
   return (
     <LayoutGroup id="board">
       <div className="grid grid-cols-3 gap-4">
@@ -149,7 +162,7 @@ function Board({ cases }: { cases: any[] }) {
               </div>
               <div className="space-y-2.5">
                 <AnimatePresence mode="popLayout" initial={false}>
-                  {list.slice(0, VISIBLE).map((c) => <CaseCard key={c.iid} c={c} />)}
+                  {list.slice(0, VISIBLE).map((c) => <CaseCard key={c.iid} c={c} mc={mc[c.iid]} />)}
                 </AnimatePresence>
                 {list.length > VISIBLE && <div className="py-2 text-center text-[12px] text-ink-3">+ {list.length - VISIBLE} more</div>}
                 {!list.length && <div className="rounded-2xl border border-dashed border-ink/10 py-8 text-center text-[12px] text-ink-3">None yet</div>}
@@ -162,16 +175,18 @@ function Board({ cases }: { cases: any[] }) {
   )
 }
 
-function CaseCard({ c }: { c: any }) {
+function CaseCard({ c, mc }: { c: any; mc?: any }) {
   const working = c.stage === "working"
   return (
     <motion.div layout layoutId={c.iid}
       initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }}
       transition={{ type: "spring", bounce: 0.12, duration: 0.5 }}
-      className={cx("card rounded-[18px] p-3.5", c.stage === "complete" && "shadow-[0_0_0_1px_rgb(19_137_95/.25)]")}>
+      className={cx("card rounded-[18px] p-3.5 transition-shadow duration-500", c.stage === "complete" && "shadow-[0_0_0_1px_rgb(19_137_95/.25)]",
+        mc?.state === "reviewing" && "shadow-[0_0_0_1.5px_rgb(82_174_227/.8),0_8px_24px_-10px_rgb(0_81_127/.45)]")}>
       <div className="flex items-center justify-between gap-2">
         <span className="truncate font-mono text-[12.5px] font-medium">{c.account}</span>
-        {c.stage === "complete" ? <Chip tone="pass" className="h-5 px-2 text-[11px]">complete</Chip> :
+        {mc && c.stage === "complete" ? <McBadge s={mc} /> :
+          c.stage === "complete" ? <Chip tone="pass" className="h-5 px-2 text-[11px]">complete</Chip> :
           c.stage === "held" ? <Chip tone="fail" className="h-5 px-2 text-[11px]">held</Chip> :
             working ? <Dot tone="work" pulse /> : <Dot tone="idle" />}
       </div>

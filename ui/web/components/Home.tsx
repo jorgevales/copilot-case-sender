@@ -1,10 +1,11 @@
 "use client"
-import { motion } from "framer-motion"
+import { AnimatePresence, motion } from "framer-motion"
 import { ArrowRight, CheckCircle2, FileSpreadsheet, FolderInput, Layers, ScanSearch, Send } from "lucide-react"
 import { useEffect, useState } from "react"
 import { get, runLabel, spring } from "@/lib/api"
 import { Button, cx, Dot, Eyebrow } from "./ui"
 import { CustomerCard } from "./MapView"
+import { MapExplorer } from "./MapExplorer"
 
 type State = "idle" | "work" | "wait" | "done" | "off"
 
@@ -121,6 +122,7 @@ export function SystemsDiagram({ live, overview }: { live: any; overview: any })
 export function Home({ overview, live, go }: { overview: any; live: any; go: (v: any, run?: string | null) => void }) {
   const mapRun = (overview?.runs || []).find((r: any) => r.hasMap)
   const [map, setMap] = useState<any>(null)
+  const [open, setOpen] = useState<{ customer?: string; id?: string } | null>(null)
   useEffect(() => {
     if (mapRun) get(`map?run=${mapRun.name}`).then(setMap).catch(() => setMap(null))
   }, [mapRun?.name])
@@ -156,7 +158,7 @@ export function Home({ overview, live, go }: { overview: any; live: any; go: (v:
           <div>
             <Eyebrow>Instruction mapping</Eyebrow>
             <h2 className="title mt-2 text-[24px] font-medium">
-              Customers whose instructions belong together
+              Instructions that belong together
               {mapRun && <span className="text-ink-3"> · {runLabel(mapRun.name)}</span>}
             </h2>
           </div>
@@ -165,7 +167,8 @@ export function Home({ overview, live, go }: { overview: any; live: any; go: (v:
         {customers.length ? (
           <div className="grid grid-cols-3 gap-4">
             {customers.map((c: any, i: number) => (
-              <CustomerCard key={c.client_number} customer={c} instructions={map.instructions} index={i} compact />
+              <CustomerCard key={c.client_number} customer={c} instructions={map.instructions} index={i} compact
+                onOpen={(id) => setOpen({ customer: c.client_number, id })} />
             ))}
           </div>
         ) : (
@@ -175,6 +178,9 @@ export function Home({ overview, live, go }: { overview: any; live: any; go: (v:
           </div>
         )}
       </section>
+      <AnimatePresence>
+        {open && map && <MapExplorer map={map} run={mapRun?.name} focus={open} onClose={() => setOpen(null)} />}
+      </AnimatePresence>
     </div>
   )
 }

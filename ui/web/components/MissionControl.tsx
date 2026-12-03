@@ -5,6 +5,7 @@ import { useEffect, useState } from "react"
 import { get, Kind, KIND, post, runLabel, spring, usePoll } from "@/lib/api"
 import { Button, Chip, cx, Empty, PageHead, RunPicker, Sheet, Spinner, Verdict } from "./ui"
 import { Console } from "./LiveRun"
+import { ResultsFile } from "./McProgress"
 
 export function MissionControl({ names, job, focus }: { names: any; job: any; focus: string | null }) {
   const runs = usePoll(() => get("mc/runs"), 6000)
@@ -57,6 +58,7 @@ export function MissionControl({ names, job, focus }: { names: any; job: any; fo
         ) : null}
       />
       <RunPicker id="mc" runs={(runs.data || []).map((r: any) => ({ name: r.name, label: runLabel(r.name), hint: `${r.sent}/${r.bundles}` }))} value={run} onChange={setRun} />
+      {run && view.data && <div className="mb-4"><ResultsFile run={run} wb={view.data.workbook} /></div>}
 
       <div className="card overflow-hidden">
         <div className="grid grid-cols-[44px_1fr_90px_70px_70px_200px] items-center gap-3 border-b border-line px-5 py-3 text-[12px] font-medium text-ink-3">
