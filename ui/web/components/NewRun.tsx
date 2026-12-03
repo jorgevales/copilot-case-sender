@@ -284,7 +284,7 @@ export function Switch({ on }: { on: boolean }) {
 
 function StepCases({ info, choice, setChoice, first, setFirst, one, setOne, ids, setIds, vals, setVals, from, setFrom, to, setTo, scope, scopeErr }: any) {
   const [q, setQ] = useState("")
-  const list = info?.lists?.[choice] || []
+  const list = Array.isArray(info?.lists?.[choice]) ? info.lists[choice] : []   // lists.received is a {from, to} range
   const shown = list.filter((e: any) => !q || (e.value + " " + e.label).toLowerCase().includes(q.toLowerCase())).slice(0, 80)
   return (
     <div className="grid grid-cols-[280px_1fr] gap-8">
