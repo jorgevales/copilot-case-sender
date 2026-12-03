@@ -7,7 +7,7 @@ Three parts work **at the same time**; Mission Control (the company's review wor
 |---|---|---|---|
 | `1_system1_documents/` | **System 1** | Per case: every Received Document + the Audit Trail from System 1 | the ONE System 1 tab of the **systems Edge** (port 9223) |
 | `2_system2_snapshots/` | **System 2** | All account snapshots from System 2, in bulk (usually done before case 1) | signed-in requests with the systems Edge's cookies (no tab) |
-| `3_mission_control/` | **Mission Control** | Packs the run's cases into **bundles** (one customer + one Sub Worktype each), sends each one with its files to the merged workflow (which converts them), one run at a time, and reads the results back (see its README) | no browser |
+| `3_mission_control/` | **Mission Control** | Packs the run's cases into **bundles** (one customer + one Sub Worktype each), sends each one with its files to the combined flow (which converts them; a big bundle is converted first by the conversion flow), one run at a time, and reads the results back (see its README) | no browser |
 | `orchestrator/` | Coordinator | The **menu**; asks for the BAM Report and the run choice, starts everything, hands complete cases over, writes the reports | no browser |
 | `shared/core.py` | Core | Settings + setup + check, storage rules and write guard, redaction, the console log, the fast Playwright start on S:, the hand-over feed | — |
 | `shared/pipeline.py` | Contract | The small files the parts use to work together (read its header) | — |
@@ -34,8 +34,10 @@ stay in your local, git-ignored `sender_config.json`.
 1. Keep this whole folder together on `S:`.
 2. Double-click `Run.cmd`. It asks once for `PYTHON_EXECUTABLE` (paste the path; quotes are fine) and starts `setup`
    the first time.
-3. `setup` asks for `CASES_ROOT`, `PYTHON_EXECUTABLE`, `EDGE_EXECUTABLE`, `RUNTIME_ROOT` and the BAM Reports folder,
-   then, **once**, the pages the tool connects to (your original Part 1 / Part 2 scripts have each one):
+3. `setup` goes through **5 numbered steps** (Enter alone keeps the value in [brackets]; nothing is saved until the
+   end): 1 folders and programs (`CASES_ROOT`, `PYTHON_EXECUTABLE`, `EDGE_EXECUTABLE`, `RUNTIME_ROOT`, the BAM Reports
+   folder), 2 + 3 the pages the tool connects to (your original Part 1 / Part 2 scripts have each one), 4 Mission
+   Control, 5 speed and screen options:
    - **System 1** (case documents): its inbox page (My Inbox), the document viewer marker (optional; without it
      documents are opened one by one, slower) and the brand control pattern(s).
    - **System 2** (account snapshots): a page that shows "logout" when signed in, the account summary page (with
@@ -43,10 +45,11 @@ stay in your local, git-ignored `sender_config.json`.
      (each with `{account}`) and the customer summary page (with `{customer}`; see `2_system2_snapshots/README.md`).
    - **A name for each system** (shown on screen, in the menu and in your own `Already sent log.xlsx`; the shareable
      reports keep "System 1" / "System 2").
-   - **Mission Control**: the trigger address of the merged "with conversion" workflow (leave it empty until you have
-     it and it is approved: bundles
-     are then prepared and saved, not sent), how to sign in (`token`, `key` or `none`), the refresh-token details
-     from Insomnia (optional) and which Sub Worktypes it reviews.
+   - **Mission Control**: the trigger address of each of its 3 flows - **flow 3, combined** (the main one: every
+     bundle goes here; empty = bundles are prepared and saved, not sent), **flow 1, conversion only** and **flow 2,
+     review only** (the backup route for a bundle over the size limit or out of memory; optional) - which flow reviews
+     the backup route's text (3 = combined, recommended; or 2), the size limit (default 5 MB), how to sign in
+     (`token`, `key` or `none`), the refresh-token details from Insomnia (optional) and which Sub Worktypes it reviews.
 
    These stay only in your local, git-ignored `sender_config.json`, so **updating the project (git pull) never
    changes them**. **No System 1 / System 2 address is written in the code.** Run setup again at any time (menu 6, or

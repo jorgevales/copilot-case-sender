@@ -3,10 +3,32 @@
 `mission_control.py` packs the run's cases into **bundles** for the company's Mission Control workflow and sends them
 to its trigger. It is the default System 3 (setting `reviewer = mission_control`). Agreed with the user on 2026-11-30.
 
-**Since 2026-12-03: ONE merged workflow**, "CCLA Daily Statics Oversight AI Review – with conversion", converts the
-files itself. Put ITS trigger address in setup (`mission_control_url`; use it only once it is approved). The script
-no longer calls a conversion workflow: each bundle goes with its files inside (`documents[].contentBase64`), **one
-run at a time**. *Proposed* until the first VDI run.
+**Mission Control has 3 flows** (2026-12-03). Setup (menu 6, step 4) asks for each one's trigger address; none is
+in the code:
+
+| Flow | Setting | What it does | Used for |
+|---|---|---|---|
+| 3 - Combined (main) | `mission_control_url` | converts the files AND reviews them | every bundle, first |
+| 1 - Conversion only | `mission_control_convert_url` | turns ONE file into text | the backup route |
+| 2 - Review only | `mission_control_review_url` | reviews text already converted | the backup route, only when chosen |
+
+**Route per bundle** (after the 3 Dec live run, `CCLA_Conversion_Script_Changes_for_Claude (1).md`):
+- **inline**: the whole request is `mission_control_inline_mb` (default 5 MB) or less: the bundle goes as it was
+  prepared, its files inside (`documents[].contentBase64`), to flow 3.
+- **pre-converted** (the backup route; needs flow 1): the request is bigger, or an inline run ended `Failed` with
+  `OutOfMemoryException`. Each **unique** file (SHA-256 of its bytes) goes through flow 1, **one at a time** (its 7
+  fields); `convertedDocument` is read from the run. Each instruction gets the text in its own
+  `instructions[].documents[].markdown`, with **its own header lines** (`=== DOCUMENT`, `instructionId:`,
+  `fileName:`, `uploadedAt:`, `mapOriginLabel:`, `=== END DOCUMENT`; `conversion:` and `CONTENT:` untouched). Then
+  the text alone (`"documents": []`) goes for review to flow 3 - or flow 2 when setup says
+  `mission_control_text_review = 2` (default 3: every case is judged by the same agents). A conversion that ends out
+  of memory is sent once more after 60 s; any other failure gets the `CONVERSION FAILED` note under the same header
+  lines, and the script adds the file warning to the group's result and log line (the flow cannot see it). Converted
+  text is kept in `<run>\converted\<sha256>.md`, so a menu 5 run again never converts a file twice;
+  `conversion_log.csv` has one line per conversion (IDs and status only).
+- Without flow 1 every bundle goes inline, whatever its size (a warning is shown), and nothing is ever sent twice.
+
+*Proposed* until the first VDI run.
 
 | File | What it does |
 |---|---|
@@ -47,7 +69,8 @@ every 4 s. Menu 5 runs inside the menu's own Python (no second start from S:). A
    - `RUNTIME_ROOT\mission-control\<run>\bundles\<groupId>.json`: ready to send;
    - `RUNTIME_ROOT\mission-control\<run>\held\<groupId>.json`: failed a check; never sent.
 2. **Menu 5 sends.** Pick a prepared run (Enter = the newest). The bundles not sent yet are listed **biggest
-   first**: number, size of its files (MB), documents, instructions, bundle name, and a mark when over the warning size.
+   first**: number, size of its files (MB), documents, instructions, bundle name, and `big: backup route` when its
+   request will likely be over the size limit (files + a third for base64; the exact size is measured at send time).
    Then choose which to send:
 
    | Type | Sends |
@@ -62,20 +85,21 @@ every 4 s. Menu 5 runs inside the menu's own Python (no second start from S:). A
    You confirm the choice (Enter = yes, `n` = choose again). Only then is the token asked. The chosen bundles go
    **smallest first**, **one run at a time**. The ones not chosen stay ready for the next menu 5. No BAM Report
    question.
-   - **Each bundle (since 2026-12-03)**: sent as it was prepared to the merged workflow, all top-level fields plus
-     the filled `documents[]` (see "What a bundle holds"). Then its run is read (step 3) until it is `Completed`,
+   - **Each bundle (since 2026-12-03)**: sent by its route (above). Then its run is read (step 3) until it is `Completed`,
      `Failed` or `Cancelled`, **up to 45 minutes** (Mission Control can restart a run from the start, so long waits
      are normal), and only then does the next bundle go. A group is never re-sent while its run is Pending/Running.
-   - **Out of memory**: a run that ends `Failed` with an error containing `OutOfMemoryException` is sent once more
-     after 60 s; failing again, it is logged as failed and the next bundle goes. **Any other failure is not re-sent**:
-     logged, and the next bundle goes.
+   - **Out of memory**: the same body is never sent twice. An inline run that ends `Failed` with
+     `OutOfMemoryException` goes once more by the backup route (when flow 1 is set up); failing again, it is logged as
+     failed and the next bundle goes. **Any other failure is not re-sent**: logged, and the next bundle goes.
    - **Over 45 minutes**: labelled `Run didn't complete in more than 45 minutes. Please review inside Mission
      Control` (results file + workbook "Not finished"); never sent again by itself.
-   - **`run_log.csv`** beside `sent_log.csv`: one line per run - `groupId, runId, workflowVersion, status, seconds,
-     documents` (number of `documents[]` entries), `filesMB` (before base64), and from the final output the count of
-     `CONVERSION FAILED` and of `[Page N: blank or unreadable`. The same line is shown on screen. Where the run
-     carries its version is *Proposed* (`workflowVersion`, `version` or `workflow.version`; else `unknown`).
-   - A bundle whose files are bigger than `mission_control_warn_mb` (default 5 MB) is warned about but still sent.
+   - **`run_log.csv`** beside `sent_log.csv`: one line per run - `groupId, runId, route` (inline / pre-converted),
+     `workflowVersion, status, seconds, documents` (number of `documents[]` entries), `uniqueFiles`, `filesMB` (before
+     base64), `requestMB` (the whole request), the count of `CONVERSION FAILED` and of `[Page N: blank or unreadable`
+     in the final output, and `fileWarning` (yes/no). The same line is shown on screen. Where the run carries its
+     version is *Proposed* (`workflowVersion`, `version` or `workflow.version`; else `unknown`).
+   - **`poll_log.csv`**: every look at a run - what came back (its status, else the HTTP code or error), its size in
+     bytes and how long it took.
    - **The token** (`mission_control_auth = token`, the default) is taken from `MC_TOKEN` if it is set, else you
      paste it when asked. What you paste is SHOWN (user, 2026-12-01: to check it is the right one), then one check
      line: its length, first/last characters and when it expires (an old, expired token says so). Never saved or
@@ -99,7 +123,10 @@ every 4 s. Menu 5 runs inside the menu's own Python (no second start from S:). A
    - first the runs sent by an earlier menu 5 that have no result yet are waited for (up to 45 minutes each), then
      each bundle is sent and its run read every 4 s until it is `Completed` / `Failed` / `Cancelled`. Any other
      status is shown once and waited on. Ctrl+C stops menu 5: a run already started goes on in Mission Control and
-     the next menu 5 waits for it first. Three "not found" answers (404) in a row: failed ("run not found").
+     the next menu 5 waits for it first. A look that times out or gets an error is **unknown** (never "Running"),
+     shown each time with its HTTP code or error; **5 unknown looks in a row** = stop waiting, labelled `check Mission
+     Control by hand: <runId>` (workbook "Not finished"). Reading waits up to 120 s (a run's details hold its whole
+     input twice: slow).
    - the address: `GET .../api/mission-control/teams/<team>/workflow-runs/<runId>`, the server and team taken from the
      trigger address (it must be the standard `.../integrations/teams/<team>/workflows/<workflow>/trigger`), the same
      token. The first answer's top-level keys (never data) are shown, because the shape is not verified yet.

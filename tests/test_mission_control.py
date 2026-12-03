@@ -354,8 +354,9 @@ def test_a_run_is_waited_for_a_fresh_token_asked_and_a_run_over_45_minutes_label
     def sleep(s):
         now[0] += s
     cfg, pending, tok = DU.mc_cfg(mission_control_url=URL), {"G1": "R-1", "G2": "R-2"}, {"v": "OLD"}
+    info = {"route": "inline", "documents": 3, "uniqueFiles": 2, "filesMB": 1.5, "requestMB": 2.0}
     run = MC.finish(cfg, out, "G1", "R-1", tok, lambda _: "Bearer NEW", opener, sleep, lambda: now[0], pending, {}, 0,
-                    3, 1.5)
+                    info)
     assert run["id"] == "R-1" and pending == {"G2": "R-2"} and tok["v"] == "NEW"
     assert ("R-1", "Bearer OLD") in seen and seen[-1][1] == "Bearer NEW"
     saved = json.loads((out / MC.RESULTS / "G1.json").read_text("utf-8"))
@@ -366,8 +367,11 @@ def test_a_run_is_waited_for_a_fresh_token_asked_and_a_run_over_45_minutes_label
     assert late["outcome"] == "not finished" and late["error"] == MC.NOT_FINISHED
     assert MC.NOT_FINISHED in capsys.readouterr().out
     log = list(csv.DictReader(io.StringIO((out / MC.RUN_LOG).read_text("utf-8"))))
-    assert [(r["groupId"], r["workflowVersion"], r["status"], r["documents"], r["filesMB"]) for r in log] == \
-        [("G1", "7", "Completed", "3", "1.50"), ("G2", "unknown", "not finished", "", "")]
+    assert [(r["groupId"], r["route"], r["workflowVersion"], r["status"], r["documents"], r["uniqueFiles"],
+             r["filesMB"], r["requestMB"]) for r in log] == \
+        [("G1", "inline", "7", "Completed", "3", "2", "1.50", "2.00"), ("G2", "", "unknown", "not finished", "", "", "", "")]
+    polls = list(csv.DictReader(io.StringIO((out / MC.POLL_LOG).read_text("utf-8"))))
+    assert [p["answer"] for p in polls[:2]] == ["Pending", "Completed"] and int(polls[0]["bytes"]) > 0
     with pytest.raises(MC.KeyRefused):                                     # no fresh token: the caller stops
         MC.finish(cfg, out, "G3", "R-3", {"v": "T"}, lambda _: "",
                   lambda req, timeout: (_ for _ in ()).throw(urllib.error.HTTPError("u", 403, "x", {}, None)),
@@ -440,23 +444,131 @@ def bundles_in(base, names):
     return out, [out / MC.BUNDLES / f"{n}.json" for n in names]
 
 
-def test_bundles_go_one_run_at_a_time_and_only_out_of_memory_is_sent_again(base):
-    out, files = bundles_in(base, ["G1", "G2", "G3", "G4"])
-    oom = ("Failed", "System.OutOfMemoryException: page images")
-    mc = FakeMC({"RUN-1": oom, "RUN-4": ("Failed", "agent crashed"), "RUN-5": oom, "RUN-6": oom})
+def test_bundles_go_one_run_at_a_time_and_without_a_conversion_flow_nothing_is_sent_twice(base):
+    out, files = bundles_in(base, ["G1", "G2", "G3"])
+    mc = FakeMC({"RUN-1": ("Failed", "System.OutOfMemoryException: page images"), "RUN-2": ("Failed", "agent crashed")})
     slept, pending = [], {}
-    stopped = MC.send_bundles(DU.mc_cfg(runtime_root=str(base)), out, files, {"v": "T"}, 5, None, mc, slept.append, lambda: 0, pending)
-    assert stopped == "" and pending == {}
-    # G1: OOM -> again after 60 s -> reviewed; G2 reviewed; G3 other failure: not again; G4: OOM twice -> failed
-    assert [p["groupId"] for p in mc.posts] == ["G1", "G1", "G2", "G3", "G4", "G4"]
-    assert mc.log == [x for n in range(1, 7) for x in (("POST", f"RUN-{n}"), ("DONE", f"RUN-{n}"))]   # never 2 at once
-    assert slept.count(MC.OOM_WAIT) == 2
-    assert mc.posts[0]["documents"] == BUNDLE["documents"]                 # the files go in the run itself
+    stopped = MC.send_bundles(DU.mc_cfg(runtime_root=str(base)), out, files, {"v": "T"}, 5, None, mc, slept.append,
+                              lambda: 0, pending)
+    assert stopped == "" and pending == {} and MC.OOM_WAIT not in slept
+    assert [p["groupId"] for p in mc.posts] == ["G1", "G2", "G3"]          # the same body is never sent twice
+    assert mc.log == [x for n in range(1, 4) for x in (("POST", f"RUN-{n}"), ("DONE", f"RUN-{n}"))]   # never 2 at once
+    assert mc.posts[0]["documents"] == BUNDLE["documents"]                 # inline: the files go in the run itself
     results = MC.load_results(out)
-    assert {g: (r["runId"], r["outcome"]) for g, r in results.items()} == {
-        "G1": ("RUN-2", "reviewed"), "G2": ("RUN-3", "reviewed"), "G3": ("RUN-4", "failed"), "G4": ("RUN-6", "failed")}
+    assert {g: r["outcome"] for g, r in results.items()} == {"G1": "failed", "G2": "failed", "G3": "reviewed"}
     log = list(csv.DictReader(io.StringIO((out / MC.RUN_LOG).read_text("utf-8"))))
-    assert len(log) == 6 and {r["documents"] for r in log} == {"1"} and log[0]["filesMB"] == "0.00"
+    assert [r["route"] for r in log] == ["inline"] * 3 and log[0]["documents"] == "1" and log[0]["filesMB"] == "0.00"
+
+
+CONVERT = DU.MC_BASE + "W-1/trigger"                  # flow 1, conversion only (FakeMC: its runs are CONV-n)
+REVIEW_ONLY = DU.MC_BASE + "W-2/trigger"
+
+
+class FakeFlows(FakeMC):
+    """The 3 flows: POST to flow 1 -> CONV-n, whose run holds convertedDocument (its header from the posted fields);
+    any other POST -> RUN-n as in FakeMC.  `bad` = fileNames whose conversion fails ('oom' = out of memory once)."""
+
+    def __init__(self, statuses=None, bad=None):
+        super().__init__(statuses)
+        self.converted, self.bad, self.urls, self.runs = [], dict(bad or {}), [], {}
+
+    def __call__(self, req, timeout):
+        if req.get_method() == "POST":
+            self.urls.append(req.full_url)
+        if req.get_method() == "POST" and req.full_url == CONVERT:
+            e = json.loads(json.loads(req.data)["triggerInput"])
+            self.converted.append(e["fileName"])
+            run_id = f"CONV-{len(self.converted)}"
+            block = "\n".join([f"=== DOCUMENT {e['documentId']} ===", *(f"{k}: {e[k]}" for k in MC.HEADER_KEYS),
+                                "conversion: ok", "CONTENT:", "fileName: a line of the letter itself",
+                                f"=== END DOCUMENT {e['documentId']} ==="])
+            bad = self.bad.pop(e["fileName"], None) if e["fileName"] in self.bad else None
+            self.runs[run_id] = ({"status": "Failed", "error": "System.OutOfMemoryException"} if bad == "oom" else
+                                 {"status": "Failed", "error": "unreadable"} if bad else
+                                 {"status": "Completed", "variables": [{"key": "convertedDocument", "value": block}]})
+            return DU.Resp(202, json.dumps({"runId": run_id}).encode())
+        run_id = req.full_url.rsplit("/", 1)[1]
+        if run_id in self.runs:
+            return DU.Resp(200, json.dumps({"id": run_id, **self.runs[run_id]}).encode())
+        return super().__call__(req, timeout)
+
+
+def test_a_big_bundle_goes_by_the_backup_route_each_unique_file_converted_once_with_each_instructions_header(base):
+    shared, other = base64.b64encode(b"%PDF shared").decode(), base64.b64encode(b"%PDF other").decode()
+    docs = [{**entry("D1", "i1", "D1_letter.pdf"), "contentBase64": shared},
+            {**entry("D7", "i2", "D7_copy.pdf"), "contentBase64": shared, "uploadedAt": "2026-11-21T10:00:00"},
+            {**entry("D2", "i2", "D2_form.pdf"), "contentBase64": other},
+            {**entry("D2-ATT1", "i2", "D2-ATT1_scan.pdf"), "contentBase64": ""}]          # unreadable: no file to convert
+    bundle = {"groupId": "G1", "documents": docs, "instructions": [
+        {"instructionId": "i1", "documents": [{"documentId": "D1", "fileName": "D1_letter.pdf"}]},
+        {"instructionId": "i2", "documents": [{"documentId": "D7", "fileName": "D7_copy.pdf"},
+                                              {"documentId": "D2", "fileName": "D2_form.pdf"},
+                                              {"documentId": "D9", "fileName": "D9_same_as_D2.pdf"}]}]}
+    out = base / "run"
+    (out / MC.BUNDLES).mkdir(parents=True)
+    (out / MC.BUNDLES / "G1.json").write_text(json.dumps(bundle), "utf-8")
+    mc, slept = FakeFlows(bad={"D2_form.pdf": "oom"}), []
+    cfg = DU.mc_cfg(runtime_root=str(base), mission_control_convert_url=CONVERT)
+    assert MC.send_bundles(cfg, out, [out / MC.BUNDLES / "G1.json"], {"v": "T"}, 0.0001, None, mc, slept.append,
+                           lambda: 0, {}) == ""
+    assert mc.converted == ["D1_letter.pdf", "D2_form.pdf", "D2_form.pdf"]   # same bytes once; out of memory: once more
+    assert slept.count(MC.OOM_WAIT) == 1 and mc.urls[-1] == DU.MC_BASE + "W-9/trigger"   # the text -> flow 3
+    sent = mc.posts[-1]
+    assert sent["documents"] == []
+    i1, i2 = ({d["documentId"]: d["markdown"] for d in i["documents"]} for i in sent["instructions"])
+    assert i1["D1"].startswith("=== DOCUMENT D1 ===\ninstructionId: i1\nfileName: D1_letter.pdf")
+    assert i2["D7"].startswith("=== DOCUMENT D7 ===\ninstructionId: i2\nfileName: D7_copy.pdf")   # D1's text, its header
+    assert "uploadedAt: 2026-11-21T10:00:00" in i2["D7"] and i2["D7"].endswith("=== END DOCUMENT D7 ===")
+    assert "conversion: ok\nCONTENT:\nfileName: a line of the letter itself" in i2["D7"]    # the text is never touched
+    assert "instructionId: i2" in i2["D2"] and MC.FAILED_TEXT not in i2["D2"]
+    assert MC.FAILED_TEXT in i2["D2-ATT1"] and "fileName: D2-ATT1_scan.pdf" in i2["D2-ATT1"]   # its own line, added
+    assert MC.SAME_FILE_TEXT in i2["D9"] and MC.FAILED_TEXT not in i2["D9"]
+    result = MC.load_results(out)["G1"]
+    assert result["outcome"] == "reviewed" and result["fileWarning"] == MC.FILE_WARNING
+    (row,) = csv.DictReader(io.StringIO((out / MC.RUN_LOG).read_text("utf-8")))
+    assert (row["route"], row["documents"], row["uniqueFiles"], row["conversionFailed"], row["fileWarning"]) == \
+        ("pre-converted", "4", "3", "1", "yes")
+    assert sorted(f.name for f in (out / MC.CONVERTED).iterdir()) == sorted(MC.sha(d) + ".md" for d in docs[1:3])
+
+
+def test_an_inline_run_out_of_memory_goes_once_more_by_the_backup_route_and_text_can_go_to_flow_2(base):
+    out, files = bundles_in(base, ["G1", "G2"])
+    oom = ("Failed", "System.OutOfMemoryException: page images")
+    mc = FakeFlows({"RUN-1": oom, "RUN-3": oom, "RUN-4": oom})
+    cfg = DU.mc_cfg(runtime_root=str(base), mission_control_convert_url=CONVERT,
+                    mission_control_review_url=REVIEW_ONLY, mission_control_text_review="2")
+    assert MC.send_bundles(cfg, out, files, {"v": "T"}, 5, None, mc, lambda s: None, lambda: 0, {}) == ""
+    # G1: inline OOM -> converted -> text to flow 2 -> reviewed.  G2: inline OOM -> converted -> OOM again -> failed
+    assert [u.rsplit("/", 2)[1] for u in mc.urls] == ["W-9", "W-1", "W-2", "W-9", "W-2"]   # G2's file: converted already
+    assert [p["documents"] == [] for p in mc.posts] == [False, True, False, True]
+    assert {g: r["outcome"] for g, r in MC.load_results(out).items()} == {"G1": "reviewed", "G2": "failed"}
+    log = list(csv.DictReader(io.StringIO((out / MC.RUN_LOG).read_text("utf-8"))))
+    assert [(r["groupId"], r["route"]) for r in log] == [("G1", "inline"), ("G1", "pre-converted"), ("G2", "inline"),
+                                                         ("G2", "pre-converted")]
+
+
+def test_five_looks_in_a_row_without_a_status_mean_check_mission_control_by_hand(base, capsys):
+    out = base / "run"
+    out.mkdir()
+    answers = [TimeoutError("timed out"), DU.Resp(200, b'{"status": "Running"}'), TimeoutError("timed out")] + \
+              [urllib.error.HTTPError("u", 500, "x", {}, io.BytesIO())] * 4
+
+    def opener(req, timeout):
+        assert timeout == MC.READ_TIMEOUT
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+    pending = {"G1": "R-1"}
+    run = MC.finish(DU.mc_cfg(), out, "G1", "R-1", {"v": "T"}, None, opener, lambda s: None, lambda: 0, pending, {}, 0)
+    assert run["status"] == "Unknown" and answers == [] and pending == {}  # the count starts again after a status
+    saved = json.loads((out / MC.RESULTS / "G1.json").read_text("utf-8"))
+    assert saved["outcome"] == "not finished" and saved["error"] == "check Mission Control by hand: R-1"
+    shown = capsys.readouterr().out
+    assert "check Mission Control by hand: R-1" in shown and "HTTP 500" in shown and "TimeoutError" in shown
+    polls = list(csv.DictReader(io.StringIO((out / MC.POLL_LOG).read_text("utf-8"))))
+    assert [p["answer"] for p in polls] == ["TimeoutError: timed out", "Running", "TimeoutError: timed out"] + \
+        ["HTTP 500"] * 4
 
 
 def test_an_earlier_run_still_going_is_waited_for_before_anything_is_sent(base):

@@ -401,12 +401,23 @@ def test_the_mission_control_settings_are_checked_without_showing_the_key():
     assert S.mission_control_problems(mc_cfg(mission_control_url="")) == []          # not connected yet is fine
     bad = S.mission_control_problems(mc_cfg(mission_control_url="http://mc.example.invalid",
                                             mission_control_auth="key", mission_control_key="",
-                                            mission_control_in_scope=[], mission_control_warn_mb=0))
+                                            mission_control_in_scope=[], mission_control_inline_mb=0))
     assert any("https://" in p for p in bad) and any("mission_control_key is not set" in p for p in bad)
-    assert any("mission_control_in_scope" in p for p in bad) and any("mission_control_warn_mb" in p for p in bad)
+    assert any("mission_control_in_scope" in p for p in bad) and any("mission_control_inline_mb" in p for p in bad)
     local = "http://127.0.0.1:9/api/mission-control/integrations/teams/T-1/workflows/W/trigger"
     assert S.mission_control_problems(mc_cfg(mission_control_url=local)) == []
     assert all("SECRET" not in p for p in bad)
+    # the 3 flows: backup addresses checked the same way, one team, and flow 2 only reviews text when it has an address
+    flows = mc_cfg(mission_control_convert_url=MC_BASE + "W-1/trigger", mission_control_review_url=MC_BASE + "W-2/trigger",
+                   mission_control_text_review="2")
+    assert S.mission_control_problems(flows) == []
+    assert S.mission_control_problems(mc_cfg(mission_control_text_review="2")) == [
+        "mission_control_text_review is '2' but flow 2 (review only) has no address"]
+    other_team = MC_BASE.replace("/T-1/", "/T-2/") + "W-1/trigger"
+    assert S.mission_control_problems(mc_cfg(mission_control_convert_url=other_team)) == [
+        "the 3 Mission Control flows must be in the same team"]
+    assert any(p.startswith("mission_control_review_url (Flow 2") for p in
+               S.mission_control_problems(mc_cfg(mission_control_review_url="https://x.invalid/trigger")))
 
 
 def test_skipping_a_case_already_sent_skips_its_whole_bundle():

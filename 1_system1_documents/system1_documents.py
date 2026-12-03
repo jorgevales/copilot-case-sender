@@ -5,7 +5,7 @@ For each case of the run (CSV order), in the ONE System 1 tab of the systems Edg
 search the instruction ID -> open it -> verify the exact ID and the account on Overview (the account must be the CSV's)
 -> download every Received Document + the Audit Trail into CASES_ROOT\\.work\\<id> - <ACCOUNT> -> back to My Inbox.
 A finished case is announced in RUNTIME_ROOT\\pipeline\\downloads\\<id>.json; the coordinator adds the System 2 snapshot
-and moves the folder into CASES_ROOT, where the Copilot sender (Part 3) picks it up while this part goes on.
+and moves the folder into CASES_ROOT, where Mission Control (Part 3) packs it while this part goes on.
 Documents table (2026-11-26): the Received Documents table (the one with a "Document ID" column) is read by its headers;
 each file is saved as '<Document ID>_<Document Name>'; a document this run already saved for an earlier instruction is
 copied from that folder instead of fetched again; the case's table goes into its folder as '_Documents Table.json'

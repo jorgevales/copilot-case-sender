@@ -300,7 +300,12 @@ DEFAULTS = {
     "system1_name": "System 1", "system2_name": "System 2",
     "bam_reports_dir": "",            # the folder you drop each BAM Report .xlsx into ("" = <this folder>\BAM Reports)
     # System 3 = Mission Control.  Endpoints and keys live ONLY in the git-ignored sender_config.json.
-    "mission_control_url": "",        # the merged workflow's /trigger endpoint (https://...; it converts the files too); "" = not connected yet: bundles only saved
+    # Its 3 flows, each a /trigger address (https://...); "" = not set up:
+    "mission_control_url": "",        # flow 3, COMBINED (main): converts the files AND reviews them; "" = not connected yet: bundles only saved
+    "mission_control_convert_url": "",  # flow 1, CONVERSION only (backup route): one file -> its text
+    "mission_control_review_url": "",   # flow 2, REVIEW only (backup route, when chosen below): text -> the review
+    "mission_control_text_review": "3",  # which flow reviews the backup route's text: "3" combined, "2" review only
+    "mission_control_inline_mb": 5,   # a bundle whose request is bigger goes by the backup route (when flow 1 is set)
     "mission_control_auth": "token",  # "token" (Bearer: mission_control_tokens.txt, MC_TOKEN or pasted), "key" or "none"
     "mission_control_key": "",        # SECRET: never printed, never in a report
     "mission_control_key_header": "api-key",
@@ -309,7 +314,6 @@ DEFAULTS = {
     "mission_control_client_id": "",  # "" = the access token's own client ID (azp / appid)
     "mission_control_scope": "",      # "" = the access token's own scopes
     "mission_control_timeout": 120,   # seconds to wait for Mission Control to accept one bundle
-    "mission_control_warn_mb": 5,     # a bundle bigger than this is warned about (still sent; the real limit is unknown)
     # Sub Worktypes packed into Mission Control bundles (System 1's labels, compared loosely); others are not sent
     "mission_control_in_scope": ["Change of Signature", "Change of Correspondent", "Change of Mandate",
                                  "Change of Bank Details", "Change of Address"],
@@ -367,47 +371,113 @@ def ask_secret(prompt: str, current: str) -> str:
     return answer or current
 
 
+MC_FLOWS = (("mission_control_url", "Flow 3 - COMBINED (the main one)",
+             "converts the files AND reviews them. Every bundle is sent here first."),
+            ("mission_control_convert_url", "Flow 1 - CONVERSION ONLY (backup)", "turns one file into text."),
+            ("mission_control_review_url", "Flow 2 - REVIEW ONLY (backup)", "reviews text that was already converted."))
+RUNS_PATH = re.compile(r"/integrations/teams/([A-Za-z0-9-]+)/workflows/[A-Za-z0-9-]+/trigger/?$")
+
+
+def ask_choice(prompt: str, choices: tuple, default: str) -> str:
+    """Asks until the answer is one of `choices` (Enter = the default)."""
+    while True:
+        answer = ask_text(prompt, default).strip().lower()
+        if answer in choices:
+            return answer
+        print(f"  Please type one of: {', '.join(choices)}.")
+
+
 def ask_mission_control(cur: dict) -> None:
-    """Part 3 = Mission Control: its endpoint (empty = not connected yet) and how to sign in to it."""
-    print("\nMISSION CONTROL - the run's cases are packed into bundles (one customer + one Sub Worktype each) for the\n"
-          "  company workflow; a full run prepares them, menu 5 sends them.  Leave the address empty until you have it.")
-    cur["mission_control_url"] = ask_text("  Mission Control trigger address of the merged 'with conversion' workflow "
-                                          "(https://...; Enter = not connected yet)", cur.get("mission_control_url") or "", True)
-    auth = ask_text("  How to sign in: token (asked at send time, or MC_TOKEN), key, or none",
-                    cur.get("mission_control_auth") or "token").strip().lower()
-    cur["mission_control_auth"] = auth if auth in ("none", "key", "token") else "token"
-    scope = ask_text("  Sub Worktypes sent to Mission Control (comma-separated)",
+    """STEP 4 = Mission Control: its 3 flows' addresses, the backup route, and how to sign in."""
+    print("\nSTEP 4 of 5 - MISSION CONTROL (where the cases are reviewed)\n"
+          "  A full run packs the cases into bundles (one customer + one Sub Worktype each); menu 5 sends them.\n"
+          "  Mission Control has 3 flows. For each one, paste its trigger address: it starts with https:// and ends\n"
+          "  with /trigger. Press Enter alone to leave one empty - you can add it later by running setup again.\n")
+    for _, title, what in MC_FLOWS:
+        print(f"    {title}: {what}")
+    print("\n  The BACKUP ROUTE is for a bundle bigger than the size limit asked below, or one that runs out of\n"
+          "  memory in flow 3: its files go through flow 1 one at a time, then only the text is sent for review.\n")
+    for key, title, _ in MC_FLOWS:
+        while True:
+            cur[key] = ask_text(f"  {title} - trigger address", cur.get(key) or "", True)
+            bad = trigger_problem(cur[key])
+            if not bad:
+                break
+            print(f"  That address {bad} - paste it again, or press Enter alone to leave it empty.")
+            cur[key] = ""                           # Enter alone now really leaves it empty
+    while True:
+        cur["mission_control_text_review"] = ask_choice(
+            "  After the backup route converts the files, which flow reviews the text?\n"
+            "    3 = flow 3, combined (recommended: every case is judged by the same agents)\n"
+            "    2 = flow 2, review only\n"
+            "  Type 3 or 2", ("3", "2"), str(cur.get("mission_control_text_review") or "3"))
+        if cur["mission_control_text_review"] == "3" or cur.get("mission_control_review_url"):
+            break
+        print("  Flow 2 has no address yet - choose 3, or paste flow 2's address first (run setup again).")
+        cur["mission_control_text_review"] = "3"
+    while True:
+        value = ask_text("  Size limit in MB: a bundle bigger than this takes the backup route",
+                         f"{cur.get('mission_control_inline_mb') or 5:g}")
+        try:
+            cur["mission_control_inline_mb"] = float(value) if float(value) > 0 else None
+        except ValueError:
+            cur["mission_control_inline_mb"] = None
+        if cur["mission_control_inline_mb"]:
+            break
+        print("  Please type a number above 0, for example 5.")
+    cur["mission_control_auth"] = ask_choice(
+        "  How does the tool sign in to Mission Control?\n"
+        "    token = a sign-in token (normal): read from mission_control_tokens.txt, or pasted when sending\n"
+        "    key   = a fixed key, typed once here\n"
+        "    none  = no sign-in\n"
+        "  Type token, key or none", ("token", "key", "none"), cur.get("mission_control_auth") or "token")
+    scope = ask_text("  Which Sub Worktypes are sent to Mission Control? (comma-separated)",
                      ", ".join(cur.get("mission_control_in_scope") or DEFAULTS["mission_control_in_scope"]))
     cur["mission_control_in_scope"] = [s.strip() for s in scope.split(",") if s.strip()]
     if cur["mission_control_auth"] == "key":
         cur["mission_control_key_header"] = ask_text("  Name of the header that carries the key",
                                                      cur.get("mission_control_key_header") or "api-key")
         cur["mission_control_key"] = ask_secret("  Mission Control key", cur.get("mission_control_key") or "")
+        print(f"  Key: {'set' if cur.get('mission_control_key') else 'not set'}")
     else:                                         # no key kept on disk when it is not used
         cur["mission_control_key"] = ""
     if cur["mission_control_auth"] == "token":
-        print("  Refresh token (optional, pasted in menu 5): copy these from Insomnia's OAuth 2 tab; Enter = found from the token.")
+        print("  Automatic token renewal (optional): copy these 3 values from Insomnia's OAuth 2 tab.\n"
+              "  Press Enter alone to let the tool work them out from the token itself.")
         cur["mission_control_token_url"] = ask_text("  Access Token URL", cur.get("mission_control_token_url") or "", True)
         cur["mission_control_client_id"] = ask_text("  Client ID", cur.get("mission_control_client_id") or "", True)
         cur["mission_control_scope"] = ask_text("  Scope", cur.get("mission_control_scope") or "", True)
-    print(f"  Key: {'set' if cur.get('mission_control_key') else 'not set'}")
 
 
-RUNS_PATH = re.compile(r"/integrations/teams/([A-Za-z0-9-]+)/workflows/[A-Za-z0-9-]+/trigger/?$")
+def trigger_problem(url: str) -> str:
+    """'' when `url` is empty or a workflow's standard trigger address, else what is wrong (never the address)."""
+    if not url:
+        return ""
+    u = urlparse(url)
+    local = (u.hostname or "") in ("127.0.0.1", "localhost")
+    if not u.netloc or not (u.scheme == "https" or (u.scheme == "http" and local)):
+        return "must start with https://"
+    if not RUNS_PATH.search(u.path):                # the runs are read back through the team in this address
+        return "must be the workflow's standard trigger address (.../integrations/teams/<team>/workflows/<workflow>/trigger)"
+    return ""
 
 
 def mission_control_problems(cfg) -> list:
     """Problems of the Mission Control settings (labels only: never the address or the key in the text)."""
-    out = []
-    url = str(getattr(cfg, "mission_control_url", "") or "")
-    if url:
-        u = urlparse(url)
-        local = (u.hostname or "") in ("127.0.0.1", "localhost")
-        if not u.netloc or not (u.scheme == "https" or (u.scheme == "http" and local)):
-            out.append("mission_control_url must be an https:// address")
-        elif not RUNS_PATH.search(u.path):          # the runs are read back through the team in this address
-            out.append("mission_control_url must be the workflow's standard trigger address "
-                       "(.../integrations/teams/<team>/workflows/<workflow>/trigger)")
+    out, teams = [], set()
+    for key, title, _ in MC_FLOWS:
+        url = str(getattr(cfg, key, "") or "")
+        bad = trigger_problem(url)
+        if bad:
+            out.append(f"{key} ({title}) {bad}")
+        elif url:
+            teams.add(RUNS_PATH.search(urlparse(url).path).group(1))
+    if len(teams) > 1:                              # every run is read back through the combined flow's team
+        out.append("the 3 Mission Control flows must be in the same team")
+    if str(getattr(cfg, "mission_control_text_review", "3")) not in ("3", "2"):
+        out.append("mission_control_text_review must be '3' (combined flow) or '2' (review-only flow)")
+    elif str(cfg.mission_control_text_review) == "2" and not getattr(cfg, "mission_control_review_url", ""):
+        out.append("mission_control_text_review is '2' but flow 2 (review only) has no address")
     if getattr(cfg, "mission_control_auth", "none") not in ("none", "key", "token"):
         out.append("mission_control_auth must be 'token', 'key' or 'none'")
     elif cfg.mission_control_auth == "key":
@@ -422,9 +492,9 @@ def mission_control_problems(cfg) -> list:
     scope = getattr(cfg, "mission_control_in_scope", None)
     if not isinstance(scope, list) or not scope or not all(isinstance(s, str) and s.strip() for s in scope):
         out.append("mission_control_in_scope must be a list of Sub Worktype names")
-    mb = getattr(cfg, "mission_control_warn_mb", 5)
+    mb = getattr(cfg, "mission_control_inline_mb", 5)
     if isinstance(mb, bool) or not isinstance(mb, (int, float)) or mb <= 0:
-        out.append("mission_control_warn_mb must be a number above 0")
+        out.append("mission_control_inline_mb must be a number above 0")
     hours = getattr(cfg, "relationship_hours", 2)
     if isinstance(hours, bool) or not isinstance(hours, (int, float)) or not 0 < hours <= 168:
         out.append("relationship_hours must be a number of hours above 0 (at most 168)")
@@ -476,7 +546,12 @@ def setup_command() -> int:
     without touching source code.  Quotes around pasted paths are removed automatically."""
     cfg = load_config(required=False)
     cur = vars(cfg)
-    print("SETUP - paste each path (quotes are fine). Press Enter to keep the value shown.\n")
+    print("=" * 96 + "\nSETUP - the daily review's settings\n" + "=" * 96 + "\n"
+          "How to answer:\n"
+          "  - Paste a path or address and press Enter. Quotes around a path are fine.\n"
+          "  - A value in [brackets] is the one saved now: press Enter alone to keep it.\n"
+          "  - Nothing is saved until the end, and only if every answer checks out.\n\n"
+          "STEP 1 of 5 - FOLDERS AND PROGRAMS")
     def ask_dir(key, label, create=False, default=""):
         while True:
             value = ask(label, cur.get(key) or default)
@@ -492,21 +567,22 @@ def setup_command() -> int:
                 return str(p)
             print("  That file was not found - try again.")
 
-    cur["cases_root"] = ask_dir("cases_root", "Folder that contains the instruction-ID case folders (CASES_ROOT)")
-    cur["python_executable"] = ask_file("python_executable", "Embedded python.exe", "python.exe", sys.executable)
+    cur["cases_root"] = ask_dir("cases_root", "  Folder that holds the case folders (one folder per instruction ID)")
+    cur["python_executable"] = ask_file("python_executable", "  The embedded python.exe this tool runs with", "python.exe",
+                                        sys.executable)
     edge = next((str(p) for p in exe_candidates("edge") if p.is_file()), "")
-    cur["edge_executable"] = ask_file("edge_executable", "Installed msedge.exe", "msedge.exe", edge)
-    cur["runtime_root"] = ask_dir("runtime_root", "Runtime folder on S: for all tool files (RUNTIME_ROOT; created if missing)",
-                                  create=True, default=str(PROJECT / "sender_runtime"))
-    value = ask("Folder where you drop each BAM Report .xlsx (created if missing)",
-                cur.get("bam_reports_dir") or str(PROJECT / "BAM Reports"))
-    cur["bam_reports_dir"] = value
-    print("\nThe pages the daily pipeline connects to - pasted once, kept only in this computer's sender_config.json.\n"
-          "Your original Part 1 / Part 2 scripts have each value.\n"
-          "Each system also gets a NAME of your choice: shown on screen, in the menu and in your own logs. It is saved\n"
-          "on this computer only, so updating the project (git pull) never changes it - only running setup again does.\n\n"
-          "SYSTEM 1 - where the case documents are downloaded from (Part 1)")
-    cur["system1_name"] = ask_text("  Name for System 1", cur.get("system1_name") or "System 1").strip() or "System 1"
+    cur["edge_executable"] = ask_file("edge_executable", "  Microsoft Edge (msedge.exe)", "msedge.exe", edge)
+    cur["runtime_root"] = ask_dir("runtime_root", "  Folder on S: for the tool's own files - logs, bundles, results "
+                                  "(created if missing)", create=True, default=str(PROJECT / "sender_runtime"))
+    cur["bam_reports_dir"] = ask("  Folder where you drop each day's BAM Report .xlsx (created if missing)",
+                                 cur.get("bam_reports_dir") or str(PROJECT / "BAM Reports"))
+    print("\nSTEPS 2 and 3 - THE TWO SYSTEMS the cases are collected from\n"
+          "  Every page address below is in your original Part 1 / Part 2 scripts. They are kept only in this\n"
+          "  computer's sender_config.json, never in the project's code.\n"
+          "  Each system also gets a NAME of your choice, shown on screen and in your own logs. Updating the project\n"
+          "  (git pull) never changes it - only running setup again does.\n\n"
+          "STEP 2 of 5 - SYSTEM 1 (where the case documents are downloaded from)")
+    cur["system1_name"] = ask_text("  Your name for System 1", cur.get("system1_name") or "System 1").strip() or "System 1"
     cur["system1_url"] = ask_text("  Its inbox page address (the page that shows My Inbox)", cur.get("system1_url") or "")
     cur["system1_viewer_marker"] = ask_text(
         "  Document viewer marker: the text that names the viewer page in a document's link (the part of the\n"
@@ -516,8 +592,8 @@ def setup_command() -> int:
     cur["system1_brand_text"] = ask_text("  Brand control text pattern (the top-left logo's name, as in your original script)",
                                          cur.get("system1_brand_text") or "")
     cur["system1_brand_html"] = ask_text("  Logo markup pattern (Enter = none)", cur.get("system1_brand_html") or "", True)
-    print("\nSYSTEM 2 - where the account snapshots are retrieved from (Part 2)")
-    cur["system2_name"] = ask_text("  Name for System 2", cur.get("system2_name") or "System 2").strip() or "System 2"
+    print("\nSTEP 3 of 5 - SYSTEM 2 (where the account snapshots come from)")
+    cur["system2_name"] = ask_text("  Your name for System 2", cur.get("system2_name") or "System 2").strip() or "System 2"
     cur["system2_url"] = ask_text("  A page address that shows 'logout' when you are signed in", cur.get("system2_url") or "")
     cur["system2_account_page"] = ask_text("  Account summary page address, with {account} where the account number goes",
                                            cur.get("system2_account_page") or "")
@@ -532,28 +608,34 @@ def setup_command() -> int:
         "  Customer summary page address (it shows the Charity Commission Number), with {customer} where the\n"
         "  CSV's Client Number goes", cur.get("system2_customer_summary_page") or "")
     ask_mission_control(cur)
+    print("\nSTEP 5 of 5 - SPEED AND SCREEN (Enter alone keeps each one as it is)")
     node = next((str(p) for p in exe_candidates("node") if p.is_file()), "")
-    value = ask("Node.js node.exe (optional; Enter = use the copy bundled with Playwright)", cur.get("node_executable") or node, True)
+    value = ask("  Node.js node.exe - only if the browser driver's own copy does not work", cur.get("node_executable")
+                or node, True)
     cur["node_executable"] = str(resolve_file(value, "node.exe") or "") if value else ""
     fast = fast_drives()
-    value = ask("Folder for a fast Playwright driver copy, on a local disk that is NOT the system drive "
-                f"(local disks found: {', '.join(fast) or 'none'}; Enter = no copy)", cur.get("driver_cache_dir", ""), True)
-    cur["driver_cache_dir"] = value
-    detail = ask("Console output: 1 = minimal (the essentials), 2 = full detail",
+    cur["driver_cache_dir"] = ask("  Faster start: a folder for a copy of the browser driver, on a local disk that is NOT"
+                                  f" C: (local disks found: {', '.join(fast) or 'none'})", cur.get("driver_cache_dir", ""),
+                                  True)
+    detail = ask("  How much to show while running: 1 = only the essentials, 2 = every step",
                  "2" if cur.get("console_detail") == "full" else "1")
     cur["console_detail"] = "full" if detail.strip() == "2" else "minimal"
-    if ask("Change optional settings (port, folders)? y/N", "n").lower().startswith("y"):
-        for key in ("systems_cdp_port", "dependency_directory", "approved_root", "approved_unc_root"):
-            value = ask(f"  {key}", str(cur.get(key, "")), True)
+    if ask("  Change the advanced settings (browser port, package and storage folders)? y = yes, n = no",
+           "n").lower().startswith("y"):
+        for key, label in (("systems_cdp_port", "Browser port used for System 1 + 2"),
+                           ("dependency_directory", "Folder for the Python packages (empty = inside the tool's folder)"),
+                           ("approved_root", "Approved storage root (empty = the drive of the tool's folder)"),
+                           ("approved_unc_root", "The same root as a \\\\server\\share path (empty = none)")):
+            value = ask(f"    {label}", str(cur.get(key, "")), True)
             default = DEFAULTS[key]
             cur[key] = int(value) if isinstance(default, int) and value.isdigit() else value
     new = types.SimpleNamespace(**{**DEFAULTS, **cur})
     problems = validate_config(new)[1]
     if problems:
-        print("\nNot saved - fix these first:\n  - " + "\n  - ".join(problems))
+        print("\nNOT SAVED - please fix these, then run setup again:\n  - " + "\n  - ".join(problems))
         return 2
     save_config(new)
-    print("\nSaved. Next: 'check' (optional), then the menu.")
+    print("\nSaved. You can use the menu now ('check' tests the settings first, if you like).")
     return 0
 
 
@@ -852,7 +934,9 @@ def register_redactions(red: Redactor, cfg, policy: PathPolicy | None) -> None:
               "edge_executable": "EDGE_EXECUTABLE", "node_executable": "NODE_EXECUTABLE",
               "dependency_directory": "DEPENDENCY_DIR", "approved_root": "APPROVED_ROOT",
               "approved_unc_root": "APPROVED_UNC_ROOT", "driver_cache_dir": "DRIVER_CACHE_DIR",
-              "bam_reports_dir": "BAM_REPORTS_DIR", "mission_control_url": "MISSION_CONTROL_ENDPOINT"}
+              "bam_reports_dir": "BAM_REPORTS_DIR", "mission_control_url": "MISSION_CONTROL_ENDPOINT",
+              "mission_control_convert_url": "MISSION_CONTROL_CONVERSION_FLOW",
+              "mission_control_review_url": "MISSION_CONTROL_REVIEW_FLOW"}
     for key, label in labels.items():
         red.add(getattr(cfg, key, ""), label)
     for key, label in (("system1_name", "System 1"), ("system2_name", "System 2")):   # your names stay off shared logs

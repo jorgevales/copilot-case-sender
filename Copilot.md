@@ -8,7 +8,7 @@ User is a medium beginner: plain language, minimal jargon. Push each finished ch
 The daily statics review as ONE pipeline of three parts running at the same time: **System 1** (Part 1) downloads
 each case's documents + Audit Trail (UI, one tab, systems Edge on port 9223), **System 2** (Part 2) fetches every
 account's snapshot in bulk (requests with the systems Edge's cookies), **Mission Control** (Part 3) packs the complete
-cases into bundles, sends each (files inside; the merged workflow converts them) one run at a time and reads the results back. A coordinator hands each case
+cases into bundles, sends each (files inside; the combined flow converts them) one run at a time and reads the results back. A coordinator hands each case
 over the moment it is complete.
 
 **2026-12-01 (user): Mission Control is the ONLY reviewer.** The Copilot sender, the Azure reviewer, the case-timing
@@ -32,12 +32,17 @@ them; a stash `azure-reviewer-wip` is parked). The shared core moved from `3_cop
   Worktype (`bundles.py`, allow-list `mission_control_in_scope`, whole bundle held if any instruction not ready, only
   the bundle's own accounts' snapshots). Menu 1 prepares (per case, cached per Document ID) and, if the user says so
   at the start, **sends at the end** (`ask_send_too` -> `send --run <run> --all`). Menu 5 lists a run's unsent bundles
-  biggest first, `pick`, then **one run at a time** (2026-12-03, `send_bundles` / `finish`): the bundle POSTed as
-  prepared to the MERGED "with conversion" workflow (`mission_control_url`; no conversion workflow, no markdown),
-  read until Completed/Failed/Cancelled up to 45 min (`RUN_WAIT`; over = `NOT_FINISHED` label, never resent),
-  `OutOfMemoryException` = resent once after 60 s, other failures logged and next; earlier runs still going are waited
-  for first. Failed-in-MC bundles re-offered in menu 5's list only (never `--all`). `run_log.csv` one line per run
-  (version, status, seconds, documents, MB before base64, CONVERSION FAILED / blank-page counts). Prepare side:
+  biggest first, `pick`, then **one run at a time** (2026-12-03, `send_bundles` / `finish`). 3 flows, addresses
+  only in setup: flow 3 combined `mission_control_url` (main), flow 1 conversion `mission_control_convert_url`, flow 2
+  review-only `mission_control_review_url`. Route per bundle: request <= `mission_control_inline_mb` (5) = INLINE,
+  files inside, to flow 3; bigger, or inline `OutOfMemoryException` = PRE-CONVERTED (`converted_bundle`: each unique
+  SHA-256 file through flow 1 one at a time, OOM -> once more after 60 s, header lines rewritten per instruction,
+  `documents: []`, text to flow 3, or flow 2 when `mission_control_text_review` = "2"). Never the same body twice.
+  Read until Completed/Failed/Cancelled up to 45 min (`RUN_WAIT`; over = `NOT_FINISHED` label, never resent); 5
+  unknown looks in a row = "check Mission Control by hand"; 120 s read timeout; `poll_log.csv` per look. Earlier runs
+  still going are waited for first. Failed-in-MC bundles re-offered in menu 5's list only (never `--all`).
+  `run_log.csv` one line per run (route, version, status, seconds, documents, unique files, MB, request MB, CONVERSION
+  FAILED / blank-page counts, file warning). No workflow-name check (user: trust the setup). Prepare side:
   images -> A4-max PDF pages (`images_to_pdf`, 2480 px, JPEG 85), PDFs > 10 pages split (`split_long_pdf`),
   `bundles.run_documents` = exactly 7 fields ("unknown" when empty) + drop same bytes + same instructionId. Saved +
   `CASES_ROOT\Mission Control results <run>.xlsx`. Timeout = uncertain, never auto-resent; `sent_log.csv` lets a
@@ -81,7 +86,7 @@ of System 1/2 lives only in the git-ignored config (pasted once in setup) - neve
 | `shared/bam_report.py`, `run_scope.py`, `done_log.py`, `document_map.py`, `relationship_map.py`, `xlsx_writer.py` | BAM Report, run choices, already-done log, maps, the small xlsx writer. |
 | `tests/` | `test_core.py`, `test_pipeline.py`, `test_account_details.py`, `test_customer_summary.py`, `test_document_map.py`, `test_daily_update.py`, `test_mission_control.py`, `test_code_checks.py`. |
 
-Tests: `set SENDER_TEST_ROOT=<folder>` then `<python> -B -m pytest -p no:cacheprovider tests` (152 pass, 67 skipped
+Tests: `set SENDER_TEST_ROOT=<folder>` then `<python> -B -m pytest -p no:cacheprovider tests` (155 pass, 67 skipped
 without requests/bs4/jsdom; pypdf tests skip without pypdf).
 
 ## Pipeline rules that must not break
@@ -130,7 +135,7 @@ without requests/bs4/jsdom; pypdf tests skip without pypdf).
 ## Status
 
 - Git repo on `main`. Locally verified only (fakes + real processes); real System 1/2 pages, the DevTools cookie read
-  and real Mission Control endpoints are *Proposed* until the user runs them on the VDI (the merged workflow's run
+  and real Mission Control endpoints are *Proposed* until the user runs them on the VDI (the combined flow's run
   field for its version is a guess: `workflowVersion` / `version` / `workflow.version`).
 - Best Edge/VDI/S: knowledge: the workspace's `VDI and S Drive Knowledge\` folder.
 

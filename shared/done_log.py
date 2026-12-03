@@ -7,7 +7,7 @@
                                                  (open in Excel = a time-stamped copy is written beside it instead).
 
 A run that includes cases already in the log WARNS you and asks once (Enter = run them all again); nothing here ever
-blocks a case by itself.  Copilot and Azure keep their own 'never send twice' lists; this log only informs.
+blocks a case by itself.  Mission Control keeps its own 'never send twice' list (sent_log.csv); this log only informs.
 """
 from __future__ import annotations
 
