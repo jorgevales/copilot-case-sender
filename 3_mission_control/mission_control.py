@@ -573,7 +573,7 @@ def refresh_of(cfg, ask=shown_input) -> str:
     return token
 
 
-TOKEN_FILE = "mission_control_tokens.txt"            # beside sender_config.json; git-ignored, VDI only
+TOKEN_FILE = "mission_control_tokens.txt"            # default: beside Run.cmd; git-ignored, VDI only (setup can move it)
 _OUT = threading.local()
 
 
@@ -586,8 +586,9 @@ def out(text: str) -> None:
         buf.append(text)
 
 
-def token_file() -> Path:
-    return PROJECT / TOKEN_FILE
+def token_file(cfg) -> Path:
+    """The token file chosen in setup (mission_control_token_file), else mission_control_tokens.txt beside Run.cmd."""
+    return Path(getattr(cfg, "mission_control_token_file", "") or PROJECT / TOKEN_FILE)
 
 
 def tokens_from_file(path: Path) -> dict:
@@ -637,7 +638,7 @@ def save_tokens(tok: dict) -> None:
 
 def file_sign_in(cfg, opener=urllib.request.urlopen):
     """The tokens from the token file + the refresh test -> tok, or None when there is no usable file."""
-    path = token_file()
+    path = token_file(cfg)
     if cfg.mission_control_auth != "token" or not path.is_file():
         return None
     try:
@@ -658,7 +659,7 @@ def file_sign_in(cfg, opener=urllib.request.urlopen):
 def early_sign_in(cfg, opener=urllib.request.urlopen):
     """Starts file_sign_in in the background at once (menu 1 / menu 5 open), while you answer the other questions.
     -> a handle for finish_sign_in, or None (no token file: the tokens are asked when needed)."""
-    if cfg.mission_control_auth != "token" or not token_file().is_file():
+    if cfg.mission_control_auth != "token" or not token_file(cfg).is_file():
         return None
     box = {}
 
@@ -858,6 +859,10 @@ def refreshed(cfg, tok: dict, opener=urllib.request.urlopen) -> str:
         out("  Refresh token not used: " + ("the token address is unknown - set mission_control_token_url in setup"
                                               if not url else "the client ID is unknown - set mission_control_client_id"))
         return ""
+    if not url.startswith("https://"):                  # never shown: it may be a token pasted in the wrong place
+        out("  Refresh token not used: mission_control_token_url in sender_config.json is not an https:// address - "
+            "run setup again to clear it")
+        return ""
     tok["token_url"] = url
     form = {"grant_type": "refresh_token", "refresh_token": refresh, "client_id": client}
     scope = str(getattr(cfg, "mission_control_scope", "") or "").strip()
@@ -865,10 +870,10 @@ def refreshed(cfg, tok: dict, opener=urllib.request.urlopen) -> str:
         scope = " ".join(f"{c['aud']}/{s}" for s in str(c["scp"]).split()) + " offline_access"
     if scope:
         form["scope"] = scope
-    req = urllib.request.Request(url, data=urllib.parse.urlencode(form).encode(), method="POST",
-                                 headers={"Accept": "application/json",
-                                          "Content-Type": "application/x-www-form-urlencoded"})
     try:
+        req = urllib.request.Request(url, data=urllib.parse.urlencode(form).encode(), method="POST",
+                                     headers={"Accept": "application/json",
+                                              "Content-Type": "application/x-www-form-urlencoded"})
         with opener(req, timeout=60) as resp:
             answer = json.loads(resp.read(1024 * 1024))
     except urllib.error.HTTPError as exc:

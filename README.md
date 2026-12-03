@@ -49,12 +49,14 @@ stay in your local, git-ignored `sender_config.json`.
      bundle goes here; empty = bundles are prepared and saved, not sent), **flow 1, conversion only** and **flow 2,
      review only** (the backup route for a bundle over the size limit or out of memory; optional) - which flow reviews
      the backup route's text (3 = combined, recommended; or 2), the size limit (default 5 MB), how to sign in
-     (`token`, `key` or `none`), the refresh-token details from Insomnia (optional) and which Sub Worktypes it reviews.
+     (`token`, `key` or `none`), where the token file is (default `mission_control_tokens.txt` beside `Run.cmd`; setup never asks for a token)
+     and which Sub Worktypes it reviews.
 
    These stay only in your local, git-ignored `sender_config.json`, so **updating the project (git pull) never
    changes them**. **No System 1 / System 2 address is written in the code.** Run setup again at any time (menu 6, or
    `Run.cmd setup`).
-4. **Tokens:** put both Mission Control tokens in `mission_control_tokens.txt` in this folder (git-ignored, VDI only):
+4. **Tokens:** put both Mission Control tokens in `mission_control_tokens.txt` beside `Run.cmd` (or the file setup points
+   to; git-ignored, VDI only):
    `access_token=...` and `refresh_token=...` on two lines. Menu 1 and menu 5 read it and test the refresh at once.
 5. Menu 7 / `Run.cmd check` validates everything (nothing is sent). The first run installs the pinned packages
    (`playwright`, `requests`, `beautifulsoup4`, and `pypdf` + `pillow` for Mission Control) into `RUNTIME_ROOT\deps`.

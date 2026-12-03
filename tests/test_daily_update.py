@@ -396,6 +396,32 @@ def test_the_token_comes_from_mc_token_or_a_shown_question(monkeypatch):
     assert MC.token_of(mc_cfg(mission_control_auth="none"), ask=lambda p: pytest.fail("not asked")) == ""
 
 
+FAKE_JWT = "eyJhbGciOiJSUzI1NiJ9." + "A" * 200 + ".SIGNATURE-PART"           # a token pasted in the wrong place
+
+
+def test_setup_asks_for_the_token_file_never_a_token_and_removes_one_typed_in_the_wrong_place(base, monkeypatch, capsys):
+    answers = iter(["", "", "", "", "", "", "", str(base / "my tokens.txt")])  # flows, 3, 5 MB, token, scope, the file
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    cur = {"mission_control_token_url": FAKE_JWT, "mission_control_client_id": "C-1", "mission_control_scope": ""}
+    S.ask_mission_control(cur)
+    shown = capsys.readouterr().out
+    assert cur["mission_control_token_url"] == "" and cur["mission_control_client_id"] == "C-1"
+    assert cur["mission_control_token_file"] == str(base / "my tokens.txt") and "Not found yet" in shown
+    assert FAKE_JWT[:30] not in shown and "Access Token URL" not in shown and "Removed a wrong value" in shown
+    assert MC.token_file(types.SimpleNamespace(**cur)) == base / "my tokens.txt"
+    assert MC.token_file(mc_cfg()) == MC.PROJECT / "mission_control_tokens.txt"      # the default: beside Run.cmd
+    assert S.mission_control_problems(mc_cfg(mission_control_token_url=FAKE_JWT)) == [
+        "mission_control_token_url must be an https:// address (run setup again to clear it)"]
+
+
+def test_a_token_saved_as_the_renewal_address_never_crashes_the_send_or_shows_the_token(capsys):
+    tok = {"v": FAKE_JWT, "refresh": "R-1"}
+    cfg = mc_cfg(mission_control_token_url=FAKE_JWT, mission_control_client_id="C-1")
+    assert MC.route_test(cfg, tok, opener=lambda *a, **k: pytest.fail("nothing is opened")) == "manual"
+    shown = capsys.readouterr().out
+    assert "not an https:// address" in shown and FAKE_JWT[:30] not in shown
+
+
 def test_the_mission_control_settings_are_checked_without_showing_the_key():
     assert S.mission_control_problems(mc_cfg()) == []
     assert S.mission_control_problems(mc_cfg(mission_control_url="")) == []          # not connected yet is fine

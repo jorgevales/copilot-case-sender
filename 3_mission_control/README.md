@@ -41,8 +41,8 @@ itself) or `ROUTE: MANUAL` (no / refused refresh token: paste a fresh token when
 and the bundles are built, every bundle of the run is sent and its result read, one at a time, with no more questions (`send --run <run> --all`; the tokens go to that process's environment only, never a
 file). A stopped run sends nothing: use menu 5. Menu 5 does the same refresh test the moment the tokens are given.
 
-**Token file** (user, 2026-12-01, no pasting): `mission_control_tokens.txt` in this folder (beside
-`sender_config.json`; git-ignored - VDI only). Two lines: `access_token=...` and `refresh_token=...` (also accepted:
+**Token file** (user, 2026-12-01, no pasting): `mission_control_tokens.txt` beside `Run.cmd` by default
+(setup step 4 asks where it is; git-ignored - VDI only). Setup never asks for a token itself. Two lines: `access_token=...` and `refresh_token=...` (also accepted:
 `Access token: ...`, the OAuth JSON answer, or just the two tokens on two lines; `#` lines are notes). Menu 1 and
 menu 5 read it and run the refresh test IN THE BACKGROUND the moment they open, while you answer the other
 questions; nothing is asked. A renewed pair is written back to the file, so the next run starts fresh. When a token
@@ -107,8 +107,8 @@ every 4 s. Menu 5 runs inside the menu's own Python (no second start from S:). A
    - **The refresh token** (optional, asked right after; or `MC_REFRESH_TOKEN`; Enter = none): on 401/403 the script
      renews the access token by itself, as Insomnia does (`grant_type=refresh_token` to the token address; a new
      refresh token that comes back replaces the old one, in memory only). The token address, client ID and scope come
-     from setup (`mission_control_token_url` / `_client_id` / `_scope`, copied from Insomnia's OAuth 2 tab) or, when
-     empty, from the access token itself (issuer, `azp`/`appid`, `scp`). If the renewal is refused, the reason is
+     from the access token itself (no longer asked in setup; `mission_control_token_url` / `_client_id` / `_scope`
+     can still be set in `sender_config.json`, and setup removes one that looks like a token) (issuer, `azp`/`appid`, `scp`). If the renewal is refused, the reason is
      printed and you are asked to paste a fresh token as before.
    - **HTTP 401/403** (token wrong or expired; it now lasts while you stay signed in to Mission Control): with no
      working refresh token you are asked ONCE for a fresh token (shown), whichever bundle met it, and the work goes on where it stopped (started

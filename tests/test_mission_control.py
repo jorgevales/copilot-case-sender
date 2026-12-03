@@ -648,7 +648,7 @@ def test_the_token_file_is_read_in_every_accepted_form(base):
 def test_the_token_file_is_used_in_the_background_and_a_renewed_pair_is_written_back(base, monkeypatch, capsys):
     f = base / MC.TOKEN_FILE
     f.write_text("access_token=OLD\nrefresh_token=R1\n", "utf-8")
-    monkeypatch.setattr(MC, "token_file", lambda: f)
+    monkeypatch.setattr(MC, "token_file", lambda cfg: f)
 
     def opener(req, timeout):
         return DU.Resp(200, json.dumps({"access_token": "NEW", "refresh_token": "R2"}).encode())

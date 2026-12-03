@@ -309,6 +309,7 @@ DEFAULTS = {
     "mission_control_auth": "token",  # "token" (Bearer: mission_control_tokens.txt, MC_TOKEN or pasted), "key" or "none"
     "mission_control_key": "",        # SECRET: never printed, never in a report
     "mission_control_key_header": "api-key",
+    "mission_control_token_file": "",  # the file with access_token=... / refresh_token=...; "" = mission_control_tokens.txt beside Run.cmd
     # The refresh token's exchange, as in Insomnia ("" = found from the access token)
     "mission_control_token_url": "",  # the token address (https://.../token); "" = read from the access token's issuer
     "mission_control_client_id": "",  # "" = the access token's own client ID (azp / appid)
@@ -322,7 +323,7 @@ DEFAULTS = {
 SECRET_KEYS = ("mission_control_key",)          # shown as "set" / "not set" wherever settings are listed
 REQUIRED = ["cases_root", "python_executable", "edge_executable", "runtime_root"]
 PATH_KEYS = REQUIRED + ["node_executable", "dependency_directory", "approved_root", "approved_unc_root",
-                        "driver_cache_dir", "last_csv_path", "bam_reports_dir"]
+                        "driver_cache_dir", "last_csv_path", "bam_reports_dir", "mission_control_token_file"]
 HERE = Path(os.path.abspath(__file__)).parent   # never .resolve(): it turns a mapped drive (S:) into its UNC form
 PROJECT = HERE.parent                           # the tool's top folder: Run.cmd, sender_config.json, shared/
 if str(PROJECT) not in sys.path:                # embedded Python does not add the script folder: shared/ is found here
@@ -427,7 +428,7 @@ def ask_mission_control(cur: dict) -> None:
         print("  Please type a number above 0, for example 5.")
     cur["mission_control_auth"] = ask_choice(
         "  How does the tool sign in to Mission Control?\n"
-        "    token = a sign-in token (normal): read from mission_control_tokens.txt, or pasted when sending\n"
+        "    token = sign-in tokens kept in a token file (normal)\n"
         "    key   = a fixed key, typed once here\n"
         "    none  = no sign-in\n"
         "  Type token, key or none", ("token", "key", "none"), cur.get("mission_control_auth") or "token")
@@ -442,11 +443,27 @@ def ask_mission_control(cur: dict) -> None:
     else:                                         # no key kept on disk when it is not used
         cur["mission_control_key"] = ""
     if cur["mission_control_auth"] == "token":
-        print("  Automatic token renewal (optional): copy these 3 values from Insomnia's OAuth 2 tab.\n"
-              "  Press Enter alone to let the tool work them out from the token itself.")
-        cur["mission_control_token_url"] = ask_text("  Access Token URL", cur.get("mission_control_token_url") or "", True)
-        cur["mission_control_client_id"] = ask_text("  Client ID", cur.get("mission_control_client_id") or "", True)
-        cur["mission_control_scope"] = ask_text("  Scope", cur.get("mission_control_scope") or "", True)
+        default = PROJECT / "mission_control_tokens.txt"
+        print("  The tokens are NEVER typed here. They live in a token file with two lines:\n"
+              "    access_token=...\n"
+              "    refresh_token=...\n"
+              "  The tool reads it when sending and writes renewed tokens back into it.")
+        path = ask("  Where is the token file? (Enter = mission_control_tokens.txt beside Run.cmd)",
+                   cur.get("mission_control_token_file") or str(default))
+        cur["mission_control_token_file"] = "" if Path(path) == default else path
+        if not Path(path).is_file():
+            print("  Not found yet - create it before sending (menu 5); until then the token is asked when sending.")
+    for key in ("mission_control_token_url", "mission_control_client_id", "mission_control_scope"):
+        value = str(cur.get(key) or "")              # no longer asked: a token typed here by mistake is removed
+        if looks_like_token(value) or (key == "mission_control_token_url" and value and
+                                       not value.startswith("https://")):
+            cur[key] = ""
+            print(f"  Removed a wrong value from {key}: it looked like a token (tokens belong in the token file).")
+
+
+def looks_like_token(value: str) -> bool:
+    """A JWT (three dot-separated parts) or a very long opaque string: never a setting."""
+    return len(value) > 300 or (len(value) > 100 and value.count(".") >= 2 and " " not in value)
 
 
 def trigger_problem(url: str) -> str:
@@ -485,6 +502,9 @@ def mission_control_problems(cfg) -> list:
             out.append("mission_control_key is not set (mission_control_auth is 'key')")
         if not str(getattr(cfg, "mission_control_key_header", "") or "").strip():
             out.append("mission_control_key_header is not set")
+    token_url = str(getattr(cfg, "mission_control_token_url", "") or "")
+    if token_url and not token_url.startswith("https://"):
+        out.append("mission_control_token_url must be an https:// address (run setup again to clear it)")
     for key, low in (("mission_control_timeout", 5),):
         value = getattr(cfg, key, None)
         if not isinstance(value, int) or isinstance(value, bool) or value < low:
