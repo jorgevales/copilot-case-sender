@@ -46,7 +46,7 @@ export function LiveRun({ live, overview, go }: { live: any; overview: any; go: 
         title={rv ? <>{modeTitle(rv.mode, names)} <span className="text-ink/35">· {runLabel(rv.name)}</span></> :
           job?.kind === "send" ? "Mission Control send" : stopped ? "Run stopped" : "Starting…"}
         sub={rv ? `${rv.bam} · ${rv.scope}` : job?.label}
-        right={running ? <StopJob key={job.id} job={job} /> : null}
+        right={running && job.kind !== "clean" ? <StopJob key={job.id} job={job} /> : null}
       />
       {!fromJob && runs.length > 0 && (
         <RunPicker id="live" runs={runs.map((r: any) => ({ name: r.name, label: runLabel(r.name), hint: `${r.cases}` }))} value={pick} onChange={setPick} />

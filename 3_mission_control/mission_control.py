@@ -1700,7 +1700,10 @@ def main(argv=None) -> int:
         if args.command == "run":
             return run_command(args)
         if args.command in ("send", "test-bundle"):
-            return send_command(args)
+            if getattr(args, "all", False) and os.environ.get("DAILY_REVIEW_COORDINATOR_SEND") == "1":
+                return send_command(args)
+            with S.storage_job(S.load_config()):
+                return send_command(args)
         if args.command == "check":
             return check_command(args)
         ap.print_help()

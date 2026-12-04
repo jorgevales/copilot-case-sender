@@ -313,7 +313,27 @@ def test_running_a_case_again_moves_the_earlier_files_aside_never_deletes_them(b
     assert not hand_dir.exists() and not paths.snapshot("AB1").exists()
 
 
-def test_redoing_only_the_snapshot_puts_the_documents_back_to_work(base):
+def test_confirmed_rerun_removes_only_the_current_files_it_replaces(base):
+    paths, _ = TP.make_paths(base)
+    first, other = hexid(1), hexid(2)
+    TP.fake_download(paths, first, "AB1")
+    TP.fake_download(paths, other, "AB2")
+    TP.fake_snapshot(paths, "AB1")
+    TP.fake_snapshot(paths, "AB2")
+    old = paths.older.parent / "earlier-run" / first
+    old.mkdir(parents=True)
+    (old / "old.pdf").touch()
+    plan = H.build_plan(mk_cases((first, "AB1"), (other, "AB2")), [], paths,
+                        systems="123", rerun={first}, extra={"rerun": [first]})
+    assert "permanently deleted" in H.set_aside_for_rerun(paths, plan, delete_previous=True)[0]
+    assert not (paths.work / P.folder_name(first, "AB1")).exists()
+    assert not (paths.downloads / f"{first}.json").exists() and not paths.snapshot("AB1").exists()
+    assert not (paths.older / first).exists() and (old / "old.pdf").is_file()
+    assert (paths.work / P.folder_name(other, "AB2")).is_dir() and paths.snapshot("AB2").is_file()
+
+
+@pytest.mark.parametrize("delete_previous", [False, True])
+def test_redoing_only_the_snapshot_puts_the_documents_back_to_work(base, delete_previous):
     paths, _ = TP.make_paths(base)
     TP.fake_download(paths, hexid(1), "AB1")
     TP.fake_snapshot(paths, "AB1")
@@ -321,7 +341,7 @@ def test_redoing_only_the_snapshot_puts_the_documents_back_to_work(base):
     os.rename(paths.work / hand_dir.name, hand_dir)
     P.write_json(paths.cases / f"{hexid(1)}.json", {"folder": hand_dir.name})
     plan = H.build_plan(mk_cases((hexid(1), "AB1")), [], paths, systems="2", rerun={hexid(1)}, extra={"rerun": [hexid(1)]})
-    H.set_aside_for_rerun(paths, plan)
+    H.set_aside_for_rerun(paths, plan, delete_previous=delete_previous)
     assert (paths.work / hand_dir.name / "a letter.pdf").is_file() and (paths.downloads / f"{hexid(1)}.json").is_file()
     assert not paths.snapshot("AB1").exists() and not (paths.cases / f"{hexid(1)}.json").exists()
 
@@ -721,6 +741,32 @@ def test_clean_everything_deletes_only_the_tools_output_after_you_type_clean(bas
     assert sorted(p.name for p in rt.iterdir()) == ["profile-systems", "state"]   # the Edge profile and state stay
     assert sorted(p.name for p in cases.iterdir()) == ["Budget.xlsx", "My own notes"]
     assert R.clean_everything(cfg, ask=lambda p: pytest.fail("not asked")) == 0   # nothing left: no question
+
+
+def test_cleanup_keeps_configured_bam_reports_inside_a_generated_folder(base, monkeypatch):
+    R = TP.load("run_pipeline", "orchestrator/run_pipeline.py")
+    monkeypatch.setattr(R.sender, "context", lambda _: None)
+    runtime, cases = base / "runtime", base / "cases"
+    reports = runtime / "reports" / "BAM Reports"
+    reports.mkdir(parents=True)
+    (reports / "BAM.xlsx").touch()
+    (runtime / "logs").mkdir()
+    cases.mkdir()
+    cfg = types.SimpleNamespace(runtime_root=runtime, cases_root=cases, bam_reports_dir=reports)
+    assert R.clean_everything(cfg, ask=lambda _: "CLEAN") == 0
+    assert (reports / "BAM.xlsx").is_file() and not (runtime / "logs").exists()
+
+
+def test_storage_gate_refuses_cleanup_while_a_writer_holds_it(base, monkeypatch):
+    from shared import core
+    monkeypatch.setattr(core, "validate_config", lambda _: (None, []))
+    cfg = types.SimpleNamespace(runtime_root=base / "runtime")
+    with core.storage_job(cfg):
+        with pytest.raises(core.SenderError, match="another run, send or cleanup"):
+            with core.storage_job(cfg):
+                pytest.fail("storage lock already held")
+    with core.storage_job(cfg):
+        pass
 
 
 def test_an_expired_token_is_renewed_with_the_refresh_token_and_shown_when_pasted(monkeypatch, capsys):

@@ -1,6 +1,6 @@
 "use client"
 import { AnimatePresence, LayoutGroup, motion, MotionConfig } from "framer-motion"
-import { Activity, FileText, LayoutGrid, Network, Play, Send } from "lucide-react"
+import { Activity, FileText, LayoutGrid, Network, Play, Send, Trash2 } from "lucide-react"
 import { useCallback, useState } from "react"
 import { get, spring, usePoll } from "@/lib/api"
 import { cx, Dot, Logo } from "@/components/ui"
@@ -11,8 +11,9 @@ import { LiveRun } from "@/components/LiveRun"
 import { MissionControl } from "@/components/MissionControl"
 import { MapView } from "@/components/MapView"
 import { Report } from "@/components/Report"
+import { ClearAll } from "@/components/ClearAll"
 
-export type View = "home" | "run" | "live" | "mc" | "map" | "report"
+export type View = "home" | "run" | "live" | "mc" | "map" | "report" | "clean"
 
 const NAV: { id: View; label: string; icon: any }[] = [
   { id: "home", label: "Overview", icon: LayoutGrid },
@@ -21,6 +22,7 @@ const NAV: { id: View; label: string; icon: any }[] = [
   { id: "mc", label: "Mission Control", icon: Send },
   { id: "map", label: "Documents map", icon: Network },
   { id: "report", label: "Daily report", icon: FileText },
+  { id: "clean", label: "Clear all", icon: Trash2 },
 ]
 
 export default function Page() {
@@ -93,6 +95,7 @@ export default function Page() {
                 {view === "mc" && <MissionControl names={names} job={job} focus={focusRun} />}
                 {view === "map" && <MapView runs={overview.data?.runs || []} focus={focusRun} system1={names?.system1 || "System 1"} />}
                 {view === "report" && <Report />}
+                {view === "clean" && <ClearAll job={job} onNewRun={() => go("run")} />}
               </motion.div>
             </AnimatePresence>
           </div>

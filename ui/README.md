@@ -11,6 +11,7 @@ this computer only: `127.0.0.1:8765`) and opens it in the browser. Keep that con
 | Mission Control | A prepared run's bundles biggest first; tick and send (one run at a time); results red / yellow / green with a details sheet | menu 5 |
 | Documents map | One customer's instructions and documents on a timeline, with filters, previews and live Mission Control status. **Open the full map** expands the same timeline to fill the window | `document_map.json` + `plan.json` + the run's Mission Control files |
 | Daily report | Saved Excel workbooks starting with "Mission Control", newest first, with Open in Excel and Download | `CASES_ROOT` |
+| Clear all | Preview generated output and type CLEAN to remove it | menu 8 |
 
 **How it drives the pipeline.** It starts `orchestrator/run_pipeline.py run --mode ... --report ... --scope ... --again
 ... [--send-too yes|no]` and `3_mission_control/mission_control.py send --run <run> --groups <ids>` with
@@ -19,7 +20,8 @@ token ...) appears as a card whose answer goes to their stdin. Progress comes fr
 `shared/pipeline.py`. Hold **Hold to stop** on Live run, Mission Control, or a question card. The app waits for the
 current safe step to finish and then releases the job slot. A bundle already accepted by Mission Control continues
 there. Its run ID is kept so a later send for that run can collect the result without sending it again.
-Setup, Check and Clean stay in the console (menu 6-8).
+Setup and Check stay in the console (menu 6-7). **Run them all again** archives earlier files by default. To
+permanently delete the files this rerun replaces, select the deletion option and type `DELETE` before starting.
 
 **Mission Control states, the same on every screen.** Not sent (grey) · Waiting (light blue) · In Mission Control
 (dark blue, a light running round its edge + a clock) · Pass / Review / Fail (green / amber / red; each instruction

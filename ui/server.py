@@ -141,7 +141,7 @@ class Job:
     def question(self):
         """{'text', 'context'} when the command waits for an answer, else None."""
         with self.lock:
-            if self.stop_requested or self.code() is not None or self.answered_at == self.chunks or time.monotonic() - self.last_out < QUIET:
+            if self.kind == "clean" or self.stop_requested or self.code() is not None or self.answered_at == self.chunks or time.monotonic() - self.last_out < QUIET:
                 return None
             new = len(self.lines) - max(0, self.answered_line - self.dropped)   # only lines after the last answer
             tail = [l for l in self.lines[-min(10, new):] if l.strip()] if new > 0 else []
@@ -646,6 +646,9 @@ def api_get(route: str, q: dict):
         return mc_runs(c)
     if route == "mc/workbooks":
         return workbook_files(c)
+    if route == "clean":
+        from run_pipeline import clean_summary, clean_targets
+        return clean_summary(c, clean_targets(c))
     if route == "mc/run":
         return mc_view(c, safe_name(arg("name")))
     if route == "mc/result":
@@ -694,11 +697,21 @@ def api_post(route: str, body: dict, raw: bytes, headers):
         RS.from_text(scope, cases, excluded)            # a bad choice is refused here, before anything starts
         cmd = [sys.executable, "-B", "-E", "-s", str(RUN_SCRIPT), "run", "--mode", mode, "--report", str(report),
                "--scope", scope, "--again", "no" if body.get("again") == "skip" else "yes"]
+        if body.get("deletePrevious"):
+            if body.get("again") != "again" or body.get("confirmation") != "DELETE":
+                raise ValueError("choose Run them all again and type DELETE to confirm")
+            cmd += ["--previous-files", "delete"]
         if mode == "full":
             cmd += ["--send-too", "yes" if body.get("sendToo") else "no"]
         paths = P.Paths.new_run(c.runtime_root, c.cases_root)
         start_job("run", cmd, body.get("label") or mode, config=c, run_dir=paths.run)
         return {"ok": True}
+    if route == "clean":
+        if body.get("confirmation") != "CLEAN":
+            raise ValueError("type CLEAN to confirm")
+        job = start_job("clean", [sys.executable, "-B", "-E", "-s", str(RUN_SCRIPT), "clean", "--confirm-clean", "CLEAN"],
+                        "Clear all")
+        return {"job": job.id}
     if route == "send":
         MC = mc()
         name = safe_name(body.get("run"))
@@ -727,7 +740,7 @@ def api_post(route: str, body: dict, raw: bytes, headers):
         return {"ok": True}
     if route == "stop":
         with JOB_LOCK:
-            if JOB is None or JOB.code() is not None or JOB.id != body.get("job"):
+            if JOB is None or JOB.kind == "clean" or JOB.code() is not None or JOB.id != body.get("job"):
                 raise ValueError("this job is no longer running")
             JOB.stop(c)
         return {"ok": True}

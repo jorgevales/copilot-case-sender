@@ -360,6 +360,7 @@ def run_mission_send_all(paths: P.Paths, tok: dict) -> int:
     (its environment, never a file); with the AUTOMATIC route it renews them itself."""
     env = dict(os.environ) if tok.get("file") else \
         {**os.environ, "MC_TOKEN": tok.get("v", ""), "MC_REFRESH_TOKEN": tok.get("refresh", "")}   # file: read there
+    env["DAILY_REVIEW_COORDINATOR_SEND"] = "1"        # this child runs while the coordinator holds the storage lock
     print("\nSending this run's bundles to Mission Control ...\n", flush=True)
     return subprocess.call([sys.executable, "-B", "-E", "-s", str(MISSION_SCRIPT), "send", "--run", paths.run.name,
                             "--all"], env=env)
@@ -435,7 +436,11 @@ def run_mode(cfg, mode: str, args) -> int:
                                "rerun": sorted(rerun), "mode": mode,
                                "relationship_hours": getattr(cfg, "relationship_hours", 2)})
     ui_stop.check()
-    for line in H.set_aside_for_rerun(paths, plan):
+    previous = getattr(args, "previous_files", None)
+    if rerun and previous is None and args.again is None and sys.stdin.isatty():
+        previous = ("delete" if ask_line("  Type DELETE to permanently delete files being replaced, "
+                                         "or press Enter to archive them: ") == "DELETE" else "archive")
+    for line in H.set_aside_for_rerun(paths, plan, delete_previous=previous == "delete"):
         print(line)
     P.write_json(paths.plan, plan)
     print_plan(plan, names)
@@ -573,7 +578,31 @@ def clean_targets(cfg) -> list:
         if (dash and P.ID_RE.match(iid) and e.is_dir()) or (
                 e.suffix.lower() == ".xlsx" and e.name.startswith(CLEAN_CASES_FILES) and e.is_file()):
             found.append((f"CASES_ROOT\\{e.name}", e))
-    return [(label, p) for label, p in found if p.exists()]
+    protected = [reports_folder(cfg), sender.config_path(), PROJECT / "mission_control_tokens.txt", rt / "profile-systems"]
+    protected += [Path(value) for key in ("mission_control_token_file", "dependency_directory",
+                                          "driver_cache_dir", "last_csv_path")
+                  if (value := getattr(cfg, key, ""))]
+    protected = [path.resolve() for path in protected]
+    project = PROJECT.resolve()
+    targets = []
+    for label, path in found:
+        root = cases if label.startswith("CASES_ROOT") else rt
+        if not path.exists() or sender.is_reparse(path):
+            continue
+        resolved = path.resolve()
+        if resolved != root.resolve() / path.relative_to(root) or resolved == project or resolved in project.parents:
+            continue
+        if any(resolved == keep or resolved in keep.parents or keep in resolved.parents for keep in protected):
+            continue
+        targets.append((label, path))
+    return targets
+
+
+def clean_summary(cfg, targets):
+    cases_root = Path(cfg.cases_root)
+    locations = [label for label, path in targets
+                 if path.parent != cases_root or not P.ID_RE.fullmatch(path.name.partition(" - ")[0])]
+    return {"count": len(targets), "locations": locations, "caseFolders": len(targets) - len(locations)}
 
 
 def clean_everything(cfg, ask=ask_line) -> int:
@@ -583,12 +612,11 @@ def clean_everything(cfg, ask=ask_line) -> int:
     if not targets:
         print("\nNothing to clean - no bundles, case folders, logs or results were found.")
         return 0
-    is_case = lambda p: p.parent == Path(cfg.cases_root) and P.ID_RE.match(p.name.partition(" - ")[0])
+    summary = clean_summary(cfg, targets)
     print("\nCLEAN EVERYTHING - these will be DELETED for good (the S: drive has no Recycle Bin):")
-    for label, path in targets:
-        if not is_case(path):
-            print(f"  {label}")
-    cases = sum(1 for _, path in targets if is_case(path))
+    for label in summary["locations"]:
+        print(f"  {label}")
+    cases = summary["caseFolders"]
     if cases:
         print(f"  CASES_ROOT: {cases} case folder(s) ('<instruction ID> - <account>')")
     print("Kept: your settings, the token file, the BAM Reports folder, the systems Edge profile and the tools.")
@@ -621,12 +649,14 @@ def main(argv=None) -> int:
         except Exception:
             pass
     ap = argparse.ArgumentParser(description="Daily review: the menu, or one run (--mode).")
-    ap.add_argument("command", nargs="?", choices=["menu", "run"], help="(the default: the menu)")
+    ap.add_argument("command", nargs="?", choices=["menu", "run", "clean"], help="(the default: the menu)")
     ap.add_argument("--mode", choices=sorted(P.MODES), help="full, s1, s2, s12 or s3 (skips the menu)")
     ap.add_argument("--report", help="the BAM Report .xlsx (else asked)")
     ap.add_argument("--csv", dest="report", help=argparse.SUPPRESS)          # the older name of --report
     ap.add_argument("--scope", help="the run choice in one line, e.g. all, first:5, type:Change of Address")
     ap.add_argument("--again", choices=("yes", "no"), help="cases done before: run again (yes) or skip (no)")
+    ap.add_argument("--previous-files", choices=("archive", "delete"), help="what to do with the earlier files replaced by a rerun")
+    ap.add_argument("--confirm-clean", choices=("CLEAN",), help=argparse.SUPPRESS)
     ap.add_argument("--detail", choices=("minimal", "full"), help="console detail for this run")
     ap.add_argument("--send-too", choices=("yes", "no"), help="full run: send the bundles at the end too (else asked)")
     args = ap.parse_args(argv)
@@ -635,6 +665,10 @@ def main(argv=None) -> int:
             print("No configuration yet - starting setup first.\n")
             if sender.setup_command():
                 return 2
+        if args.command == "clean":
+            cfg = sender.load_config()
+            with sender.storage_job(cfg):
+                return clean_everything(cfg, ask=(lambda _: args.confirm_clean) if args.confirm_clean else ask_line)
         mode = args.mode
         while not mode:
             choice = menu(sender.load_config())
@@ -647,10 +681,16 @@ def main(argv=None) -> int:
                 check(sender.load_config())
                 continue
             if choice == "clean":
-                clean_everything(sender.load_config())
+                cfg = sender.load_config()
+                with sender.storage_job(cfg):
+                    clean_everything(cfg)
                 continue
             mode = choice
-        return run_mode(sender.load_config(), mode, args)
+        cfg = sender.load_config()
+        if mode == "s3":                            # the Mission Control command acquires the lock
+            return run_mode(cfg, mode, args)
+        with sender.storage_job(cfg):
+            return run_mode(cfg, mode, args)
     except (P.CsvError, RS.ScopeError) as exc:
         print(f"BAM REPORT PROBLEM: {exc}." if isinstance(exc, P.CsvError) else f"RUN CHOICE PROBLEM: {exc}.")
         return 2

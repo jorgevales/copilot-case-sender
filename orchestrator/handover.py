@@ -73,40 +73,66 @@ def build_plan(cases: list, skipped: list, paths: P.Paths, systems: str = "123",
             "parts": {"part1": bool(downloads) and "1" in systems, "part2": bool(downloads) and "2" in systems}}
 
 
-def set_aside_for_rerun(paths: P.Paths, plan: dict) -> list:
+def set_aside_for_rerun(paths: P.Paths, plan: dict, *, delete_previous=False) -> list:
     """Cases you chose to run again: their earlier case folder, hand-over and download records and (when System 2 is
-    in the run) today's snapshot of their account are MOVED to RUNTIME_ROOT\\pipeline\\older\\<run>\\ - never deleted.
-    Returns plain lines for the screen (a move that fails holds the case: it is never half re-run)."""
+    in the run) today's snapshot go into the new run's archive. With explicit deletion, only the files staged for
+    this rerun are removed, after the moves succeed."""
     lines, moved_snaps = [], set()
     systems = plan.get("systems", "123")
+    rerun = set(plan.get("rerun") or [])
+
+    def check_location(path, root):
+        if path.resolve() != root.resolve() / path.relative_to(root):
+            raise OSError("unexpected location for a previous file")
+
     for c in plan["cases"]:
-        if c.get("needs") != "download" or c["iid"] not in set(plan.get("rerun") or []):
+        if c.get("needs") != "download" or c["iid"] not in rerun:
             continue
         iid, dest = c["iid"], paths.older / c["iid"]
         try:
-            dest.mkdir(parents=True, exist_ok=True)
-            handed = P.read_json(paths.cases / f"{iid}.json") or {}
-            m = P.read_json(paths.downloads / f"{iid}.json") or {}
+            handed_file = paths.cases / f"{iid}.json"
+            download_file = paths.downloads / f"{iid}.json"
+            handed = P.read_json(handed_file) or {}
+            m = P.read_json(download_file) or {}
             done = paths.cases_root / handed["folder"] if handed.get("folder") else None
+            work = paths.work / m["folder"] if m.get("folder") else None
+            snap = paths.snapshot(c["account"], plan.get("day"))
+            if delete_previous:
+                if not P.ID_RE.fullmatch(iid):
+                    raise OSError("invalid instruction ID")
+                for folder, parent in ((done, paths.cases_root), (work, paths.work)):
+                    if folder is not None:
+                        if folder.parent != parent or not folder.name.startswith(iid + " - "):
+                            raise OSError("the saved folder belongs to a different case")
+                        check_location(folder, paths.cases_root)
+                for path in (dest, handed_file, download_file, snap):
+                    check_location(path, paths.runtime_root)
+                if snap.parent.parent != paths.root / "snapshots" or snap.parent.name != (plan.get("day") or P.today()):
+                    raise OSError("unexpected snapshot location")
+            dest.mkdir(parents=True, exist_ok=not delete_previous)
             if done is not None and done.is_dir():
                 if "1" in systems:                     # documents downloaded again: the old folder is kept aside
                     shutil.move(str(done), str(dest / done.name))
                 else:                                  # only the snapshot is redone: the documents go back to .work
                     os.rename(done, paths.work / done.name)
-            if (paths.cases / f"{iid}.json").is_file():
-                shutil.move(str(paths.cases / f"{iid}.json"), str(dest / "handed.json"))
+            if handed_file.is_file():
+                shutil.move(str(handed_file), str(dest / "handed.json"))
             if "1" in systems:
-                if m.get("folder") and (paths.work / m["folder"]).is_dir():
-                    shutil.move(str(paths.work / m["folder"]), str(dest / m["folder"]))
-                if (paths.downloads / f"{iid}.json").is_file():
-                    shutil.move(str(paths.downloads / f"{iid}.json"), str(dest / "downloads.json"))
-            snap = paths.snapshot(c["account"], plan.get("day"))
+                if work is not None and work.is_dir():
+                    shutil.move(str(work), str(dest / work.name))
+                if download_file.is_file():
+                    shutil.move(str(download_file), str(dest / "downloads.json"))
             if "2" in systems and snap.is_file() and c["account"] not in moved_snaps:
                 shutil.move(str(snap), str(dest / snap.name))
                 moved_snaps.add(c["account"])
-        except OSError as exc:
-            c.update(needs="held", note=f"could not move the earlier files aside to run it again ({type(exc).__name__})")
-            lines.append(f"  {iid}: NOT run again - its earlier files could not be moved aside")
+            if delete_previous:
+                check_location(dest, paths.runtime_root)
+                shutil.rmtree(dest)
+                lines.append(f"  {iid}: earlier files permanently deleted")
+        except (OSError, ValueError, RuntimeError) as exc:
+            action = "deleted" if delete_previous else "moved aside"
+            c.update(needs="held", note=f"earlier files could not be safely {action} ({type(exc).__name__})")
+            lines.append(f"  {iid}: NOT run again - its earlier files could not be safely {action}")
     return lines
 
 

@@ -42,6 +42,8 @@ export function NewRun({ overview, busy, onStarted }: { overview: any; busy: boo
   const [scope, setScope] = useState<any>(null)
   const [scopeErr, setScopeErr] = useState("")
   const [again, setAgain] = useState<"again" | "skip">("again")
+  const [deletePrevious, setDeletePrevious] = useState(false)
+  const [confirmation, setConfirmation] = useState("")
   const [starting, setStarting] = useState(false)
 
   useEffect(() => {
@@ -84,13 +86,19 @@ export function NewRun({ overview, busy, onStarted }: { overview: any; busy: boo
     return () => clearTimeout(t)
   }, [scopeText, report, info, mode])
 
+  useEffect(() => {
+    setDeletePrevious(false)
+    setConfirmation("")
+  }, [scopeText, mode, report, again])
+  const deleteOnStart = !!scope?.done && again === "again" && deletePrevious
   const canNext = [!!info && !loading, !!mode, !!scope && scope.count > 0, true, !busy][step]
   const goStep = (n: number) => { setDir(n > step ? 1 : -1); setStep(n) }
   const start = async () => {
     setStarting(true)
     setErr("")
     try {
-      await post("start", { mode, report, scope: scopeText, again, sendToo: mode === "full" && sendToo,
+      await post("start", { mode, report, scope: scopeText, again, deletePrevious: deleteOnStart, confirmation,
+        sendToo: mode === "full" && sendToo,
         label: `${named(MODES[mode].title, names)} · ${scope?.label ?? ""}` })
       onStarted()
     } catch (e: any) {
@@ -103,7 +111,8 @@ export function NewRun({ overview, busy, onStarted }: { overview: any; busy: boo
     report ?? "—",
     named(MODES[mode].title, names) + (mode === "full" && sendToo ? " · send at the end" : ""),
     scope ? `${scope.label} · ${scope.count} case${scope.count === 1 ? "" : "s"}` : "—",
-    scope?.done ? (again === "again" ? `Run ${scope.done} again` : `Skip ${scope.done}`) : "None before",
+    scope?.done ? (again === "again" ? `Run ${scope.done} again · ${deleteOnStart ? "Delete replaced files" : "Archive replaced files"}` :
+      `Skip ${scope.done}`) : "None before",
   ]
 
   return (
@@ -144,8 +153,19 @@ export function NewRun({ overview, busy, onStarted }: { overview: any; busy: boo
               <StepCases info={info} choice={choice} setChoice={setChoice} first={first} setFirst={setFirst} one={one} setOne={setOne}
                 ids={ids} setIds={setIds} vals={vals} setVals={setVals} from={from} setFrom={setFrom} to={to} setTo={setTo} scope={scope} scopeErr={scopeErr} />
             )}
-            {step === 3 && <StepAgain scope={scope} again={again} setAgain={setAgain} />}
-            {step === 4 && <StepStart summary={summary} scope={scope} names={names} mode={mode} />}
+            {step === 3 && <StepAgain scope={scope} again={again} setAgain={setAgain}
+              deletePrevious={deletePrevious} setDeletePrevious={(value: boolean) => {
+                setDeletePrevious(value)
+                setConfirmation("")
+              }} />}
+            {step === 4 && <>
+              <StepStart summary={summary} scope={scope} names={names} mode={mode} />
+              {deleteOnStart && <label className="mt-5 grid max-w-sm gap-2 text-sm font-semibold text-fail">
+                Type DELETE to permanently delete the files this run replaces
+                <input value={confirmation} onChange={(e) => setConfirmation(e.target.value)} autoComplete="off" spellCheck={false}
+                  className="rounded-xl border border-line bg-white px-3 py-2 font-mono text-ink" />
+              </label>}
+            </>}
           </motion.div>
         </AnimatePresence>
       </div>
@@ -156,7 +176,7 @@ export function NewRun({ overview, busy, onStarted }: { overview: any; busy: boo
         {step < 4 ? (
           <Button onClick={() => goStep(step + 1)} disabled={!canNext}>Next <ArrowRight className="h-4 w-4" /></Button>
         ) : (
-          <Button size="lg" onClick={start} disabled={busy || starting}>
+          <Button size="lg" onClick={start} disabled={busy || starting || (deleteOnStart && confirmation !== "DELETE")}>
             {starting ? <Spinner /> : <Play className="h-4 w-4 fill-current" />} Start the run
           </Button>
         )}
@@ -394,7 +414,7 @@ function CountText({ n }: { n: number }) {
   )
 }
 
-function StepAgain({ scope, again, setAgain }: any) {
+function StepAgain({ scope, again, setAgain, deletePrevious, setDeletePrevious }: any) {
   if (!scope?.done)
     return (
       <div className="flex h-[380px] flex-col items-center justify-center text-center">
@@ -410,7 +430,7 @@ function StepAgain({ scope, again, setAgain }: any) {
       <p className="mt-1 text-[14px] text-ink-2">From the already-done log: downloaded, captured or sent to Mission Control in an earlier run.</p>
       <div className="mt-6 grid grid-cols-2 gap-3">
         {[
-          { k: "again", icon: RotateCcw, t: "Run them all again", d: "Earlier files are moved to pipeline\\older (never deleted)." },
+          { k: "again", icon: RotateCcw, t: "Run them all again", d: "Earlier files are archived by default." },
           { k: "skip", icon: SkipForward, t: "Skip them", d: "A case already sent skips its whole bundle, so a bundle is never split." },
         ].map(({ k, icon: Icon, t, d }) => (
           <button key={k} onClick={() => setAgain(k)} className="relative rounded-3xl p-5 text-left">
@@ -421,6 +441,14 @@ function StepAgain({ scope, again, setAgain }: any) {
           </button>
         ))}
       </div>
+      {again === "again" && <label className="mt-5 flex items-start gap-3 rounded-2xl bg-fail/5 p-4">
+        <input type="checkbox" checked={deletePrevious} onChange={(e) => setDeletePrevious(e.target.checked)}
+          className="mt-1 accent-fail" />
+        <span>
+          <span className="block text-sm font-semibold">Permanently delete the previously fetched files this run replaces</span>
+          <span className="mt-1 block text-xs text-ink-2">Applies to the selected cases and systems. You’ll confirm before starting.</span>
+        </span>
+      </label>}
     </div>
   )
 }

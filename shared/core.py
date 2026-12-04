@@ -39,6 +39,7 @@ import types
 import urllib.request
 import uuid
 from pathlib import Path
+from contextlib import contextmanager
 from urllib.parse import urlparse
 
 # --------------------------------------------------------------------------------------------
@@ -298,6 +299,35 @@ def is_reparse(path) -> bool:
         return bool(getattr(os.lstat(path), "st_file_attributes", 0) & 0x400) or os.path.islink(path)
     except OSError:
         return False
+
+
+@contextmanager
+def storage_job(cfg):
+    """Only one pipeline, send or cleanup may write to this runtime at a time."""
+    _, problems = validate_config(cfg)
+    if problems:
+        raise SenderError("configuration problems - run Setup or Check first")
+    root = Path(cfg.runtime_root)
+    lock = root / "locks" / "daily-review.lock"
+    if lock.resolve() != root.resolve() / "locks" / lock.name or is_reparse(lock):
+        raise StorageError("the daily review lock is outside its runtime location")
+    try:
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        stream = lock.open("a+b")
+    except OSError as exc:
+        raise StorageError("the daily review could not open its storage lock") from exc
+    with stream:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise SenderError("another run, send or cleanup is using this storage") from exc
+        yield
 
 
 def probe_dir(directory: Path) -> str:
