@@ -67,7 +67,7 @@ export function LiveRun({ live, overview, go }: { live: any; overview: any; go: 
                 job.code === 0 ? "The run has finished." : `The run ended (code ${job.code}) - the console below says why.`}</span>
               <span className="flex gap-2">
                 {stopped && <Button size="sm" kind="ghost" onClick={() => go("run")}>New run</Button>}
-                {fromJob && <Button size="sm" kind="ghost" onClick={() => go("report", fromJob.name)}><FileText className="h-3.5 w-3.5" /> Daily report</Button>}
+                {fromJob && <Button size="sm" kind="ghost" onClick={() => go("report")}><FileText className="h-3.5 w-3.5" /> Daily report</Button>}
                 {fromJob?.hasMap && <Button size="sm" kind="ghost" onClick={() => go("map", fromJob.name)}><Network className="h-3.5 w-3.5" /> Map</Button>}
                 {(stopped || fromJob?.mode === "full") && <Button size="sm" onClick={() => go("mc", job.run)}><Send className="h-3.5 w-3.5" /> Mission Control</Button>}
               </span>

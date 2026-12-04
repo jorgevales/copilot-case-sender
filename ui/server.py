@@ -29,7 +29,7 @@ import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PureWindowsPath
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 HERE = Path(os.path.abspath(__file__)).parent      # never .resolve(): it turns a mapped drive (S:) into its UNC form
 PROJECT = HERE.parent
@@ -408,6 +408,34 @@ def workbook(c, name: str) -> Path | None:
     return max(found, key=lambda p: p.stat().st_mtime, default=None)
 
 
+EXCEL_WORKBOOK_TYPES = {
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12",
+    ".xlsb": "application/vnd.ms-excel.sheet.binary.macroEnabled.12",
+    ".xls": "application/vnd.ms-excel",
+}
+
+
+def is_mission_workbook(name: str) -> bool:
+    return name.casefold().startswith("mission control") and Path(name).suffix.lower() in EXCEL_WORKBOOK_TYPES
+
+
+def workbook_files(c) -> list:
+    return [{"name": name, "mtime": stamp}
+            for name, stamp in sorted(names_in(Path(c.cases_root)).items(), key=lambda row: (-row[1], row[0].casefold()))
+            if is_mission_workbook(name)]
+
+
+def selected_workbook(c, *, run, file) -> Path | None:
+    if file is None:
+        return workbook(c, safe_name(run or ""))
+    if not case_path_part(file) or not is_mission_workbook(file):
+        return None
+    root = Path(c.cases_root)
+    path = root / file
+    return path if path.is_file() and path.resolve() == root.resolve() / file else None
+
+
 def mc_runs(c) -> list:
     MC = mc()
     out = []
@@ -446,10 +474,16 @@ def case_row(c_: dict) -> dict:
             "row": c_.get("row_number")}
 
 
+def is_bam_report(name: str) -> bool:
+    # BAMInstances is included by the BAM prefix.
+    return name.casefold().startswith("bam") and name.lower().endswith(".xlsx")
+
+
 def report_path(c, name: str) -> Path:
-    name = Path(str(name or "")).name
+    if not case_path_part(name) or not is_bam_report(name):
+        raise ValueError("choose a .xlsx report starting with BAM or BAMInstances")
     path = reports_folder(c) / name
-    if not name.lower().endswith(".xlsx") or not path.is_file():
+    if not path.is_file():
         raise ValueError("that BAM Report is not in the BAM Reports folder")
     return path
 
@@ -577,7 +611,7 @@ def api_get(route: str, q: dict):
     if route == "overview":
         folder = reports_folder(c)
         reports = sorted(({"name": n, "mtime": t} for n, t in names_in(folder).items()
-                          if n.lower().endswith(".xlsx") and not n.startswith("~$")), key=lambda r: -r["mtime"])
+                          if is_bam_report(n)), key=lambda r: (-r["mtime"], r["name"].casefold()))
         names = DL.default_names(c)
         return {"names": names, "reportsFolder": str(folder), "reports": reports,
                 "mc": {"combined": bool(c.mission_control_url),
@@ -610,6 +644,8 @@ def api_get(route: str, q: dict):
                 "label": run_label(paths.run.name)}
     if route == "mc/runs":
         return mc_runs(c)
+    if route == "mc/workbooks":
+        return workbook_files(c)
     if route == "mc/run":
         return mc_view(c, safe_name(arg("name")))
     if route == "mc/result":
@@ -624,8 +660,8 @@ def api_post(route: str, body: dict, raw: bytes, headers):
     c = cfg()
     if route == "upload":
         name = Path(unquote(headers.get("X-Name", ""))).name
-        if not name.lower().endswith(".xlsx") or name.startswith("~$") or not raw.startswith(b"PK"):
-            raise ValueError("only an Excel .xlsx BAM Report can be added")
+        if not case_path_part(name) or not is_bam_report(name) or not raw.startswith(b"PK"):
+            raise ValueError("choose a .xlsx report starting with BAM or BAMInstances")
         folder = reports_folder(c)
         folder.mkdir(parents=True, exist_ok=True)
         target, n = folder / name, 2
@@ -676,7 +712,7 @@ def api_post(route: str, body: dict, raw: bytes, headers):
                   config=c, run_dir=runs_root(c) / name)
         return {"ok": True}
     if route == "mc/open-workbook":
-        path = workbook(c, safe_name(body.get("run")))
+        path = selected_workbook(c, run=body.get("run"), file=body.get("file"))
         if path is None:
             raise ValueError("there is no results file for this run yet")
         if os.name != "nt":
@@ -736,15 +772,18 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path == "/api/mc/workbook":
             try:
-                path = workbook(cfg(), safe_name((parse_qs(url.query).get("run") or [""])[0]))
+                q = parse_qs(url.query, keep_blank_values=True)
+                path = selected_workbook(cfg(), run=q.get("run", [None])[0], file=q.get("file", [None])[0])
                 body = path.read_bytes() if path else None
             except (ValueError, OSError, sender.SenderError):
                 body = None
             if body is None:
                 return self._send(404, b"No results file for this run yet.", "text/plain")
             self.send_response(200)
-            self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-            self.send_header("Content-Disposition", f'attachment; filename="{path.name}"')
+            self.send_header("Content-Type", EXCEL_WORKBOOK_TYPES[path.suffix.lower()])
+            self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(path.name, safe=""))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             return self.wfile.write(body)

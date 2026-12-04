@@ -188,7 +188,7 @@ function StepReport({ overview, report, setReport, info, loading, err }: any) {
     <div className="grid grid-cols-[1fr_340px] gap-8">
       <div>
         <h3 className="title text-[22px] font-medium">Which BAM Report?</h3>
-        <p className="mt-1 text-[14px] text-ink-2">The newest file in your BAM Reports folder is chosen. Only the first sheet is read, headers in row 5.</p>
+        <p className="mt-1 text-[14px] text-ink-2">Choose an Excel .xlsx file starting with BAM or BAMInstances. The list starts with the newest file.</p>
         <div className="scroll-thin mt-5 max-h-[300px] space-y-1.5 overflow-y-auto pr-1">
           {reports.map((r: any, i: number) => (
             <button key={r.name} onClick={() => setReport(r.name)}
@@ -209,7 +209,11 @@ function StepReport({ overview, report, setReport, info, loading, err }: any) {
           animate={{ scale: drag ? 1.02 : 1 }} transition={spring}
           className={cx("flex h-40 cursor-pointer flex-col items-center justify-center rounded-3xl border-[1.5px] border-dashed text-center transition-colors",
             drag ? "border-sky bg-sky/8" : "border-ink/15 hover:border-ink/25")}>
-          <input ref={file} type="file" accept=".xlsx" className="hidden" onChange={(e) => upload(e.target.files?.[0] ?? undefined)} />
+          <input ref={file} type="file" accept=".xlsx" className="hidden" onChange={(e) => {
+            const selected = e.target.files?.[0]
+            e.target.value = ""
+            upload(selected)
+          }} />
           {uploading ? <Spinner className="h-6 w-6 text-deep" /> : <UploadCloud className={cx("h-7 w-7 transition-colors", drag ? "text-deep" : "text-ink-3")} strokeWidth={1.5} />}
           <span className="mt-2 text-[14px] font-medium">{drag ? "Drop to add it" : "Drop a BAM Report here"}</span>
           <span className="text-[12px] text-ink-3">or click to choose · copied into the BAM Reports folder</span>

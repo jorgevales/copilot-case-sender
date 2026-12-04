@@ -92,7 +92,7 @@ export default function Page() {
                 {view === "live" && <LiveRun live={live.data} overview={overview.data} go={go} />}
                 {view === "mc" && <MissionControl names={names} job={job} focus={focusRun} />}
                 {view === "map" && <MapView runs={overview.data?.runs || []} focus={focusRun} system1={names?.system1 || "System 1"} />}
-                {view === "report" && <Report runs={overview.data?.runs || []} focus={focusRun} />}
+                {view === "report" && <Report />}
               </motion.div>
             </AnimatePresence>
           </div>

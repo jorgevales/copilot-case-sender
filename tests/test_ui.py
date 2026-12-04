@@ -60,13 +60,66 @@ def test_an_upload_must_be_an_xlsx_and_never_replaces_a_report(base, monkeypatch
     folder = base / "BAM Reports"
     monkeypatch.setattr(UI, "cfg", lambda: types.SimpleNamespace(bam_reports_dir=str(folder)))
     with pytest.raises(ValueError):
-        UI.api_post("upload", {}, b"not a zip", {"X-Name": "report.xlsx"})
+        UI.api_post("upload", {}, b"not a zip", {"X-Name": "BAM.xlsx"})
     with pytest.raises(ValueError):
-        UI.api_post("upload", {}, b"PK\x03\x04", {"X-Name": "report.csv"})
-    assert UI.api_post("upload", {}, b"PK\x03\x04a", {"X-Name": "..%2F..%2Freport.xlsx"})["name"] == "report.xlsx"
-    assert UI.api_post("upload", {}, b"PK\x03\x04b", {"X-Name": "report.xlsx"})["name"] == "report (2).xlsx"
-    assert (folder / "report.xlsx").read_bytes() == b"PK\x03\x04a" and sorted(p.name for p in folder.iterdir()) == \
-        ["report (2).xlsx", "report.xlsx"]
+        UI.api_post("upload", {}, b"PK\x03\x04", {"X-Name": "BAM.csv"})
+    with pytest.raises(ValueError):
+        UI.api_post("upload", {}, b"PK\x03\x04", {"X-Name": "Unrelated.xlsx"})
+    assert UI.api_post("upload", {}, b"PK\x03\x04a", {"X-Name": "..%2F..%2FBAM.xlsx"})["name"] == "BAM.xlsx"
+    assert UI.api_post("upload", {}, b"PK\x03\x04b", {"X-Name": "BAM.xlsx"})["name"] == "BAM (2).xlsx"
+    assert (folder / "BAM.xlsx").read_bytes() == b"PK\x03\x04a" and sorted(p.name for p in folder.iterdir()) == \
+        ["BAM (2).xlsx", "BAM.xlsx"]
+
+
+def test_bam_picker_only_lists_supported_bam_files(base, monkeypatch):
+    folder = base / "BAM Reports"
+    folder.mkdir()
+    for name in ("BAM old.xlsx", "bamInstances latest.XLSX", "Unrelated.xlsx", "BAM.xls", "~$BAM open.xlsx"):
+        (folder / name).touch()
+    UI.os.utime(folder / "BAM old.xlsx", (100, 100))
+    config = types.SimpleNamespace(bam_reports_dir=folder, runtime_root=base / "runtime", mission_control_url="")
+    monkeypatch.setattr(UI, "cfg", lambda: config)
+    assert [r["name"] for r in UI.api_get("overview", {})["reports"]] == ["bamInstances latest.XLSX", "BAM old.xlsx"]
+    assert UI.report_path(config, "bamInstances latest.XLSX") == folder / "bamInstances latest.XLSX"
+    with pytest.raises(ValueError):
+        UI.report_path(config, "Unrelated.xlsx")
+
+
+def test_mission_control_archive_opens_and_downloads_the_exact_saved_workbook(base, monkeypatch):
+    name = "Mission Control review café.XLSX"
+    content = b"archive workbook"
+    (base / name).write_bytes(content)
+    older = base / "mission control legacy.xls"
+    older.touch()
+    UI.os.utime(older, (100, 100))
+    for other in ("BAM.xlsx", "Mission Control results.csv", "~$Mission Control.xlsx"):
+        (base / other).touch()
+    (base / "Mission Control folder.xlsx").mkdir()
+    config = types.SimpleNamespace(cases_root=base)
+    monkeypatch.setattr(UI, "cfg", lambda: config)
+    assert [f["name"] for f in UI.api_get("mc/workbooks", {})] == [name, older.name]
+    for bad in ("../" + name, "BAM.xlsx", "Mission Control folder.xlsx"):
+        assert UI.selected_workbook(config, run=None, file=bad) is None
+    if UI.os.name == "nt":
+        opened = []
+        monkeypatch.setattr(UI.os, "startfile", opened.append)
+        assert UI.api_post("mc/open-workbook", {"file": name}, b"", {})["ok"]
+        assert opened == [str(base / name)]
+    with UI.Server(("127.0.0.1", 0), UI.Handler) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            route = f"http://127.0.0.1:{server.server_port}/api/mc/workbook?file="
+            with urllib.request.urlopen(route + UI.quote(name), timeout=5) as response:
+                assert response.read() == content
+                assert response.headers["Content-Type"] == UI.EXCEL_WORKBOOK_TYPES[".xlsx"]
+                assert response.headers["Content-Disposition"].endswith(UI.quote(name))
+            with pytest.raises(urllib.error.HTTPError) as exc:
+                urllib.request.urlopen(route + "BAM.xlsx", timeout=5)
+            assert exc.value.code == 404
+        finally:
+            server.shutdown()
+            worker.join()
 
 
 def test_stop_is_scoped_to_one_job_and_releases_the_next_send(base, monkeypatch):

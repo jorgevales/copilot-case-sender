@@ -108,7 +108,9 @@ export function Elapsed({ since }: { since: string }) {
 }
 
 /** The final report: Mission Control's results workbook, opened in Excel here or downloaded. */
-export function ResultsFile({ run, wb, compact }: { run: string; wb: any; compact?: boolean }) {
+export type WorkbookInfo = { name: string; mtime: number }
+
+export function ResultsFile({ run, wb, compact }: { run?: string; wb?: WorkbookInfo | null; compact?: boolean }) {
   const [err, setErr] = useState("")
   const [opening, setOpening] = useState(false)
   if (!wb)
@@ -118,10 +120,11 @@ export function ResultsFile({ run, wb, compact }: { run: string; wb: any; compac
         The results file appears here once Mission Control has sent back a result.
       </div>
     )
+  const selector: Record<string, string> = run ? { run } : { file: wb.name }
   const open = async () => {
     setOpening(true)
     setErr("")
-    try { await post("mc/open-workbook", { run }) } catch (e: any) { setErr(e.message) } finally { setTimeout(() => setOpening(false), 900) }
+    try { await post("mc/open-workbook", selector) } catch (e: any) { setErr(e.message) } finally { setOpening(false) }
   }
   return (
     <motion.div layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={spring}
@@ -130,11 +133,12 @@ export function ResultsFile({ run, wb, compact }: { run: string; wb: any; compac
         <FileSpreadsheet className="h-5 w-5" strokeWidth={1.8} />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[14px] font-semibold">{wb.name}</div>
-        <div className="text-[12px] text-ink-3">{err || `Updated ${new Date(wb.mtime * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}</div>
+        <div className="truncate text-[14px] font-semibold" title={wb.name}>{wb.name}</div>
+        <div className="text-[12px] text-ink-3" role={err ? "alert" : undefined}>{err ||
+          new Date(wb.mtime * 1000).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}</div>
       </div>
       <Button size="sm" onClick={open} disabled={opening}>{opening ? <Spinner className="h-3.5 w-3.5" /> : <ExternalLink className="h-3.5 w-3.5" />} Open in Excel</Button>
-      <a href={`/api/mc/workbook?run=${run}`} download
+      <a href={"/api/mc/workbook?" + new URLSearchParams(selector)} download
         className="inline-flex h-8 items-center gap-2 rounded-[10px] bg-white px-3 text-[13px] font-medium shadow-[0_0_0_1px_rgb(17_26_74/.1)] hover:shadow-[0_0_0_1px_rgb(17_26_74/.2)]">
         <Download className="h-3.5 w-3.5" /> Download
       </a>
