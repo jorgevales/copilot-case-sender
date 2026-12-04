@@ -362,6 +362,29 @@ def age(stamp) -> float:
     return (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds()
 
 
+LIVE_CACHE = {}
+LIVE_FRESH = 300                                    # seconds: a live file not rewritten for this long is nobody's any more
+
+
+def live_of(path: Path, mtime) -> dict:
+    """A bundle's live file (mission_control.Progress): its steps, one per call to Mission Control."""
+    if mtime is None:
+        return {}
+    hit = LIVE_CACHE.get(path)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    d = P.read_json(path)
+    d = d if isinstance(d, dict) else {}
+    LIVE_CACHE[path] = (mtime, d)
+    return d
+
+
+def live_now(live: dict, this_job: bool) -> bool:
+    """Mission Control is working on the bundle right now: its live file is not finished, and it belongs to the
+    running UI send - or, sent from the console (menu 5), it was rewritten a moment ago (Progress beats every 30 s)."""
+    return bool(live) and live.get("stage") not in ("done", "stopped") and (this_job or age(live.get("at")) < LIVE_FRESH)
+
+
 def mc_view(c, name: str) -> dict:
     MC = mc()
     out = MC.outbox(c, name)
@@ -372,30 +395,35 @@ def mc_view(c, name: str) -> dict:
     job = JOB
     sending = (job.groups if job is not None and job.kind == "send" and job.code() is None
                and not job.stop_requested and job.run_dir and job.run_dir.name == name else [])
+    lives = names_in(out / MC.LIVE)
     rows = []
     for f in MC.bundle_files(out):
         gid, s = f.stem, index.get(f.stem) or {}
         mb = s.get("mb") or MC.file_mb(f)
         res = result_summary(MC, out / MC.RESULTS / f"{gid}.json")
         sent = logged.get(gid) or {}
-        state = ("result" if res and res.get("runId") == sent.get("runId") else
-                 "uncertain" if sent.get("httpStatus") == MC.NO_ANSWER else
-                 "reviewing" if MC.already_sent(sent) else "unsent")
+        live = live_of(out / MC.LIVE / f"{gid}.json", lives.get(f"{gid}.json"))
+        working = live_now(live, gid in sending and job is not None and live.get("t", 0) >= job.started)
+        state = ("result" if res and res.get("runId") == sent.get("runId") and not working else
+                 "uncertain" if sent.get("httpStatus") == MC.NO_ANSWER and not working else
+                 "reviewing" if MC.already_sent(sent) or working else "unsent")
         if state != "result" and gid in sending:
-            state = "reviewing" if MC.already_sent(sent) else "queued"
-        elif state == "reviewing" and age(sent.get("sentAt")) > MC.RUN_WAIT + 300:
+            state = "reviewing" if MC.already_sent(sent) or working else "queued"
+        elif state == "reviewing" and not working and age(sent.get("sentAt")) > MC.RUN_WAIT + 300:
             state = "unfinished"                    # nobody is reading it any more: never a clock counting forever
         rows.append({"gid": gid, "client": s.get("clientId", ""), "sub": s.get("subWorktype", ""), "mb": round(mb, 2),
                      "documents": s.get("documents"), "instructions": s.get("instructionIds") or [],
-                     "big": mb * 4 / 3 > limit, "state": state, "sentAt": sent.get("sentAt", ""),
+                     "big": mb * 4 / 3 > limit, "state": state,
+                     "sentAt": live.get("startedAt", "") if working else sent.get("sentAt", ""),
                      "result": res if state == "result" else None,
+                     "live": live if state == "reviewing" and live else None,
                      "route": (runlog.get(gid) or {}).get("route", ""),
                      "seconds": (runlog.get(gid) or {}).get("seconds", "")})
     rows.sort(key=lambda r: r["mb"], reverse=True)
     held = [h[:-5] for h in names_in(out / "held") if h.endswith(".json")]
     book = workbook(c, name)
     return {"name": name, "label": run_label(name), "bundles": rows, "held": held, "limit": limit,
-            "sending": bool(sending),
+            "sending": bool(sending), "sendGroups": sending,
             "workbook": {"name": book.name, "mtime": book.stat().st_mtime} if book else None}
 
 

@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react"
 import { get, Kind, KIND, post, runLabel, spring, usePoll } from "@/lib/api"
 import { Button, cx, Empty, PageHead, RunPicker, Sheet, Spinner, StopJob, Verdict } from "./ui"
 import { Console } from "./LiveRun"
-import { bundleState, mcIndex, NowCard, ResultsFile, StatePill } from "./McProgress"
+import { bundleState, mcIndex, NowCard, ResultsFile, SendQueue, StatePill } from "./McProgress"
 import { TimelineExplorer, TimelineFocus } from "./DocumentsTimeline"
 
 export function MissionControl({ names, job, focus }: { names: any; job: any; focus: string | null }) {
@@ -79,10 +79,12 @@ export function MissionControl({ names, job, focus }: { names: any; job: any; fo
       <RunPicker id="mc" runs={(runs.data || []).map((r: any) => ({ name: r.name, label: runLabel(r.name), hint: `${r.sent}/${r.bundles}` }))} value={run} onChange={setRun} />
       {run && view.data && <div className="mb-4"><ResultsFile run={run} wb={view.data.workbook} /></div>}
 
+      <SendQueue mc={view.data} nameOf={nameOf} />
       <AnimatePresence initial={false}>
         {ix?.live.map((b) => (
           <motion.div key={b.gid} initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={spring} className="mb-4">
-            <NowCard b={b} client={nameOf(b.client)} onMap={map ? () => setOnMap({ gid: b.gid }) : undefined} />
+            <NowCard b={b} client={nameOf(b.client)} onMap={map ? () => setOnMap({ gid: b.gid }) : undefined}
+              account={(iid) => map?.instructions?.[iid]?.client_account_number} />
           </motion.div>
         ))}
       </AnimatePresence>

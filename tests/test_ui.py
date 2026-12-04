@@ -195,6 +195,30 @@ def test_a_bundle_sent_long_ago_without_a_result_is_not_finished_not_in_review(b
     assert UI.age("not a time") == 0
 
 
+def test_a_bundle_still_converting_is_in_mission_control_with_its_steps_before_the_review_is_sent(base):
+    """The backup route converts files for minutes before the review POST: the page shows it from the first call."""
+    import datetime
+    MC = UI.mc()
+    c = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), mission_control_inline_mb=5)
+    run = "20261204-091512-a1b2"
+    out = MC.outbox(c, run)
+    (out / MC.BUNDLES).mkdir(parents=True)
+    old = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)).isoformat()
+    steps = [{"key": "convert-x", "kind": "convert", "name": "D1.pdf", "state": "running", "status": "Running"},
+             {"key": "review-1", "kind": "review", "name": "Review", "state": "waiting"}]
+    for gid, stage, at in (("g-now", "working", UI.P.now()), ("g-stopped", "stopped", UI.P.now()),
+                           ("g-stale", "working", old), ("g-none", "", "")):
+        (out / MC.BUNDLES / f"{gid}.json").write_text("{}")
+        if stage:
+            UI.P.write_json(out / MC.LIVE / f"{gid}.json", {"groupId": gid, "t": 0, "startedAt": UI.P.now(), "at": at,
+                                                           "stage": stage, "route": "pre-converted", "steps": steps})
+    rows = {b["gid"]: b for b in UI.mc_view(c, run)["bundles"]}
+    assert {g: b["state"] for g, b in rows.items()} == {"g-now": "reviewing", "g-stopped": "unsent",
+                                                        "g-stale": "unsent", "g-none": "unsent"}
+    assert [s["name"] for s in rows["g-now"]["live"]["steps"]] == ["D1.pdf", "Review"] and rows["g-now"]["sentAt"]
+    assert rows["g-stopped"]["live"] is None
+
+
 def test_each_instruction_gets_its_own_colour_from_the_result():
     assert [UI.instruction_kind(s) for s in ("Pass", "", "Correct", "Fail", "INCORRECT", "Review", "Unclear")] == \
         ["pass", "pass", "pass", "fail", "fail", "review", "review"]

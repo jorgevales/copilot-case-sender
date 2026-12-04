@@ -531,6 +531,57 @@ def test_a_big_bundle_goes_by_the_backup_route_each_unique_file_converted_once_w
     assert sorted(f.name for f in (out / MC.CONVERTED).iterdir()) == sorted(MC.sha(d) + ".md" for d in docs[1:3])
 
 
+def test_the_ui_sees_every_call_of_a_bundle_from_the_start_one_step_per_file_then_the_review(base):
+    """<run>/live/<groupId>.json: written before the first call, each file's conversion its own step, then the review."""
+    docs = [{**entry("D1", "i1", "D1_letter.pdf"), "contentBase64": base64.b64encode(b"%PDF one").decode()},
+            {**entry("D2", "i2", "D2_form.pdf"), "contentBase64": base64.b64encode(b"%PDF two").decode()},
+            {**entry("D3", "i2", "D3_scan.pdf"), "contentBase64": ""}]
+    bundle = {"groupId": "G1", "documents": docs, "instructions": [
+        {"instructionId": "i1", "documents": [{"documentId": "D1"}]},
+        {"instructionId": "i2", "documents": [{"documentId": "D2"}, {"documentId": "D3"}]}]}
+    out = base / "run"
+    (out / MC.BUNDLES).mkdir(parents=True)
+    (out / MC.BUNDLES / "G1.json").write_text(json.dumps(bundle), "utf-8")
+    live, seen = out / MC.LIVE / "G1.json", []
+    flows = FakeFlows(bad={"D2_form.pdf": "oom"})
+
+    def opener(req, timeout):                       # what the UI would read at the moment of each call
+        if req.get_method() == "POST":
+            seen.append(json.loads(live.read_text("utf-8")))
+        return flows(req, timeout)
+    cfg = DU.mc_cfg(runtime_root=str(base), mission_control_convert_url=CONVERT)
+    assert MC.send_bundles(cfg, out, [out / MC.BUNDLES / "G1.json"], {"v": "T"}, 0.0001, None, opener,
+                           lambda s: None, lambda: 0, {}) == ""
+    first = seen[0]                                 # before the first conversion is even accepted
+    assert first["stage"] == "working" and first["route"] == "pre-converted" and first["instructions"] == ["i1", "i2"]
+    assert [(s["kind"], s["name"], s["state"]) for s in first["steps"]] == [
+        ("convert", "D1_letter.pdf", "running"), ("convert", "D2_form.pdf", "waiting"),
+        ("convert", "D3_scan.pdf", "failed"), ("review", "Review", "waiting")]
+    assert first["steps"][0]["status"] == "Sending" and first["steps"][1]["for"] == ["i2"]
+    assert first["steps"][-1]["for"] == ["i1", "i2"] and first["steps"][-1]["flow"] == "combined"
+    assert seen[-1]["steps"][-1]["state"] == "running" and seen[-1]["steps"][1]["state"] == "done"
+    end = json.loads(live.read_text("utf-8"))
+    assert end["stage"] == "done"
+    assert [(s["state"], s.get("status")) for s in end["steps"]] == [
+        ("done", "Completed"), ("done", "Completed"), ("failed", None), ("done", "Completed")]
+    assert end["steps"][1]["attempt"] == 2 and end["steps"][-1]["runId"] and "contentBase64" not in live.read_text()
+
+
+def test_a_stopped_send_leaves_its_steps_marked_stopped_never_running(base):
+    out, files = bundles_in(base, ["G1"])
+
+    def opener(req, timeout):
+        if req.get_method() == "POST":
+            return DU.Resp(202, b'{"runId": "RUN-1"}')
+        raise KeyboardInterrupt
+    assert "stopped" in MC.send_bundles(DU.mc_cfg(runtime_root=str(base)), out, files, {"v": "T"}, 5, None, opener,
+                                        lambda s: None, lambda: 0, {})
+    end = json.loads((out / MC.LIVE / "G1.json").read_text("utf-8"))
+    assert end["stage"] == "stopped" and end["route"] == "inline"
+    (step,) = end["steps"]
+    assert step["state"] == "stopped" and "goes on in Mission Control" in step["note"] and step["runId"] == "RUN-1"
+
+
 def test_an_inline_run_out_of_memory_goes_once_more_by_the_backup_route_and_text_can_go_to_flow_2(base):
     out, files = bundles_in(base, ["G1", "G2"])
     oom = ("Failed", "System.OutOfMemoryException: page images")

@@ -29,6 +29,16 @@ also gets its own colour from the result) · Not finished / Check in Mission Con
 50 minutes ago with no result, and no send running, shows "Not finished" (never a clock counting for ever). The state
 is read from the files, so a send started from menu 5 in the console shows too.
 
+**In Mission Control now** (2026-12-04). A bundle counts as "In Mission Control" from the moment the sender opens it
+(its `live\<groupId>.json`, see `3_mission_control/README.md`), not only once the review is sent: on the backup route
+the user sees every file being converted first. The card shows, built for big bundles: one overview bar (a segment per
+call), one line of counts ("Converting file 11 of 24 · 9 converted · 1 with a problem"), the call running now with its
+own bar, every problem, the next 3 waiting; finished calls fold into one line (**Show all** lists every call). The
+**Instructions** tab shows each instruction (by account number) with its own bar: its files ready, then its review.
+Mission Control gives no percentage, so a running call's bar fills with time used (fast at first, slowing towards its
+limit: 15 min a file, 45 min a review) and is only full when it has finished. A send of several bundles adds a strip
+on the Mission Control screen: "Bundle 3 of 8 in this send", a segment per bundle in sending order, and "Up next".
+
 **One window per port.** A second `Run.cmd ui` takes the next free port (8766 ...) instead of sharing 8765 with the
 first (Windows allowed that by default, and the browser then talked to whichever answered).
 

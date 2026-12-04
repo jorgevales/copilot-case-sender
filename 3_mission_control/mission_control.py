@@ -118,6 +118,8 @@ FILE_WARNING = ("WARNING - one or more files could not be read. See the 'Unreada
 LOCK = threading.Lock()                             # the token and the pending runs
 FILE_LOCK = threading.Lock()                        # the open CSV logs
 OPEN_FILES = {}                                     # path -> open log
+LIVE = "live"                                       # <run>\live\<groupId>.json: what MC is doing with it now (the UI)
+LIVE_BEAT = 30                                      # seconds: the live file is rewritten at least this often while waiting
 INDEX = "bundle_index.json"                         # RUNTIME_ROOT\mission-control\<run>\bundle_index.json (summaries)
 BUILD_WORKERS = 6                                   # bundles built side by side at the end of menu 1
 READ_WORKERS = 8                                    # bundle files read side by side when the index lacks them
@@ -1162,6 +1164,83 @@ def send_run(cfg, out: Path, whole: bool, args, opener, sleep, ask, ask_secret, 
     return 3 if stopped else 0
 
 
+class Progress:
+    """What Mission Control is doing with ONE bundle, for the UI's progress bars: <run>\\live\\<groupId>.json, written
+    the moment the bundle is opened and at every change (and every LIVE_BEAT s while a run is read).  One step per call
+    to Mission Control: each unique file through the conversion flow (backup route), then the review run.  Names, IDs,
+    states and times only - never a file's text.  A write that fails never stops the send (the UI's view only)."""
+
+    def __init__(self, out: Path, gid: str, instructions=()):
+        self.path, self.last = out / LIVE / f"{gid}.json", 0.0
+        self.data = {"groupId": gid, "t": time.time(), "startedAt": P.now(), "at": "", "stage": "opening",
+                     "route": "", "instructions": list(instructions), "steps": []}
+        self.save()
+
+    def save(self) -> None:
+        self.data["at"], self.last = P.now(), time.monotonic()
+        try:
+            P.write_json(self.path, self.data)
+        except OSError:
+            pass
+
+    def find(self, key: str) -> dict:
+        return next((s for s in self.data["steps"] if s["key"] == key), {})
+
+    def add(self, route: str, steps: list) -> None:
+        self.data["route"], self.data["stage"] = route, "working"
+        self.data["steps"] += [{"state": "waiting", **s} for s in steps]
+        self.save()
+
+    def step(self, key: str, **fields) -> None:
+        self.find(key).update(fields)
+        self.save()
+
+    def seen(self, key: str):
+        """wait_run's callback: a new Mission Control status is shown at once; otherwise a heartbeat every LIVE_BEAT s."""
+        def look(status: str):
+            s = self.find(key)
+            if (status and status != s.get("status")) or time.monotonic() - self.last > LIVE_BEAT:
+                if status:
+                    s["status"] = status
+                self.save()
+        return look
+
+    def end(self, stage: str = "done") -> None:
+        if stage != "done":                         # stopped here: a run already accepted goes on in Mission Control
+            for s in self.data["steps"]:
+                if s["state"] == "running":
+                    s.update(state="stopped", endedAt=P.now(), note="no longer followed here" + (
+                        " - it goes on in Mission Control" if s.get("runId") else ""))
+        self.data["stage"] = stage
+        self.save()
+
+
+def review_step(n: int, flow: str, instructions: list) -> dict:
+    return {"key": f"review-{n}", "kind": "review", "name": "Review", "flow": flow, "for": instructions,
+            "limit": RUN_WAIT}
+
+
+def convert_steps(out: Path, docs: list) -> list:
+    """One step per unique file (SHA-256), in the order converted_bundle converts them."""
+    steps = {}
+    for e in docs:
+        key = sha(e)
+        s = steps.setdefault(key, {"key": "convert-" + key, "kind": "convert", "flow": "conversion",
+                                   "name": e.get("fileName") or e.get("documentId", ""), "doc": e.get("documentId", ""),
+                                   "for": [], "limit": CONVERT_WAIT})
+        if e.get("instructionId") and e["instructionId"] not in s["for"]:
+            s["for"].append(e["instructionId"])
+        if not e.get("contentBase64"):
+            s.update(state="failed", note="no file to convert - the review is told so")
+        elif (out / CONVERTED / f"{key}.md").is_file():
+            s.update(state="done", note="converted earlier")
+    return list(steps.values())
+
+
+def flow_name(cfg, url: str) -> str:
+    return "review-only" if url == cfg.mission_control_review_url and url != cfg.mission_control_url else "combined"
+
+
 def send_bundles(cfg, out: Path, todo: list, tok: dict, limit: float, ask_secret, opener, sleep, clock,
                  pending: dict, index: dict | None = None) -> str:
     """ONE run at a time: runs still going from an earlier menu 5 are waited for first (a group is never sent while its
@@ -1182,13 +1261,28 @@ def send_bundles(cfg, out: Path, todo: list, tok: dict, limit: float, ask_secret
         stop.sleep(seconds, sleep)
 
     def one(path: Path) -> str:
+        gid = path.stem
+        progress = Progress(out, gid, (index.get(gid) or {}).get("instructionIds") or [])   # the UI sees it at once
+        try:
+            outcome = sent_one(path, progress)
+        except BaseException:
+            progress.end("stopped")
+            raise
+        progress.end("done")
+        return outcome
+
+    def sent_one(path: Path, progress: Progress) -> str:
         gid, label = path.stem, bundle_label(path.stem, index)
         try:
             bundle = json.loads(path.read_text("utf-8"))
             body = B.body(bundle)
         except MemoryError:                                 # nothing sent or logged: offered again by the next menu 5
             print(paint(f"{label}: NOT SENT - not enough memory to open this bundle", "fail"))
+            progress.add("", [{"key": "open", "kind": "open", "name": "Open the bundle", "state": "failed",
+                               "note": "not enough memory to open this bundle - not sent"}])
             return "not sent"
+        iids = [i.get("instructionId", "") for i in bundle.get("instructions") or []]
+        progress.data["instructions"] = iids
         docs = bundle.get("documents") or []
         info = {"documents": len(docs), "uniqueFiles": len({sha(d) for d in docs}), "conversionFailed": 0,
                 "filesMB": sum(raw_size(d.get("contentBase64") or "") for d in docs) / MB}
@@ -1201,19 +1295,26 @@ def send_bundles(cfg, out: Path, todo: list, tok: dict, limit: float, ask_secret
                         "up - sent with its files anyway", "warn"))
         for attempt in (1, 2):
             url = cfg.mission_control_url
+            rkey = f"review-{attempt}"
             if route == "pre-converted":
+                progress.add(route, convert_steps(out, docs) + [review_step(attempt, flow_name(cfg, text_review_url(cfg)),
+                                                                            iids)])
                 print(f"  {label}: {len(body) / MB:.1f} MB request - backup route: its {info['uniqueFiles']} file(s) "
                       "are converted one at a time first ...")
                 text_bundle, info["conversionFailed"] = converted_bundle(cfg, out, bundle, tok, ask_secret, opener,
-                                                                         cancellable_wait, clock)
+                                                                         cancellable_wait, clock, progress)
                 body, url, text_bundle = B.body(text_bundle), text_review_url(cfg), None
+            else:
+                progress.add(route, [{**review_step(attempt, "combined", iids), "name": "Review (files inside)"}])
             info.update(route=route, requestMB=len(body) / MB)
+            progress.step(rkey, state="running", status="Sending", startedAt=P.now(), mb=round(len(body) / MB, 2))
             t0 = clock()
             try:
                 outcome, detail, status, ref = with_token(cfg, tok, ask_secret,
                                                           lambda t: send_body(cfg, body, t, opener, cancellable_wait, url))
             except KeyRefused:
                 log_send(out, gid, "", "401/403")
+                progress.step(rkey, state="failed", status="Refused", endedAt=P.now(), note="the token was refused")
                 raise
             log_send(out, gid, ref, status)
             if attempt == 1:                                # the bundle's lines in ONE write
@@ -1224,13 +1325,17 @@ def send_bundles(cfg, out: Path, todo: list, tok: dict, limit: float, ask_secret
                     print(f"  WARNING: the already-done log could not be written for bundle {gid}")
             if outcome != "sent" or not ref:
                 print(paint(f"{label}: {outcome} - {detail}", "fail"))
+                progress.step(rkey, state="failed", status=outcome, endedAt=P.now(), note=str(detail)[:200])
                 return outcome
+            progress.step(rkey, status="Pending", runId=ref)
             print(f"  {label}: sent {route} ({info['documents']} file(s), {info['requestMB']:.1f} MB request), run "
                   f"{ref} - waiting for it to finish (up to {RUN_WAIT // 60} min) ...")
             with LOCK:
                 pending[gid] = ref
-            run = finish(cfg, out, gid, ref, tok, ask_secret, opener, cancellable_wait, clock, pending, index, t0, info)
+            run = finish(cfg, out, gid, ref, tok, ask_secret, opener, cancellable_wait, clock, pending, index, t0, info,
+                         progress, rkey)
             if route == "inline" and backup and out_of_memory(run):
+                progress.step(rkey, note="out of memory in Mission Control - sent once more by the backup route")
                 print(paint(f"{label}: out of memory in Mission Control - sent once more by the backup route", "warn"))
                 route = "pre-converted"
                 continue
@@ -1241,7 +1346,17 @@ def send_bundles(cfg, out: Path, todo: list, tok: dict, limit: float, ask_secret
         for gid, run_id in list(pending.items()):
             stop.check()
             print(f"  {bundle_label(gid, index)}: run {run_id} from an earlier menu 5 - waiting for it first ...")
-            finish(cfg, out, gid, run_id, tok, ask_secret, opener, cancellable_wait, clock, pending, index, clock())
+            iids = (index.get(gid) or {}).get("instructionIds") or []
+            progress = Progress(out, gid, iids)
+            progress.add("earlier", [{**review_step(1, "", iids), "state": "running", "status": "Pending",
+                                      "runId": run_id, "startedAt": P.now(), "note": "sent earlier - read again"}])
+            try:
+                finish(cfg, out, gid, run_id, tok, ask_secret, opener, cancellable_wait, clock, pending, index, clock(),
+                       None, progress, "review-1")
+            except BaseException:
+                progress.end("stopped")
+                raise
+            progress.end("done")
         for path in todo:
             stop.check()
             counts[one(path)] += 1
@@ -1278,12 +1393,18 @@ def out_of_memory(run) -> bool:
 
 
 def finish(cfg, out: Path, gid: str, run_id: str, tok: dict, ask_secret, opener, sleep, clock, pending: dict,
-           index: dict, t0: float, info: dict | None = None) -> dict | None:
+           index: dict, t0: float, info: dict | None = None, progress: Progress | None = None,
+           key: str = "") -> dict | None:
     """Waits for one review run (RUN_WAIT), saves its result - or 'not finished' when it is still going or could not
-    be read - shows it and writes its run_log.csv line (`info`: route, counts and sizes from send_bundles).
-    -> the run (None = still going after RUN_WAIT).  Raises KeyRefused."""
+    be read - shows it and writes its run_log.csv line (`info`: route, counts and sizes from send_bundles; `progress`
+    + `key`: the review step the UI shows).  -> the run (None = still going after RUN_WAIT).  Raises KeyRefused."""
     info = info or {}
-    run = wait_run(cfg, run_id, tok, ask_secret, opener, sleep, clock, RUN_WAIT, gid, out)
+    run = wait_run(cfg, run_id, tok, ask_secret, opener, sleep, clock, RUN_WAIT, gid, out,
+                   progress.seen(key) if progress else None)
+    if progress:
+        st = str((run or {}).get("status") or "Not finished")
+        progress.step(key, state="done" if st.lower() == "completed" else "failed", status=st, endedAt=P.now(),
+                      note="" if run and st.lower() != "unknown" else (run or {}).get("error") or NOT_FINISHED)
     if run is None or str(run.get("status", "")).lower() == "unknown":
         result = {"outcome": "not finished", "runStatus": "", "fileWarning": "", "review": None,
                   "error": run["error"] if run else NOT_FINISHED}
@@ -1317,7 +1438,8 @@ def finish(cfg, out: Path, gid: str, run_id: str, tok: dict, ask_secret, opener,
 # ---------------------------------------------------------------------------------------------- backup route
 # Converted text lives in memory and <run>\converted\ only, never in a log.
 
-def converted_bundle(cfg, out: Path, bundle: dict, tok: dict, ask_secret, opener, sleep, clock) -> tuple:
+def converted_bundle(cfg, out: Path, bundle: dict, tok: dict, ask_secret, opener, sleep, clock,
+                     progress: Progress | None = None) -> tuple:
     """The backup route's bundle -> (the bundle with documents [] and each instruction's documents[].markdown, how many
     CONVERSION FAILED blocks it has).  Each unique file (SHA-256 of its bytes) is converted ONCE, one at a time; every
     instruction gets the block with its OWN header lines (the conversion: and CONTENT: lines are kept as they are).
@@ -1326,7 +1448,7 @@ def converted_bundle(cfg, out: Path, bundle: dict, tok: dict, ask_secret, opener
     for e in docs:
         key = sha(e)
         if key not in texts:
-            texts[key] = (convert_file(cfg, out, gid, e, key, tok, ask_secret, opener, sleep, clock)
+            texts[key] = (convert_file(cfg, out, gid, e, key, tok, ask_secret, opener, sleep, clock, progress)
                           if e.get("contentBase64") else "")
         blocks.setdefault((e.get("instructionId"), e.get("documentId")), []).append(
             for_entry(texts[key], e) if texts[key] else note(e, FAILED_TEXT))
@@ -1347,12 +1469,15 @@ def converted_bundle(cfg, out: Path, bundle: dict, tok: dict, ask_secret, opener
     return {**bundle, "instructions": instructions, "documents": []}, failed
 
 
-def convert_file(cfg, out: Path, gid: str, entry: dict, key: str, tok: dict, ask_secret, opener, sleep, clock) -> str:
+def convert_file(cfg, out: Path, gid: str, entry: dict, key: str, tok: dict, ask_secret, opener, sleep, clock,
+                 progress: Progress | None = None) -> str:
     """One file through the conversion flow (its 7 fields) -> its converted block ('' = it could not be converted).
     Out of memory -> once more after OOM_WAIT s.  A good text is kept in <run>\\converted\\, so a menu 5 run again
-    never converts it twice."""
+    never converts it twice.  `progress`: the file's step for the UI (Progress)."""
+    step = (lambda **f: progress.step("convert-" + key, **f)) if progress else (lambda **f: None)
     cached = out / CONVERTED / f"{key}.md"
     if cached.is_file():
+        step(state="done", note="converted earlier")
         return cached.read_text("utf-8")
     marker = cached.with_suffix(".pending.json")
     previous = P.read_json(marker) or {}
@@ -1363,6 +1488,8 @@ def convert_file(cfg, out: Path, gid: str, entry: dict, key: str, tok: dict, ask
     for attempt in (1, 2):
         t0 = clock()
         run_id = previous.pop("runId", "")
+        step(state="running", status="Sending" if not run_id else "Pending", runId=run_id, startedAt=P.now(),
+             attempt=attempt)
         if not run_id:
             outcome, _, status, run_id = with_token(cfg, tok, ask_secret, lambda t: send_body(
                 cfg, body, t, opener, sleep, cfg.mission_control_convert_url))
@@ -1370,10 +1497,13 @@ def convert_file(cfg, out: Path, gid: str, entry: dict, key: str, tok: dict, ask
                 append_row(out / CONVERSION_LOG, CONVERSION_COLUMNS, [gid, did, key, run_id, f"not started ({outcome} "
                                                                       f"{status})", f"{clock() - t0:.0f}", P.now()])
                 print(paint(f"    {did}: could not be sent for conversion ({outcome})", "warn"))
+                step(state="failed", status=outcome, endedAt=P.now(), note="could not be sent for conversion")
                 return ""
             if stop.path:                          # keep the accepted conversion if this UI job stops waiting
                 P.write_json(marker, {"runId": run_id})
-        run = wait_run(cfg, run_id, tok, ask_secret, opener, sleep, clock, CONVERT_WAIT, did, out)
+            step(status="Pending", runId=run_id)
+        run = wait_run(cfg, run_id, tok, ask_secret, opener, sleep, clock, CONVERT_WAIT, did, out,
+                       progress.seen("convert-" + key) if progress else None)
         state = str((run or {}).get("status") or "not finished in time")
         text = str(variable(run, "convertedDocument") or "") if state.lower() == "completed" else ""
         good = bool(text.strip()) and "CONVERSION FAILED" not in text
@@ -1387,13 +1517,16 @@ def convert_file(cfg, out: Path, gid: str, entry: dict, key: str, tok: dict, ask
             os.replace(tmp, cached)
             marker.unlink(missing_ok=True)
             print(f"    {did}: converted ({clock() - t0:.0f} s)")
+            step(state="done", status=state, endedAt=P.now(), note="")
             return text
         marker.unlink(missing_ok=True)
         if attempt == 1 and out_of_memory(run):
             print(paint(f"    {did}: out of memory while converting - tried once more in {OOM_WAIT} s", "warn"))
+            step(status="Out of memory", note=f"out of memory - trying once more in {OOM_WAIT} s")
             sleep(OOM_WAIT)
             continue
         print(paint(f"    {did}: could not be converted ({state}) - the review is told so", "warn"))
+        step(state="failed", status=state, endedAt=P.now(), note="could not be converted - the review is told so")
         return ""
     return ""
 
@@ -1453,12 +1586,12 @@ def variable(run, key: str):
 
 
 def wait_run(cfg, run_id: str, tok: dict, ask_secret, opener, sleep, clock, limit: float, label: str,
-             out: Path | None = None):
+             out: Path | None = None, on_look=None):
     """Reads one run every POLL s until it is Completed / Failed / Cancelled -> the run; None after `limit` s.  A look
     that times out or gets an error is UNKNOWN (never 'Running'): shown with its HTTP code or error each time, and
     after UNKNOWN_POLLS in a row -> an 'Unknown' run saying "check Mission Control by hand".  Every look -> out's
-    poll_log.csv (what came back, its size, how long it took).  Raises KeyRefused when the token is refused and no
-    fresh one given."""
+    poll_log.csv (what came back, its size, how long it took) and on_look(status) ('' = unknown; Progress.seen).
+    Raises KeyRefused when the token is refused and no fresh one given."""
     start, unknown, odd, looks = clock(), 0, set(), 0
     stop = S.UiStop()
     while True:
@@ -1475,6 +1608,8 @@ def wait_run(cfg, run_id: str, tok: dict, ask_secret, opener, sleep, clock, limi
         if out is not None:
             append_row(out / POLL_LOG, POLL_COLUMNS, [run_id, looks, status or seen, size, f"{clock() - t0:.1f}",
                                                       P.now()])
+        if on_look is not None:
+            on_look(status)
         if not status:
             unknown += 1
             print(f"  {label}: look {looks} at run {run_id} - no status ({seen}), {unknown} of {UNKNOWN_POLLS}")

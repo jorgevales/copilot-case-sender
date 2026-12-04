@@ -179,7 +179,8 @@ function RunTimeline({ run, system1 }: { run: string; system1: string }) {
           <AnimatePresence initial={false}>
             {ix.live.map((b) => (
               <motion.div key={b.gid} initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={spring}>
-                <NowCard b={b} client={data?.customers[b.client]} onMap={() => setOpen({ gid: b.gid })} />
+                <NowCard b={b} client={data?.customers[b.client]} onMap={() => setOpen({ gid: b.gid })}
+                  account={(iid) => data?.instructions.find((i) => i.id === iid)?.acc} />
               </motion.div>
             ))}
           </AnimatePresence>

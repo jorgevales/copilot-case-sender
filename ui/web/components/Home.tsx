@@ -181,7 +181,8 @@ export function Home({ overview, live, go }: { overview: any; live: any; go: (v:
         <AnimatePresence initial={false}>
           {ix?.live.map((b) => (
             <motion.div key={b.gid} initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={spring} className="mb-4">
-              <NowCard b={b} client={nameOf(b.client)} onMap={map ? () => setOpen({ gid: b.gid }) : undefined} />
+              <NowCard b={b} client={nameOf(b.client)} onMap={map ? () => setOpen({ gid: b.gid }) : undefined}
+                account={(iid) => map?.instructions?.[iid]?.client_account_number} />
             </motion.div>
           ))}
         </AnimatePresence>

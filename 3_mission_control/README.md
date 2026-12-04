@@ -27,6 +27,12 @@ in the code:
   text is kept in `<run>\converted\<sha256>.md`, so a menu 5 run again never converts a file twice;
   `conversion_log.csv` has one line per conversion (IDs and status only).
 - Without flow 1 every bundle goes inline, whatever its size (a warning is shown), and nothing is ever sent twice.
+- **Live progress for the UI** (2026-12-04, `Progress`): the moment a bundle is opened, `<run>\live\<groupId>.json`
+  lists one step per call to Mission Control - each unique file through flow 1 (backup route), then the review run -
+  with its state (waiting / running / done / failed / stopped), Mission Control's status (Sending, Pending, Running
+  ...), times, run ID and which instructions it serves. Rewritten at every change and every 30 s while a run is read;
+  names, IDs and times only, never a file's text. A stopped send marks its running steps "stopped" (an accepted run
+  goes on in Mission Control). A failed write never stops the send.
 
 *Proposed* until the first VDI run.
 
