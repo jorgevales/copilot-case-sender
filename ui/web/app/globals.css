@@ -362,6 +362,9 @@ button.timeline-type:hover, button.timeline-type[aria-pressed="true"] { box-shad
   background: white;
   padding: 14px;
 }
+.timeline-explorer .timeline-scroll, .timeline-explorer .timeline-preview {
+  max-height: max(300px, calc(100dvh - 230px));
+}
 @media (prefers-reduced-motion: reduce) {
   .timeline-node { transition: none; }
 }

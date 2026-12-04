@@ -571,6 +571,57 @@ def test_five_looks_in_a_row_without_a_status_mean_check_mission_control_by_hand
         ["HTTP 500"] * 4
 
 
+def test_ui_stop_ends_polling_and_preserves_the_sent_bundle_for_a_later_send(base, monkeypatch):
+    out, files = bundles_in(base, ["G1", "G2"])
+    marker = base / "ui-stop.json"
+    monkeypatch.setenv("DAILY_REVIEW_STOP_FILE", str(marker))
+    mc, pending = FakeMC({"RUN-1": ("Running", "")}), {}
+
+    def look(req, timeout):
+        response = mc(req, timeout)
+        if req.get_method() == "GET":
+            marker.touch()
+        return response
+
+    def must_not_wait(_):
+        pytest.fail("kept polling after the UI asked it to stop")
+
+    cfg = DU.mc_cfg(runtime_root=str(base))
+    why = MC.send_bundles(cfg, out, files, {"v": "T"}, 5, None, look, must_not_wait, lambda: 0, pending)
+    assert "stopped from" in why and pending == {"G1": "RUN-1"}
+    assert [p["groupId"] for p in mc.posts] == ["G1"]
+    assert MC.sent_log(out)["G1"]["runId"] == "RUN-1" and not MC.load_results(out)
+
+    marker.unlink()
+    mc.statuses.clear()
+    assert MC.send_bundles(cfg, out, files[1:], {"v": "T"}, 5, None, mc, must_not_wait, lambda: 0, pending) == ""
+    assert mc.log == [("POST", "RUN-1"), ("DONE", "RUN-1"), ("POST", "RUN-2"), ("DONE", "RUN-2")]
+
+
+def test_a_conversion_accepted_before_stop_is_collected_without_resending_it(base, monkeypatch):
+    out, files = bundles_in(base, ["G1"])
+    marker = base / "ui-stop.json"
+    monkeypatch.setenv("DAILY_REVIEW_STOP_FILE", str(marker))
+    cfg = DU.mc_cfg(runtime_root=str(base), mission_control_convert_url=CONVERT)
+    mc = FakeFlows()
+
+    def stop_after_acceptance(req, timeout):
+        response = mc(req, timeout)
+        if req.get_method() == "POST" and req.full_url == CONVERT:
+            marker.touch()
+        return response
+
+    def send(opener):
+        return MC.send_bundles(cfg, out, files, {"v": "T"}, 0.0001, None, opener, lambda _: None, lambda: 0, {})
+
+    assert "stopped from" in send(stop_after_acceptance)
+    assert mc.converted == ["D1_a.pdf"] and not mc.posts
+    marker.unlink()
+    assert send(mc) == ""
+    assert mc.converted == ["D1_a.pdf"] and [p["groupId"] for p in mc.posts] == ["G1"]
+    assert list((out / MC.CONVERTED).glob("*.pending.json")) == []
+
+
 def test_an_earlier_run_still_going_is_waited_for_before_anything_is_sent(base):
     out, files = bundles_in(base, ["G2"])
     mc, pending = FakeMC(), {"G1": "RUN-OLD"}

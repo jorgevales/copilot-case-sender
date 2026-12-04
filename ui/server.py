@@ -25,6 +25,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PureWindowsPath
@@ -96,16 +97,26 @@ def safe_name(name: str) -> str:
 class Job:
     """One pipeline command, its output kept line by line; a question = output stopped on a prompt."""
 
-    def __init__(self, kind: str, cmd: list, label: str, groups=()):
+    def __init__(self, kind: str, cmd: list, label: str, groups=(), *, config=None, run_dir=None):
         self.kind, self.label, self.groups = kind, label, list(groups)
+        self.id = uuid.uuid4().hex
         self.started = time.time()
         self.lines, self.dropped, self.partial = [], 0, ""
         self.chunks, self.answered_at, self.answered_line, self.last_out = 0, -1, 0, time.monotonic()
-        self.run_dir = None
+        self.run_dir = run_dir
+        self.stop_requested = False
+        self.stop_file = None
+        env = {**os.environ, UI_ENV: "1"}
+        if config is not None:
+            self.stop_file = (run_dir / "control" / "stop.json" if kind == "run" else
+                              Path(config.runtime_root) / "pipeline" / "ui-stops" / f"{self.id}.json")
+            env[sender.UI_STOP_FILE] = str(self.stop_file)
+            if kind == "run":
+                env[sender.UI_RUN_NAME] = run_dir.name
         self.lock = threading.Lock()
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self.proc = subprocess.Popen(cmd, cwd=str(PROJECT), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.STDOUT, env={**os.environ, UI_ENV: "1"}, creationflags=flags)
+                                     stderr=subprocess.STDOUT, env=env, creationflags=flags)
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
@@ -130,7 +141,7 @@ class Job:
     def question(self):
         """{'text', 'context'} when the command waits for an answer, else None."""
         with self.lock:
-            if self.code() is not None or self.answered_at == self.chunks or time.monotonic() - self.last_out < QUIET:
+            if self.stop_requested or self.code() is not None or self.answered_at == self.chunks or time.monotonic() - self.last_out < QUIET:
                 return None
             new = len(self.lines) - max(0, self.answered_line - self.dropped)   # only lines after the last answer
             tail = [l for l in self.lines[-min(10, new):] if l.strip()] if new > 0 else []
@@ -154,11 +165,21 @@ class Job:
         self.proc.stdin.write((text.replace("\n", " ") + "\n").encode("utf-8"))
         self.proc.stdin.flush()
 
+    def stop(self, config):
+        if self.stop_requested:
+            return
+        if self.kind == "run":
+            P.Control(P.Paths(config.runtime_root, config.cases_root, self.run_dir)).stop("ui", sender.UI_STOP_REASON)
+        else:
+            P.write_json(self.stop_file, {"by": "ui", "reason": sender.UI_STOP_REASON, "at": P.now()})
+        self.stop_requested = True
+
     def view(self, since: int) -> dict:
         with self.lock:
             total = self.dropped + len(self.lines)
             start = max(since - self.dropped, 0, len(self.lines) - 400)
-            out = {"kind": self.kind, "label": self.label, "started": self.started, "code": self.code(),
+            out = {"id": self.id, "kind": self.kind, "label": self.label, "started": self.started, "code": self.code(),
+                   "stopRequested": self.stop_requested,
                    "lines": self.lines[start:], "next": total, "groups": self.groups,
                    "run": self.run_dir.name if self.run_dir else None}
         out["question"] = self.question()
@@ -169,28 +190,13 @@ JOB: Job | None = None
 JOB_LOCK = threading.Lock()
 
 
-def start_job(kind, cmd, label, groups=()):
+def start_job(kind, cmd, label, groups=(), *, config=None, run_dir=None):
     global JOB
     with JOB_LOCK:
         if JOB is not None and JOB.code() is None:
             raise RuntimeError("something is already running - wait for it to finish (or stop it) first")
-        JOB = Job(kind, cmd, label, groups)
+        JOB = Job(kind, cmd, label, groups, config=config, run_dir=run_dir)
         return JOB
-
-
-def job_run_dir(c) -> Path | None:
-    """The run folder the current run job made (the newest one started after it)."""
-    if JOB is None:
-        return None
-    if JOB.run_dir is None and JOB.kind == "run":
-        root = runs_root(c)
-        try:
-            found = [d for d in root.iterdir() if d.is_dir() and d.stat().st_mtime >= JOB.started - 5]
-        except OSError:
-            found = []
-        if found:
-            JOB.run_dir = max(found, key=lambda d: d.name)
-    return JOB.run_dir
 
 
 # ---------------------------------------------------------------------------------------------- reading the files
@@ -363,7 +369,9 @@ def mc_view(c, name: str) -> dict:
     logged = MC.sent_log(out)
     runlog = {r.get("groupId"): r for r in csv_rows(out / MC.RUN_LOG)}
     limit = float(getattr(c, "mission_control_inline_mb", 5) or 5)
-    sending = JOB.groups if JOB is not None and JOB.kind == "send" and JOB.code() is None else []
+    job = JOB
+    sending = (job.groups if job is not None and job.kind == "send" and job.code() is None
+               and not job.stop_requested and job.run_dir and job.run_dir.name == name else [])
     rows = []
     for f in MC.bundle_files(out):
         gid, s = f.stem, index.get(f.stem) or {}
@@ -577,12 +585,12 @@ def api_get(route: str, q: dict):
                        "review": bool(getattr(c, "mission_control_review_url", ""))},
                 "runs": runs(c, 12), "job": JOB.view(10 ** 9) if JOB else None}
     if route == "live":
-        if JOB is None:
+        job = JOB
+        if job is None:
             return {"job": None}
-        view = JOB.view(int(arg("since") or 0))
-        run = job_run_dir(c)
-        view["run"] = run.name if run else None
-        return {"job": view, "runView": run_view(c, run) if run else None}
+        view = job.view(int(arg("since") or 0))
+        run = job.run_dir
+        return {"job": view, "runView": run_view(c, run) if run and (run / "plan.json").is_file() else None}
     if route == "run":
         return run_view(c, runs_root(c) / safe_name(arg("name")))
     if route == "runs":
@@ -652,7 +660,8 @@ def api_post(route: str, body: dict, raw: bytes, headers):
                "--scope", scope, "--again", "no" if body.get("again") == "skip" else "yes"]
         if mode == "full":
             cmd += ["--send-too", "yes" if body.get("sendToo") else "no"]
-        start_job("run", cmd, body.get("label") or mode)
+        paths = P.Paths.new_run(c.runtime_root, c.cases_root)
+        start_job("run", cmd, body.get("label") or mode, config=c, run_dir=paths.run)
         return {"ok": True}
     if route == "send":
         MC = mc()
@@ -662,10 +671,9 @@ def api_post(route: str, body: dict, raw: bytes, headers):
         groups = [safe_name(g) for g in body.get("groups") or []]
         if not groups or not set(groups) <= have:
             raise ValueError("choose at least one bundle of this run")
-        job = start_job("send", [sys.executable, "-B", "-E", "-s", str(MISSION_SCRIPT), "send", "--run", name,
-                                 "--groups", ",".join(groups)], f"Mission Control - {run_label(name)}", groups)
-        if (runs_root(c) / name).is_dir():
-            job.run_dir = runs_root(c) / name           # the live page shows this run while its bundles go
+        start_job("send", [sys.executable, "-B", "-E", "-s", str(MISSION_SCRIPT), "send", "--run", name,
+                           "--groups", ",".join(groups)], f"Mission Control - {run_label(name)}", groups,
+                  config=c, run_dir=runs_root(c) / name)
         return {"ok": True}
     if route == "mc/open-workbook":
         path = workbook(c, safe_name(body.get("run")))
@@ -676,15 +684,16 @@ def api_post(route: str, body: dict, raw: bytes, headers):
         os.startfile(str(path))                         # noqa: S606 - this computer's own Excel, the user's click
         return {"ok": True}
     if route == "answer":
-        if JOB is None or JOB.code() is not None:
-            raise ValueError("nothing is waiting for an answer")
-        JOB.answer(str(body.get("text") or ""))
+        with JOB_LOCK:
+            if JOB is None or JOB.code() is not None or JOB.stop_requested or JOB.id != body.get("job"):
+                raise ValueError("nothing is waiting for an answer from this job")
+            JOB.answer(str(body.get("text") or ""))
         return {"ok": True}
     if route == "stop":
-        run = job_run_dir(c)
-        if JOB is None or JOB.code() is not None or run is None:
-            raise ValueError("no run is going")
-        P.Control(P.Paths(c.runtime_root, c.cases_root, run)).stop("ui", "stopped from the CCLA AI window")
+        with JOB_LOCK:
+            if JOB is None or JOB.code() is not None or JOB.id != body.get("job"):
+                raise ValueError("this job is no longer running")
+            JOB.stop(c)
         return {"ok": True}
     raise KeyError(route)
 

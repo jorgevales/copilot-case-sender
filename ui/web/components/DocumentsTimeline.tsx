@@ -1,6 +1,7 @@
 "use client"
 import { Check, FileText, Image, Mail, X } from "lucide-react"
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { get } from "@/lib/api"
 import { arrangeTimeline, CARD_HEIGHT, CARD_WIDTH, dateLabel, dateTime, DOC_HEIGHT, LABEL_WIDTH } from "@/lib/timeline"
 import type { Instruction, Timeline, TimelineDocument } from "@/lib/timeline"
 import { instructionState, McIndex, StatePill } from "./McProgress"
@@ -14,6 +15,7 @@ const ORIGIN: Record<string, string> = {
   mixed: "Likely origin varies by instruction",
   unknown: "Origin unknown",
 }
+export type TimelineFocus = { customer?: string; id?: string; gid?: string }
 
 function columnTitle(first: number, last: number) {
   if (!Number.isFinite(first)) return "Date unknown"
@@ -28,7 +30,9 @@ function DocIcon({ kind }: { kind: string }) {
   return <span className="timeline-file-icon" data-kind={kind}><Icon className="size-4" aria-hidden="true" /></span>
 }
 
-export function DocumentsTimeline({ data, mc, system1 }: { data: Timeline; mc: McIndex | null; system1: string }) {
+export function DocumentsTimeline({ data, mc, system1, focus, onCustomer }: {
+  data: Timeline; mc: McIndex | null; system1: string; focus?: TimelineFocus; onCustomer?: (id: string) => void
+}) {
   const byCustomer = useMemo(() => {
     const groups = new Map<string, Instruction[]>()
     for (const i of data.instructions) {
@@ -39,19 +43,27 @@ export function DocumentsTimeline({ data, mc, system1 }: { data: Timeline; mc: M
     return groups
   }, [data.instructions])
   const customers = useMemo(() => [...byCustomer.keys()].sort((a, b) => a.localeCompare(b, "en", { numeric: true })), [byCustomer])
-  const [customer, setCustomer] = useState(() =>
-    data.instructions.find((i) => mc?.live.some((b) => b.instructions?.includes(i.id)))?.cust || customers[0] || "")
+  const focusedBundle = focus?.gid ? mc?.bundles.find((b) => b.gid === focus.gid) : undefined
+  const [customer, setCustomer] = useState(() => [
+    data.instructions.find((i) => i.id === focus?.id)?.cust, focusedBundle?.client, focus?.customer,
+    data.instructions.find((i) => mc?.live.some((b) => b.instructions?.includes(i.id)))?.cust, customers[0],
+  ].find((id) => byCustomer.has(id || "")) || "")
   const [customerInput, setCustomerInput] = useState("")
   const [invalidCustomer, setInvalidCustomer] = useState(false)
   const [sub, setSub] = useState("")
   const [day, setDay] = useState(ALL_DATES)
   const [hideVoided, setHideVoided] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
-  const [focused, setFocused] = useState<string[] | null>(null)
+  const [focused, setFocused] = useState<string[] | null>(() => {
+    const group = byCustomer.get(customer) || []
+    const ids = group.filter((i) => i.id === focus?.id || focusedBundle?.instructions?.includes(i.id)).map((i) => i.id)
+    return ids.length ? ids : null
+  })
   const [hover, setHover] = useState<{ instruction?: string; document?: string } | null>(null)
   const [pinned, setPinned] = useState<string | null>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const previewTrigger = useRef<HTMLButtonElement>(null)
+  const filterId = useId()
   const instructions = byCustomer.get(customer) ?? []
   const byId = useMemo(() => new Map(instructions.map((i) => [i.id, i])), [instructions])
   const types = [...new Set(instructions.map((i) => i.sub))].sort()
@@ -71,6 +83,7 @@ export function DocumentsTimeline({ data, mc, system1 }: { data: Timeline; mc: M
     active?.instruction === link.instruction || active?.document === link.document
   const relatedDocs = new Set(docs.filter((d) => d.id === active?.document || d.in.includes(active?.instruction ?? "")).map((d) => d.id))
   const relatedCards = new Set(docs.find((d) => d.id === active?.document)?.in ?? [])
+  useEffect(() => { onCustomer?.(customer) }, [customer, onCustomer])
 
   useLayoutEffect(() => {
     const viewport = scroll.current
@@ -126,14 +139,17 @@ export function DocumentsTimeline({ data, mc, system1 }: { data: Timeline; mc: M
   return (
     <section aria-label="Documents timeline" onKeyDown={(e) => {
       if (e.key !== "Escape" || e.defaultPrevented) return
-      if (preview) closePreview()
-      else if (focused || selected.length) resetView()
+      if (preview || focused || selected.length) {
+        e.preventDefault()
+        if (preview) closePreview()
+        else resetView()
+      }
     }}>
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <label className="grid gap-1 text-xs font-semibold text-ink-2">Customer
-          <input type="search" list="timeline-customers" value={customerInput}
+          <input type="search" list={filterId + "-customers"} value={customerInput}
             placeholder={customerLabel(customer)} aria-invalid={invalidCustomer}
-            aria-describedby={invalidCustomer ? "timeline-customer-error" : undefined}
+            aria-describedby={invalidCustomer ? filterId + "-error" : undefined}
             className={cx(INPUT, "w-64 max-w-full")} onChange={(e) => {
               const value = e.target.value
               setCustomerInput(value)
@@ -141,7 +157,7 @@ export function DocumentsTimeline({ data, mc, system1 }: { data: Timeline; mc: M
               if (customers.some((id) => customerLabel(id) === value)) chooseCustomer(value)
             }} onBlur={() => { if (customerInput && customerInput !== customerLabel(customer)) chooseCustomer(customerInput) }}
             onKeyDown={(e) => { if (e.key === "Enter") chooseCustomer(customerInput) }} />
-          <datalist id="timeline-customers">
+          <datalist id={filterId + "-customers"}>
             {customers.map((id) => <option key={id} value={customerLabel(id)} />)}
           </datalist>
         </label>
@@ -162,7 +178,7 @@ export function DocumentsTimeline({ data, mc, system1 }: { data: Timeline; mc: M
             onChange={(e) => { setHideVoided(e.target.checked); resetView() }} /> Hide voided
         </label>
       </div>
-      {invalidCustomer && <p id="timeline-customer-error" role="status" className="mb-3 text-sm text-fail">Choose a matching customer or enter their customer number.</p>}
+      {invalidCustomer && <p id={filterId + "-error"} role="status" className="mb-3 text-sm text-fail">Choose a matching customer or enter their customer number.</p>}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <h2 className="min-w-0 break-words text-xl font-semibold">{customer === "?" ? customerLabel(customer) :
           [data.customers[customer], customer].filter(Boolean).join(" · ")}</h2>
@@ -243,6 +259,44 @@ export function DocumentsTimeline({ data, mc, system1 }: { data: Timeline; mc: M
       {shown.length > 0 && <p className="mt-2 text-xs text-ink-3">Click an instruction to focus it. Ctrl, Command or Shift-click to select several.</p>}
     </section>
   )
+}
+
+export function TimelineExplorer({ run, data, mc, system1, focus, onClose }: {
+  run: string; data?: Timeline | null; mc: McIndex | null; system1: string; focus: TimelineFocus; onClose: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [loaded, setLoaded] = useState<Timeline | null>(null)
+  const [error, setError] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const titleId = useId()
+  useEffect(() => {
+    const element = dialog.current!
+    element.showModal()
+    return () => { element.close() }
+  }, [])
+  useEffect(() => {
+    if (data?.run === run) return
+    let active = true
+    get<Timeline>("timeline?" + new URLSearchParams({ run })).then((result) => {
+      if (active) setLoaded(result)
+    }).catch(() => { if (active) setError(true) })
+    return () => { active = false }
+  }, [data, run, attempt])
+  const timeline = data?.run === run ? data : loaded?.run === run ? loaded : null
+
+  return <dialog ref={dialog} aria-labelledby={titleId}
+    className="timeline-explorer fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-y-auto bg-canvas px-6 py-5 text-ink"
+    onCancel={(e) => { e.preventDefault(); onClose() }}>
+    <header className="mb-5 flex items-center justify-between gap-4">
+      <h2 id={titleId} className="text-2xl font-semibold">Documents timeline</h2>
+      <Button onClick={onClose} kind="ghost"><X className="size-4" /> Close map</Button>
+    </header>
+    {timeline ? <DocumentsTimeline key={run} data={timeline} mc={mc} system1={system1} focus={focus} /> :
+      error ? <div className="flex items-center gap-3">
+        <p role="alert" className="text-sm text-fail">Could not load the documents timeline.</p>
+        <Button onClick={() => { setError(false); setAttempt((n) => n + 1) }}>Try again</Button>
+      </div> : <p role="status" className="text-sm text-ink-2">Loading documents timeline…</p>}
+  </dialog>
 }
 
 type Preview = { status: "loading" | "unavailable" } | { status: "text" | "image" | "pdf"; value: string }

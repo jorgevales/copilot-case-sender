@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "framer-motion"
 import { CornerDownLeft, MessageSquareText } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { post } from "@/lib/api"
-import { Button } from "./ui"
+import { Button, StopJob } from "./ui"
 
 /** Whatever the pipeline asks (press Enter after signing in, a fresh token ...) - answered straight into it. */
 export function QuestionCard({ job }: { job: any }) {
@@ -13,7 +13,7 @@ export function QuestionCard({ job }: { job: any }) {
   const [err, setErr] = useState("")
   const [hidden, setHidden] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
-  const key = q ? q.text + "|" + (q.context || []).join("|") : ""
+  const key = q ? job.id + "|" + q.text + "|" + (q.context || []).join("|") : ""
   const open = !!q && hidden !== key
 
   useEffect(() => {
@@ -26,7 +26,7 @@ export function QuestionCard({ job }: { job: any }) {
     setSending(true)
     setErr("")
     try {
-      await post("answer", { text: answer })
+      await post("answer", { job: job.id, text: answer })
       setHidden(key)
     } catch (e: any) {
       setErr(e.message)
@@ -67,9 +67,10 @@ export function QuestionCard({ job }: { job: any }) {
               className="mt-5 h-12 w-full rounded-2xl bg-canvas px-4 font-mono text-[14px] outline-none ring-1 ring-line transition focus:bg-white focus:ring-2 focus:ring-sky"
             />
             {err && <p className="mt-3 text-[13px] text-fail">{err}</p>}
-            <div className="mt-6 flex items-center justify-between">
+            <div className="mt-6 flex flex-wrap items-start justify-between gap-2">
               <button type="button" onClick={() => setHidden(key)} className="text-[13px] text-ink-3 hover:text-ink-2">Hide for now</button>
               <div className="flex gap-2">
+                <StopJob key={job.id} job={job} />
                 {text && <Button kind="ghost" onClick={() => send("")} disabled={sending}>Continue without it</Button>}
                 <Button type="submit" disabled={sending}>
                   {text ? "Send answer" : "Continue"} <CornerDownLeft className="h-4 w-4 opacity-60" />

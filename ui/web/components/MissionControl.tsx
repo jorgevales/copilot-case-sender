@@ -3,10 +3,10 @@ import { AnimatePresence, motion } from "framer-motion"
 import { AlertTriangle, Check, FileWarning, Network, Package, Send } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { get, Kind, KIND, post, runLabel, spring, usePoll } from "@/lib/api"
-import { Button, cx, Empty, PageHead, RunPicker, Sheet, Spinner, Verdict } from "./ui"
+import { Button, cx, Empty, PageHead, RunPicker, Sheet, Spinner, StopJob, Verdict } from "./ui"
 import { Console } from "./LiveRun"
 import { bundleState, mcIndex, NowCard, ResultsFile, StatePill } from "./McProgress"
-import { MapExplorer, MapFocus } from "./MapExplorer"
+import { TimelineExplorer, TimelineFocus } from "./DocumentsTimeline"
 
 export function MissionControl({ names, job, focus }: { names: any; job: any; focus: string | null }) {
   const runs = usePoll(() => get("mc/runs"), 6000)
@@ -21,7 +21,7 @@ export function MissionControl({ names, job, focus }: { names: any; job: any; fo
   const [sending, setSending] = useState(false)
   const [open, setOpen] = useState<any>(null)
   const [map, setMap] = useState<any>(null)
-  const [onMap, setOnMap] = useState<MapFocus | null>(null)
+  const [onMap, setOnMap] = useState<TimelineFocus | null>(null)
   useEffect(() => setSel([]), [run])
   useEffect(() => {                                     // the run's documents map: customer names + "show on map"
     let alive = true
@@ -69,6 +69,13 @@ export function MissionControl({ names, job, focus }: { names: any; job: any; fo
           <div className="flex gap-2">{(["pass", "review", "fail"] as Kind[]).filter((k) => tally[k]).map((k) => <Verdict key={k} kind={k}>{tally[k]} {KIND[k].label.toLowerCase()}</Verdict>)}</div>
         ) : null}
       />
+      {job?.kind === "send" && (busy || job.stopRequested) && <div className="card mb-4 flex items-center justify-between gap-3 p-4">
+        <p role="status" className="text-sm text-ink-2">{job.stopRequested ?
+          (busy ? "Stopping the send. Any accepted bundle continues in Mission Control." :
+            "Send stopped. You can send more bundles. Any accepted bundle continues in Mission Control.") :
+          job.label}</p>
+        {busy && <StopJob key={job.id} job={job} />}
+      </div>}
       <RunPicker id="mc" runs={(runs.data || []).map((r: any) => ({ name: r.name, label: runLabel(r.name), hint: `${r.sent}/${r.bundles}` }))} value={run} onChange={setRun} />
       {run && view.data && <div className="mb-4"><ResultsFile run={run} wb={view.data.workbook} /></div>}
 
@@ -143,9 +150,8 @@ export function MissionControl({ names, job, focus }: { names: any; job: any; fo
       </AnimatePresence>
 
       <ResultSheet run={run} b={open} onClose={() => setOpen(null)} inst={map?.instructions} name={open ? nameOf(open.client) : undefined} />
-      <AnimatePresence>
-        {onMap && map && <MapExplorer map={map} run={run} focus={onMap} mc={ix} onClose={() => setOnMap(null)} />}
-      </AnimatePresence>
+      {onMap && run && <TimelineExplorer run={run} system1={names?.system1 || "System 1"}
+        focus={onMap} mc={ix} onClose={() => setOnMap(null)} />}
     </div>
   )
 }

@@ -4,9 +4,9 @@ import { Maximize2, Network } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { get, runLabel, spring } from "@/lib/api"
 import { Button, Count, Empty, PageHead, RunPicker } from "./ui"
-import { laneState, LINKS, MapExplorer, MapFocus } from "./MapExplorer"
+import { laneState, LINKS } from "./MapExplorer"
 import { instructionState, MC_LOOK, McIndex, mcIndex, McState, NowCard, StatePill, useMcRun } from "./McProgress"
-import { DocumentsTimeline } from "./DocumentsTimeline"
+import { DocumentsTimeline, TimelineExplorer, TimelineFocus } from "./DocumentsTimeline"
 import type { Timeline } from "@/lib/timeline"
 
 const W = 320, ROW = 36, RGAP = 6, TOP = 4, DOTS_X = 200, DOTS_W = 104
@@ -18,7 +18,7 @@ function rowsOf(c: any) {
 /** One customer at a glance: a row per Sub Worktype (= one Mission Control bundle, tinted by its state), its
  *  instructions as dots, joined by the two kinds of link.  Click it to open the full map there. */
 export function CustomerCard({ customer, instructions, mc, index = 0, onOpen }: {
-  customer: any; instructions: Record<string, any>; mc?: McIndex | null; index?: number; onOpen?: (f: MapFocus) => void
+  customer: any; instructions: Record<string, any>; mc?: McIndex | null; index?: number; onOpen?: (f: TimelineFocus) => void
 }) {
   const [hover, setHover] = useState<string | null>(null)
   const reduce = useReducedMotion()
@@ -150,34 +150,26 @@ export function MapView({ runs, focus, system1 }: { runs: any[]; focus: string |
     <div>
       <PageHead eyebrow="Documents map" title="Documents timeline" />
       <RunPicker id="map" runs={withMap.map((r) => ({ name: r.name, label: runLabel(r.name) }))} value={run} onChange={setChosen} />
-      {run ? <RunTimeline key={run} run={run} hasMap={current.hasMap} system1={system1} /> :
+      {run ? <RunTimeline key={run} run={run} system1={system1} /> :
         <Empty icon={<Network className="h-6 w-6" />} title="No map yet" text="It appears here after a run has finished its cases." />}
     </div>
   )
 }
 
-function RunTimeline({ run, hasMap, system1 }: { run: string; hasMap: boolean; system1: string }) {
+function RunTimeline({ run, system1 }: { run: string; system1: string }) {
   const [data, setData] = useState<Timeline | null>(null)
-  const [map, setMap] = useState<any>(null)
   const [timelineError, setTimelineError] = useState(false)
-  const [mapError, setMapError] = useState(false)
   const [attempt, setAttempt] = useState(0)
-  const [open, setOpen] = useState<MapFocus | null>(null)
+  const [customer, setCustomer] = useState("")
+  const [open, setOpen] = useState<TimelineFocus | null>(null)
   useEffect(() => {
     let alive = true
     const query = new URLSearchParams({ run })
     get<Timeline>("timeline?" + query).then((d) => alive && setData(d)).catch(() => alive && setTimelineError(true))
     return () => { alive = false }
   }, [run, attempt])
-  useEffect(() => {
-    if (!open || map) return
-    let alive = true
-    get("map?" + new URLSearchParams({ run })).then((m) => alive && setMap(m)).catch(() => alive && setMapError(true))
-    return () => { alive = false }
-  }, [run, open, map])
   const mcData = useMcRun(run)
   const ix = useMemo(() => (mcData ? mcIndex(mcData) : null), [mcData])
-  const openMap = (focus: MapFocus) => { setMapError(false); setOpen(focus) }
 
   return (
     <>
@@ -187,28 +179,25 @@ function RunTimeline({ run, hasMap, system1 }: { run: string; hasMap: boolean; s
           <AnimatePresence initial={false}>
             {ix.live.map((b) => (
               <motion.div key={b.gid} initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={spring}>
-                <NowCard b={b} client={data?.customers[b.client]} onMap={hasMap ? () => openMap({ gid: b.gid }) : undefined} />
+                <NowCard b={b} client={data?.customers[b.client]} onMap={() => setOpen({ gid: b.gid })} />
               </motion.div>
             ))}
           </AnimatePresence>
         </div>
       )}
 
-      {hasMap && <div className="mb-3 flex items-center justify-end gap-3">
-        {mapError && <p role="status" className="text-sm text-fail">Could not load the full map.</p>}
-        <Button onClick={() => openMap({})} disabled={!!open && !map && !mapError}>
-          <Maximize2 className="h-4 w-4" /> {open && !map && !mapError ? "Opening map…" : "Open the full map"}
+      {data && <div className="mb-3 flex items-center justify-end gap-3">
+        <Button onClick={() => setOpen({ customer })}>
+          <Maximize2 className="h-4 w-4" /> Open the full map
         </Button>
       </div>}
-      {data ? <DocumentsTimeline data={data} mc={ix} system1={system1} /> :
+      {data ? <DocumentsTimeline data={data} mc={ix} system1={system1} onCustomer={setCustomer} /> :
         timelineError ? <div className="flex items-center gap-3">
           <p role="status" className="text-sm text-fail">Could not load the documents timeline.</p>
           <Button onClick={() => { setTimelineError(false); setAttempt(attempt + 1) }}>Try again</Button>
         </div> :
         <div role="status" className="shimmer h-44 rounded-3xl p-5 text-sm text-ink-2">Loading documents timeline…</div>}
-      <AnimatePresence>
-        {open && map && <MapExplorer map={map} run={run} focus={open} mc={ix} onClose={() => setOpen(null)} />}
-      </AnimatePresence>
+      {open && <TimelineExplorer run={run} data={data} mc={ix} system1={system1} focus={open} onClose={() => setOpen(null)} />}
     </>
   )
 }

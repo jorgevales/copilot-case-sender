@@ -1,7 +1,7 @@
 "use client"
 import { animate, AnimatePresence, motion, useIsPresent, useMotionValue, useSpring, useTransform } from "framer-motion"
 import { ReactNode, useEffect, useRef, useState } from "react"
-import { KIND, Kind, snappy, spring } from "@/lib/api"
+import { KIND, Kind, post, snappy, spring } from "@/lib/api"
 
 export function cx(...c: (string | number | false | null | undefined)[]) {
   return c.filter(Boolean).join(" ")
@@ -111,6 +111,7 @@ export function HoldButton({ label, onConfirm, ms = 1100, disabled }: { label: s
   const ctrl = useRef<ReturnType<typeof animate> | null>(null)
   const [done, setDone] = useState(false)
   const width = useTransform(p, (v) => `${v * 100}%`)
+  useEffect(() => () => ctrl.current?.stop(), [])
   const start = () => {
     if (disabled || done) return
     ctrl.current?.stop()
@@ -127,8 +128,13 @@ export function HoldButton({ label, onConfirm, ms = 1100, disabled }: { label: s
   return (
     <motion.button
       onPointerDown={start} onPointerUp={cancel} onPointerLeave={cancel} onPointerCancel={cancel}
-      onKeyDown={(e) => (e.key === " " || e.key === "Enter") && !e.repeat && start()}
-      onKeyUp={cancel}
+      type="button"
+      onKeyDown={(e) => {
+        if (e.key !== " " && e.key !== "Enter") return
+        e.preventDefault()
+        if (!e.repeat) start()
+      }}
+      onKeyUp={cancel} onBlur={cancel}
       whileTap={{ scale: 0.97 }} transition={snappy}
       disabled={disabled}
       className={cx("relative h-10 overflow-hidden rounded-xl bg-fail/10 px-4 text-[14px] font-medium text-fail select-none touch-none", disabled && "opacity-40")}
@@ -136,10 +142,28 @@ export function HoldButton({ label, onConfirm, ms = 1100, disabled }: { label: s
       <motion.span style={{ width }} className="absolute inset-y-0 left-0 bg-fail/20" />
       <span className="relative flex items-center gap-2">
         <span className="h-2.5 w-2.5 rounded-[3px] bg-fail" />
-        {done ? "Stopping safely…" : label}
+        {done || disabled ? "Stopping safely…" : label}
       </span>
     </motion.button>
   )
+}
+
+export function StopJob({ job }: { job: { id: string; stopRequested?: boolean } }) {
+  const [attempt, setAttempt] = useState(0)
+  const [error, setError] = useState("")
+  async function requestStop() {
+    setError("")
+    try {
+      await post("stop", { job: job.id })
+    } catch (e: any) {
+      setError(e.message)
+      setAttempt((n) => n + 1)
+    }
+  }
+  return <div className="flex flex-col items-end gap-1">
+    <HoldButton key={attempt} label="Hold to stop" onConfirm={requestStop} disabled={job.stopRequested} />
+    {error && !job.stopRequested && <p role="alert" className="max-w-60 text-xs text-fail">{error}</p>}
+  </div>
 }
 
 /** Bottom sheet: rises from the bottom, drag it down (or flick) to dismiss; grab it mid-flight any time. */

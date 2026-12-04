@@ -5,7 +5,8 @@ import { useEffect, useMemo, useState } from "react"
 import { get, runLabel, spring } from "@/lib/api"
 import { Button, cx, Dot, Eyebrow } from "./ui"
 import { CustomerCard } from "./MapView"
-import { laneState, MapExplorer, MapFocus } from "./MapExplorer"
+import { laneState } from "./MapExplorer"
+import { TimelineExplorer, TimelineFocus } from "./DocumentsTimeline"
 import { mcIndex, NowCard, useMcRun } from "./McProgress"
 
 type State = "idle" | "work" | "wait" | "done" | "off"
@@ -123,7 +124,7 @@ export function SystemsDiagram({ live, overview, mcBusy }: { live: any; overview
 export function Home({ overview, live, go }: { overview: any; live: any; go: (v: any, run?: string | null) => void }) {
   const mapRun = (overview?.runs || []).find((r: any) => r.hasMap)
   const [map, setMap] = useState<any>(null)
-  const [open, setOpen] = useState<MapFocus | null>(null)
+  const [open, setOpen] = useState<TimelineFocus | null>(null)
   useEffect(() => {
     let alive = true
     if (mapRun) get(`map?run=${mapRun.name}`).then((m) => alive && setMap(m)).catch(() => alive && setMap(null))
@@ -200,9 +201,8 @@ export function Home({ overview, live, go }: { overview: any; live: any; go: (v:
           </div>
         )}
       </section>
-      <AnimatePresence>
-        {open && map && <MapExplorer map={map} run={mapRun?.name} focus={open} mc={ix} onClose={() => setOpen(null)} />}
-      </AnimatePresence>
+      {open && mapRun && <TimelineExplorer run={mapRun.name} system1={overview?.names?.system1 || "System 1"}
+        focus={open} mc={ix} onClose={() => setOpen(null)} />}
     </div>
   )
 }

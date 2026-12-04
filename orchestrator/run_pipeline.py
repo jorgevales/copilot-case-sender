@@ -377,6 +377,8 @@ def run_sender(paths: P.Paths, detail, script: Path) -> int:
 
 
 def run_mode(cfg, mode: str, args) -> int:
+    ui_stop = sender.UiStop()
+    ui_stop.check()
     systems = P.MODES[mode]
     names = names_of(cfg)
     problems = pipeline_problems(cfg, systems)
@@ -392,6 +394,7 @@ def run_mode(cfg, mode: str, args) -> int:
         import mission_control as MC                # noqa: E402
         early = MC.early_sign_in(cfg)
     sender.ensure_dependencies(cfg, ctx.rt, ctx.log)
+    ui_stop.check()
     report = Path(sender.clean_path(args.report)) if args.report else ask_report(cfg)
     cases, excluded, warnings = P.read_report(report)
     if str(report) != cfg.last_csv_path:
@@ -422,12 +425,16 @@ def run_mode(cfg, mode: str, args) -> int:
             skip |= same_bundle(scope.cases, {i for i, by in before.items() if "system3" in by})   # whole bundle or nothing
             print(f"  {len(skip)} case(s) skipped" + (" (with every case of a Mission Control bundle already sent)"
                                                     if len(skip) > len(before) else "") + ".")
-    paths = P.Paths.new_run(cfg.runtime_root, cfg.cases_root).create()
+    ui_stop.check()
+    ui_run = os.environ.get(sender.UI_RUN_NAME) if ui_stop.path else None
+    paths = (P.Paths(cfg.runtime_root, cfg.cases_root, Path(cfg.runtime_root) / "pipeline" / "runs" / ui_run)
+             if ui_run else P.Paths.new_run(cfg.runtime_root, cfg.cases_root)).create()
     plan = H.build_plan(scope.cases, excluded, paths,
                         systems=systems, rerun=rerun, skip=skip,
                         extra={"bam": report.name, "scope": scope.label, "out_of_scope": len(cases) - len(scope.cases),
                                "rerun": sorted(rerun), "mode": mode,
                                "relationship_hours": getattr(cfg, "relationship_hours", 2)})
+    ui_stop.check()
     for line in H.set_aside_for_rerun(paths, plan):
         print(line)
     P.write_json(paths.plan, plan)
@@ -446,12 +453,14 @@ def run_mode(cfg, mode: str, args) -> int:
     if tok is not None:
         plan["mc_send_after"] = True                # the Mission Control console says so on its banner
         P.write_json(paths.plan, plan)
+    ui_stop.check()
     procs = {}
     if plan["parts"]["part1"] or plan["parts"]["part2"]:
         shown = " and ".join(names[f"system{s}"] for s in "12" if plan["parts"][f"part{s}"])
         used = "".join(s for s in "12" if plan["parts"][f"part{s}"])
         print(f"\nSystems Edge: {open_systems_edge(cfg, ctx.rt, used)} on port {cfg.systems_cdp_port} - sign in to "
               f"{shown} there" + (f" (keep ONE {names['system1']} tab)." if plan["parts"]["part1"] else "."))
+        ui_stop.check()
         for part in ("part1", "part2"):
             if plan["parts"][part]:
                 procs[part] = start_part(part, paths, ctx.rt)
@@ -485,6 +494,11 @@ def run_mode(cfg, mode: str, args) -> int:
             if all(p.poll() is not None for p in procs.values()):
                 break
             time.sleep(0.5)
+    if (control.stopped() or {}).get("by") == "ui":
+        for proc in procs.values():
+            if proc.poll() is None:                 # only this run's own workers, after the normal cleanup window
+                proc.terminate()
+                proc.wait()
     try:                                            # what was made after the hand-over stopped is logged too
         for c in hand.todo:
             hand._note_done(c, P.read_json(paths.downloads / f"{c['iid']}.json"))
@@ -642,6 +656,9 @@ def main(argv=None) -> int:
         return 2
     except sender.StorageError as exc:
         print(f"STORAGE PROBLEM: {exc}. Nothing was written elsewhere.")
+        return 3
+    except sender.Stopped as exc:
+        print(f"Stopped: {exc}.")
         return 3
     except sender.SenderError as exc:
         print(f"ERROR: {exc}")

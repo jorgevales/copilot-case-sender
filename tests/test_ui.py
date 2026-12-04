@@ -69,6 +69,37 @@ def test_an_upload_must_be_an_xlsx_and_never_replaces_a_report(base, monkeypatch
         ["report (2).xlsx", "report.xlsx"]
 
 
+def test_stop_is_scoped_to_one_job_and_releases_the_next_send(base, monkeypatch):
+    config = types.SimpleNamespace(runtime_root=base / "runtime", cases_root=base / "cases")
+    run = UI.runs_root(config) / "20261204-091512-a1b2"
+    monkeypatch.setattr(UI, "cfg", lambda: config)
+    monkeypatch.setattr(UI, "JOB", None)
+    command = [sys.executable, "-B", "-c",
+               "from shared.core import UiStop, Stopped\n"
+               "try: UiStop().sleep(30)\n"
+               "except Stopped: print('stopped', flush=True)"]
+    first = UI.start_job("send", command, "first", config=config, run_dir=run)
+    try:
+        assert UI.api_post("stop", {"job": first.id}, b"", {})["ok"]
+        assert wait_for(lambda: first.code() is not None, seconds=4)
+        assert first.view(0)["stopRequested"] and not (run / "control" / "stop.json").exists()
+        next_job = UI.start_job("send", command, "second", config=config, run_dir=run)
+        try:
+            with pytest.raises(ValueError, match="no longer running"):
+                UI.api_post("stop", {"job": first.id}, b"", {})
+            assert next_job.code() is None and not next_job.stop_file.exists()
+            assert UI.api_post("stop", {"job": next_job.id}, b"", {})["ok"]
+            assert wait_for(lambda: next_job.code() is not None, seconds=4)
+        finally:
+            if next_job.code() is None:
+                next_job.proc.kill()
+                next_job.proc.wait()
+    finally:
+        if first.code() is None:
+            first.proc.kill()
+            first.proc.wait()
+
+
 def test_names_from_the_page_are_never_paths():
     for bad in ("../x", "a/b", "", "a" * 81, "x.json"):
         with pytest.raises(ValueError):

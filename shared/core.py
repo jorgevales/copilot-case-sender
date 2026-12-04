@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import ctypes
+from concurrent.futures import Future
 import datetime
 import getpass
 import hashlib
@@ -63,6 +64,51 @@ class PathError(SenderError): ...
 class StorageError(SenderError): ...          # S: / share unavailable: stop, never fall back
 class PersistenceError(SenderError): ...      # cannot record state: stop before any further send
 class Stopped(SenderError): ...               # user asked to stop (only raised at safe points)
+
+UI_STOP_FILE = "DAILY_REVIEW_STOP_FILE"
+UI_RUN_NAME = "DAILY_REVIEW_RUN_NAME"
+UI_STOP_REASON = "stopped from the CCLA AI window"
+
+
+class UiStop:
+    """The UI job's stop signal. Console commands have no signal file."""
+
+    def __init__(self):
+        path = os.environ.get(UI_STOP_FILE)
+        self.path = Path(path) if path else None
+
+    def check(self):
+        if self.path and self.path.is_file():
+            raise Stopped(UI_STOP_REASON)
+
+    def sleep(self, seconds, wait=time.sleep):
+        if self.path is None:
+            return wait(seconds)
+        deadline = time.monotonic() + seconds
+        while True:
+            self.check()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            wait(min(0.25, remaining))
+
+    def prompt(self, ask, prompt):
+        if self.path is None:
+            return ask(prompt)
+        self.check()
+        answer = Future()
+
+        def read():
+            try:
+                answer.set_result(ask(prompt))
+            except BaseException as exc:          # preserve EOF and interrupt behavior at the caller
+                answer.set_exception(exc)
+
+        threading.Thread(target=read, daemon=True).start()
+        while not answer.done():
+            self.sleep(0.25)
+        self.check()
+        return answer.result()
 
 
 def now() -> str:

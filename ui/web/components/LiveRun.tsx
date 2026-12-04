@@ -2,8 +2,8 @@
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion"
 import { Activity, ArrowRight, ChevronDown, FileText, KeyRound, Network, Send, Terminal } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { get, post, runLabel, spring, usePoll } from "@/lib/api"
-import { Button, Chip, Count, cx, Dot, Empty, HoldButton, PageHead, RunPicker } from "./ui"
+import { get, runLabel, spring, usePoll } from "@/lib/api"
+import { Button, Chip, Count, cx, Dot, Empty, PageHead, RunPicker, StopJob } from "./ui"
 import { caseStates, McBadge, McPanel } from "./McProgress"
 
 const COLUMNS = [
@@ -23,12 +23,13 @@ export function LiveRun({ live, overview, go }: { live: any; overview: any; go: 
   useEffect(() => {
     if (!pick && runs[0]) setPick(runs[0].name)
   }, [runs[0]?.name])
-  const rv = fromJob || picked.data
+  const rv = fromJob || (!running && !job?.stopRequested ? picked.data : null)
   const names = overview?.names
   const mc = usePoll(() => (rv?.name && rv.mode === "full" ? get(`mc/run?name=${rv.name}`).catch(() => null) : Promise.resolve(null)), 2000, [rv?.name, rv?.mode])
   const mcCases = useMemo(() => caseStates(mc.data), [mc.data])
 
-  if (!rv && !running)
+  const stopped = job?.stopRequested || (job?.kind === "run" && fromJob?.control?.stopped)
+  if (!rv && !running && !stopped)
     return (
       <>
         <PageHead eyebrow="Live run" title="Nothing is running" />
@@ -37,37 +38,38 @@ export function LiveRun({ live, overview, go }: { live: any; overview: any; go: 
       </>
     )
 
-  const ended = job?.kind === "run" && job.code !== null && fromJob
+  const ended = job && job.code !== null && (fromJob || stopped)
   return (
     <div>
       <PageHead
         eyebrow={running && job.kind === "run" ? "Live run" : "Run"}
-        title={rv ? <>{modeTitle(rv.mode, names)} <span className="text-ink/35">· {runLabel(rv.name)}</span></> : "Starting…"}
+        title={rv ? <>{modeTitle(rv.mode, names)} <span className="text-ink/35">· {runLabel(rv.name)}</span></> :
+          job?.kind === "send" ? "Mission Control send" : stopped ? "Run stopped" : "Starting…"}
         sub={rv ? `${rv.bam} · ${rv.scope}` : job?.label}
-        right={running && job.kind === "run" ? (
-          <HoldButton label="Hold to stop" onConfirm={() => post("stop").catch(() => {})} disabled={!!rv?.control?.stopped} />
-        ) : null}
+        right={running ? <StopJob key={job.id} job={job} /> : null}
       />
       {!fromJob && runs.length > 0 && (
         <RunPicker id="live" runs={runs.map((r: any) => ({ name: r.name, label: runLabel(r.name), hint: `${r.cases}` }))} value={pick} onChange={setPick} />
       )}
 
       <AnimatePresence>
-        {running && job.kind === "run" && rv && !rv.control?.go && !rv.control?.stopped && (
+        {running && job.kind === "run" && rv && !rv.control?.go && !stopped && (
           <Banner key="sign" tone="blue" icon={<KeyRound className="h-4 w-4" />}>
             Sign in to {[rv.parts?.part1 && (names?.system1 || "System 1"), rv.parts?.part2 && (names?.system2 || "System 2")].filter(Boolean).join(" and ")} in the systems Edge window, then press Continue on the card.
           </Banner>
         )}
-        {rv?.control?.paused && <Banner key="pause" tone="review" icon={<KeyRound className="h-4 w-4" />}>Paused: {rv.control.paused.reason}. Fix it, then press Continue on the card.</Banner>}
-        {rv?.control?.stopped && <Banner key="stop" tone="fail">Stopping: {rv.control.stopped.reason}. Cases in progress stay in .work - nothing half-done is ever sent.</Banner>}
+        {running && !stopped && rv?.control?.paused && <Banner key="pause" tone="review" icon={<KeyRound className="h-4 w-4" />}>Paused: {rv.control.paused.reason}. Fix it, then press Continue on the card.</Banner>}
+        {running && stopped && <Banner key="stop" tone="review">Stopping safely. You can start another job when this one closes.</Banner>}
         {ended && (
           <Banner key="end" tone={job.code === 0 ? "pass" : "review"}>
-            <span className="flex flex-1 items-center justify-between gap-4">
-              <span>{job.code === 0 ? "The run has finished." : `The run ended (code ${job.code}) - the console below says why.`}</span>
+            <span className="flex flex-1 flex-wrap items-center justify-between gap-4">
+              <span>{stopped ? "Stopped. You can start a new run or send more bundles." :
+                job.code === 0 ? "The run has finished." : `The run ended (code ${job.code}) - the console below says why.`}</span>
               <span className="flex gap-2">
-                <Button size="sm" kind="ghost" onClick={() => go("report", rv.name)}><FileText className="h-3.5 w-3.5" /> Daily report</Button>
-                {rv.hasMap && <Button size="sm" kind="ghost" onClick={() => go("map", rv.name)}><Network className="h-3.5 w-3.5" /> Map</Button>}
-                {rv.mode === "full" && <Button size="sm" onClick={() => go("mc", rv.name)}><Send className="h-3.5 w-3.5" /> Mission Control</Button>}
+                {stopped && <Button size="sm" kind="ghost" onClick={() => go("run")}>New run</Button>}
+                {fromJob && <Button size="sm" kind="ghost" onClick={() => go("report", fromJob.name)}><FileText className="h-3.5 w-3.5" /> Daily report</Button>}
+                {fromJob?.hasMap && <Button size="sm" kind="ghost" onClick={() => go("map", fromJob.name)}><Network className="h-3.5 w-3.5" /> Map</Button>}
+                {(stopped || fromJob?.mode === "full") && <Button size="sm" onClick={() => go("mc", job.run)}><Send className="h-3.5 w-3.5" /> Mission Control</Button>}
               </span>
             </span>
           </Banner>

@@ -9,14 +9,16 @@ this computer only: `127.0.0.1:8765`) and opens it in the browser. Keep that con
 | New run | BAM Report (newest in the folder, a list, or drag and drop) -> what to run -> which cases (the 10 run choices) -> done before -> Start; full run: "send to Mission Control when ready" | menu 1-4 |
 | Live run | Flow with counters, case cards (in progress / complete / held + why), activity, console, hold-to-stop | the run's console |
 | Mission Control | A prepared run's bundles biggest first; tick and send (one run at a time); results red / yellow / green with a details sheet | menu 5 |
-| Documents map | One customer's instructions and documents on a timeline, with filters, previews and live Mission Control status. **Open the full map** shows the existing relationship explorer | `document_map.json` + `plan.json` + the run's Mission Control files |
+| Documents map | One customer's instructions and documents on a timeline, with filters, previews and live Mission Control status. **Open the full map** expands the same timeline to fill the window | `document_map.json` + `plan.json` + the run's Mission Control files |
 | Daily report | "Needs you" first, then every BAM Report row and why | `daily-report-<run>.csv` |
 
 **How it drives the pipeline.** It starts `orchestrator/run_pipeline.py run --mode ... --report ... --scope ... --again
 ... [--send-too yes|no]` and `3_mission_control/mission_control.py send --run <run> --groups <ids>` with
 `DAILY_REVIEW_UI=1`: their lines arrive at once, and every question they ask (press Enter after signing in, a refused
 token ...) appears as a card whose answer goes to their stdin. Progress comes from the files described in
-`shared/pipeline.py`. Stop = the run's `control\stop.json` (the same safe stop as the parts use). One job at a time.
+`shared/pipeline.py`. Hold **Hold to stop** on Live run, Mission Control, or a question card. The app waits for the
+current safe step to finish and then releases the job slot. A bundle already accepted by Mission Control continues
+there. Its run ID is kept so a later send for that run can collect the result without sending it again.
 Setup, Check and Clean stay in the console (menu 6-8).
 
 **Mission Control states, the same on every screen.** Not sent (grey) · Waiting (light blue) · In Mission Control

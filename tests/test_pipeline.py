@@ -361,6 +361,23 @@ def test_confirm_ready_reports_what_is_missing_and_starts_only_when_every_part_i
     assert "close all but one" in out and w.control.is_go()
 
 
+def test_stop_releases_the_pipeline_while_it_waits_for_sign_in(env):
+    w = FeedWorld(env, 1)
+
+    async def check():
+        async def stop_from_ui():
+            await asyncio.sleep(0.02)
+            w.control.stop("ui", "stop requested")
+
+        pending = asyncio.create_task(stop_from_ui())
+        with pytest.raises(MC.S.Stopped):
+            await asyncio.wait_for(w.feed.confirm_ready(FakeStdin([]), env.log, FakeStop()), timeout=2)
+        await pending
+
+    T.run(check())
+    assert not w.control.is_go() and w.control.check_seq() == 0
+
+
 def test_a_pause_is_shown_and_your_enter_resumes_it(env):
     w = FeedWorld(env, 1)
     seq = w.control.pause("part2", "System 2 sign-in expired")

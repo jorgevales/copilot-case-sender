@@ -260,6 +260,12 @@ class MissionFeed(S.PipelineFeed):
     no_terminal_wait = float(os.environ.get("DAILY_REVIEW_NO_TERMINAL_WAIT") or 10)   # no console: check every 10 s
 
     async def confirm_ready(self, stdin, log, stop) -> None:
+        async def check_stop():
+            stop.check()
+            if await asyncio.to_thread(self.control.stopped):
+                raise S.Stopped("the pipeline was stopped")
+
+        await check_stop()
         if not self.parts:
             self.control.go()
             return
@@ -269,14 +275,19 @@ class MissionFeed(S.PipelineFeed):
               + (f" (keep exactly ONE {names['part1']} tab, showing My Inbox)" if "part1" in self.parts else "") + "\n"
               + self.third + "=" * 96)
         while True:
-            line = await stdin.line()
+            try:
+                line = await asyncio.wait_for(stdin.line(), timeout=0.25)
+            except asyncio.TimeoutError:
+                await check_stop()
+                continue
             if line is None:
                 await stop.sleep(self.no_terminal_wait)
-            stop.check()
+            await check_stop()
             seq = await asyncio.to_thread(self.control.request_check)
             S.say("Checking " + " and ".join(names[p] for p in self.parts) + " ...")
             answers, t0 = {}, time.monotonic()
             while len(answers) < len(self.parts) and time.monotonic() - t0 < S.CHECK_SECONDS:
+                await check_stop()
                 for part in self.parts:
                     if part not in answers:
                         a = await asyncio.to_thread(self.control.check_answer, part, seq)
@@ -288,6 +299,7 @@ class MissionFeed(S.PipelineFeed):
             problems = [f"{names[p]}: " + (answers[p]["problem"] if p in answers else "no answer yet (still starting?)")
                         for p in self.parts if not answers.get(p, {}).get("ok")]
             if not problems:
+                await check_stop()
                 await asyncio.to_thread(self.control.go)
                 log("pipeline", note="everything is signed in - the run starts now")
                 return
@@ -427,7 +439,9 @@ def send_body(cfg, body: bytes, token: str = "", opener=urllib.request.urlopen, 
     """One body, up to TRIES times -> (outcome sent / failed / uncertain, plain detail, http status, run ID).
     Raises KeyRefused on 401/403."""
     last, code = "", ""
+    stop = S.UiStop()
     for n in range(1, TRIES + 1):
+        stop.check()
         try:
             status, answer = post(cfg, body, token, opener, url)
         except urllib.error.HTTPError as exc:
@@ -514,7 +528,7 @@ def shown_input(prompt: str = "") -> str:
     """Like getpass (one key at a time, so a long pasted token is never cut), but what is pasted IS shown (user,
     2026-12-01: to check it is the right token)."""
     if os.name != "nt" or os.environ.get(UI_ENV):      # the UI sends the whole line at once (no console keys)
-        return input(prompt)
+        return S.UiStop().prompt(input, prompt)
     import msvcrt
     sys.stdout.write(prompt)
     sys.stdout.flush()
@@ -679,7 +693,14 @@ def finish_sign_in(early, cfg, ask=shown_input, ask_refresh=True):
     """The background sign-in's tokens (its lines shown now), else asked as before."""
     if early:
         t, box = early
-        t.join()
+        stop = S.UiStop()
+        if stop.path:
+            while t.is_alive():
+                stop.check()
+                t.join(0.25)
+            stop.check()
+        else:
+            t.join()
         for line in box.get("lines") or []:
             print(line)
         if box.get("tok"):
@@ -1064,6 +1085,7 @@ def ask_bundles(rows: list, limit: float, ask=input, marks=None, index=None) -> 
 
 def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=input, ask_secret=shown_input,
                  clock=time.monotonic) -> int:
+    S.UiStop().check()
     cfg = S.load_config()
     S.context(cfg)                                      # storage rules + write guard
     problems = S.mission_control_problems(cfg)
@@ -1154,6 +1176,10 @@ def send_bundles(cfg, out: Path, todo: list, tok: dict, limit: float, ask_secret
     done = DL.DoneLog(cfg.runtime_root, "mission-control")
     index, counts = index or {}, collections.Counter()
     backup = bool(cfg.mission_control_convert_url)
+    stop = S.UiStop()
+
+    def cancellable_wait(seconds):
+        stop.sleep(seconds, sleep)
 
     def one(path: Path) -> str:
         gid, label = path.stem, bundle_label(path.stem, index)
@@ -1179,13 +1205,13 @@ def send_bundles(cfg, out: Path, todo: list, tok: dict, limit: float, ask_secret
                 print(f"  {label}: {len(body) / MB:.1f} MB request - backup route: its {info['uniqueFiles']} file(s) "
                       "are converted one at a time first ...")
                 text_bundle, info["conversionFailed"] = converted_bundle(cfg, out, bundle, tok, ask_secret, opener,
-                                                                         sleep, clock)
+                                                                         cancellable_wait, clock)
                 body, url, text_bundle = B.body(text_bundle), text_review_url(cfg), None
             info.update(route=route, requestMB=len(body) / MB)
             t0 = clock()
             try:
                 outcome, detail, status, ref = with_token(cfg, tok, ask_secret,
-                                                          lambda t: send_body(cfg, body, t, opener, sleep, url))
+                                                          lambda t: send_body(cfg, body, t, opener, cancellable_wait, url))
             except KeyRefused:
                 log_send(out, gid, "", "401/403")
                 raise
@@ -1203,7 +1229,7 @@ def send_bundles(cfg, out: Path, todo: list, tok: dict, limit: float, ask_secret
                   f"{ref} - waiting for it to finish (up to {RUN_WAIT // 60} min) ...")
             with LOCK:
                 pending[gid] = ref
-            run = finish(cfg, out, gid, ref, tok, ask_secret, opener, sleep, clock, pending, index, t0, info)
+            run = finish(cfg, out, gid, ref, tok, ask_secret, opener, cancellable_wait, clock, pending, index, t0, info)
             if route == "inline" and backup and out_of_memory(run):
                 print(paint(f"{label}: out of memory in Mission Control - sent once more by the backup route", "warn"))
                 route = "pre-converted"
@@ -1213,12 +1239,16 @@ def send_bundles(cfg, out: Path, todo: list, tok: dict, limit: float, ask_secret
 
     try:
         for gid, run_id in list(pending.items()):
+            stop.check()
             print(f"  {bundle_label(gid, index)}: run {run_id} from an earlier menu 5 - waiting for it first ...")
-            finish(cfg, out, gid, run_id, tok, ask_secret, opener, sleep, clock, pending, index, clock())
+            finish(cfg, out, gid, run_id, tok, ask_secret, opener, cancellable_wait, clock, pending, index, clock())
         for path in todo:
+            stop.check()
             counts[one(path)] += 1
     except KeyRefused:
         return "Mission Control refused the token and no fresh one was given"
+    except S.Stopped as exc:
+        return f"{exc} - a run already started goes on in Mission Control"
     except KeyboardInterrupt:
         return "stopped by you (Ctrl+C) - a run already started goes on in Mission Control"
     finally:
@@ -1324,18 +1354,25 @@ def convert_file(cfg, out: Path, gid: str, entry: dict, key: str, tok: dict, ask
     cached = out / CONVERTED / f"{key}.md"
     if cached.is_file():
         return cached.read_text("utf-8")
+    marker = cached.with_suffix(".pending.json")
+    previous = P.read_json(marker) or {}
+    stop = S.UiStop()
     did = entry.get("documentId", "")
     body = json.dumps({"triggerInput": json.dumps({k: entry.get(k, "") for k in B.DOCUMENT_FIELDS},
                                                   ensure_ascii=False)}, ensure_ascii=False).encode("utf-8")
     for attempt in (1, 2):
         t0 = clock()
-        outcome, _, status, run_id = with_token(cfg, tok, ask_secret, lambda t: send_body(
-            cfg, body, t, opener, sleep, cfg.mission_control_convert_url))
-        if outcome != "sent" or not run_id:
-            append_row(out / CONVERSION_LOG, CONVERSION_COLUMNS, [gid, did, key, run_id, f"not started ({outcome} "
-                                                                  f"{status})", f"{clock() - t0:.0f}", P.now()])
-            print(paint(f"    {did}: could not be sent for conversion ({outcome})", "warn"))
-            return ""
+        run_id = previous.pop("runId", "")
+        if not run_id:
+            outcome, _, status, run_id = with_token(cfg, tok, ask_secret, lambda t: send_body(
+                cfg, body, t, opener, sleep, cfg.mission_control_convert_url))
+            if outcome != "sent" or not run_id:
+                append_row(out / CONVERSION_LOG, CONVERSION_COLUMNS, [gid, did, key, run_id, f"not started ({outcome} "
+                                                                      f"{status})", f"{clock() - t0:.0f}", P.now()])
+                print(paint(f"    {did}: could not be sent for conversion ({outcome})", "warn"))
+                return ""
+            if stop.path:                          # keep the accepted conversion if this UI job stops waiting
+                P.write_json(marker, {"runId": run_id})
         run = wait_run(cfg, run_id, tok, ask_secret, opener, sleep, clock, CONVERT_WAIT, did, out)
         state = str((run or {}).get("status") or "not finished in time")
         text = str(variable(run, "convertedDocument") or "") if state.lower() == "completed" else ""
@@ -1348,8 +1385,10 @@ def convert_file(cfg, out: Path, gid: str, entry: dict, key: str, tok: dict, ask
             tmp = cached.with_name("." + cached.name + ".tmp")
             tmp.write_text(text, "utf-8")
             os.replace(tmp, cached)
+            marker.unlink(missing_ok=True)
             print(f"    {did}: converted ({clock() - t0:.0f} s)")
             return text
+        marker.unlink(missing_ok=True)
         if attempt == 1 and out_of_memory(run):
             print(paint(f"    {did}: out of memory while converting - tried once more in {OOM_WAIT} s", "warn"))
             sleep(OOM_WAIT)
@@ -1421,7 +1460,9 @@ def wait_run(cfg, run_id: str, tok: dict, ask_secret, opener, sleep, clock, limi
     poll_log.csv (what came back, its size, how long it took).  Raises KeyRefused when the token is refused and no
     fresh one given."""
     start, unknown, odd, looks = clock(), 0, set(), 0
+    stop = S.UiStop()
     while True:
+        stop.check()
         looks, t0 = looks + 1, clock()
         try:
             code, answer, size = with_token(cfg, tok, ask_secret, lambda t: get_run(cfg, run_id, t, opener))
@@ -1666,6 +1707,9 @@ def main(argv=None) -> int:
         return 2
     except S.StorageError as exc:
         print(f"STORAGE PROBLEM: {exc}. Nothing was written elsewhere.")
+        return 3
+    except S.Stopped as exc:
+        print(f"Stopped: {exc}. A run already accepted keeps running in Mission Control.")
         return 3
     except S.SenderError as exc:
         print(f"ERROR: {exc}")
