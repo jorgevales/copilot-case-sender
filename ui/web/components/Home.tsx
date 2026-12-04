@@ -37,7 +37,7 @@ const NODES = [
   { id: "s1", x: 31, y: 22, icon: FolderInput, title: "{s1}", sub: "Documents + Audit Trail" },
   { id: "s2", x: 31, y: 78, icon: ScanSearch, title: "{s2}", sub: "Account snapshots" },
   { id: "hand", x: 53.5, y: 50, icon: Layers, title: "Complete cases", sub: "Handed over only when whole" },
-  { id: "mc", x: 75, y: 50, icon: Send, title: "Mission Control", sub: "Bundles, one run at a time" },
+  { id: "mc", x: 75, y: 50, icon: Send, title: "Mission Control", sub: "Bundles, 2 runs at a time" },
   { id: "out", x: 93, y: 50, icon: CheckCircle2, title: "Results", sub: "Pass · Review · Fail" },
 ]
 const EDGES: [string, string][] = [["bam", "s1"], ["bam", "s2"], ["s1", "hand"], ["s2", "hand"], ["hand", "mc"], ["mc", "out"]]

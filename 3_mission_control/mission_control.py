@@ -19,10 +19,12 @@ trigger.  Agreed with the user 2026-11-30:
                                review-only      backup: reviews text already converted (only if setup says so)
                              Route per bundle (send_bundles): request up to mission_control_inline_mb (5 MB) =
                              INLINE, the files inside, to the combined flow; bigger, or out of memory there =
-                             PRE-CONVERTED, each unique file through the conversion flow one at a time, then the text
-                             alone to the combined flow (or the review-only flow, as set in setup).
-                             ONE run at a time: each is read back (GET .../teams/<team>/workflow-runs/<runId>) until
-                             Completed / Failed / Cancelled, up to 45 minutes, before the next is sent
+                             PRE-CONVERTED, each unique file through the conversion flow (a verified earlier
+                             conversion of the same file is reused), then the text alone to the combined flow (or the
+                             review-only flow, as set in setup).
+                             At most 2 runs at once (2026-12-04): 2 conversions / 1 review + 1 conversion / 2 reviews;
+                             each is read back (GET .../teams/<team>/workflow-runs/<runId>) until
+                             Completed / Failed / Cancelled, up to 45 minutes
                              (results/<groupId>.json + the CASES_ROOT workbook 'Mission Control results <run>.xlsx').
                              Any other failure is logged and the next goes.  Still going after 45 minutes, or 5 looks
                              in a row without an answer = labelled for review inside Mission Control, never sent again
@@ -46,13 +48,17 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import binascii
 import collections
 import concurrent.futures
+import contextlib
 import csv
 import getpass
 import hashlib
+import itertools
 import json
 import os
+import queue
 import re
 import socket
 import sys
@@ -86,7 +92,7 @@ NO_ANSWER = "no answer"                             # httpStatus of an uncertain
 TRIES = 3
 BACKOFF = (5, 15)
 PREPARE_CASES = 2                                   # cases prepared at the same time (each with CP.WORKERS files)
-EXTRA_PHASES = {"mission-control", "mc-prepared", "mc-held", "mc-failed", "mc-out_of_scope", "mc-bundle", "safe-stop",
+EXTRA_PHASES = {"mission-control", "mc-convert", "mc-prepared", "mc-held", "mc-failed", "mc-out_of_scope", "mc-bundle", "safe-stop",
                 "mc-waiting"}
 RESULTS = "results"                                 # RUNTIME_ROOT\mission-control\<run>\results\<groupId>.json
 POLL = 4                                            # seconds between two looks at a running review
@@ -107,6 +113,12 @@ BLANK_PAGE = re.compile(r"\[Page \d+: blank or unreadable")
 # a time by the conversion flow, then the text alone is reviewed.
 CONVERTED = "converted"                             # <run>\converted\<sha256>.md: each file converted once per run
 CONVERT_WAIT = 15 * 60                              # a conversion still going after this counts as failed
+RUNS_AT_ONCE = 2                                    # MC runs at the same time (user, 2026-12-04): 2 conversions, or ONE
+                                                    # conversion beside a review (the review takes the other slot)
+CACHE = "mission-control-cache"                      # RUNTIME_ROOT\mission-control-cache\converted: shared by every run
+CACHE_VERSION = 1                                   # a cache entry of another version is never used
+BIG_FILE_MB = 2                                     # F: a file this big is looked at later and less often while converting
+FIRST_LOOK_PER_MB, FIRST_LOOK_MAX = 2.0, 20         #    first look after 2 s per MB of the file, at most 20 s
 CONVERSION_LOG = "conversion_log.csv"
 CONVERSION_COLUMNS = ["groupId", "documentId", "sha256", "runId", "status", "seconds", "at"]
 HEADER_KEYS = ("instructionId", "fileName", "fileType", "uploadedAt", "mapOriginLabel")
@@ -118,6 +130,7 @@ FILE_WARNING = ("WARNING - one or more files could not be read. See the 'Unreada
 LOCK = threading.Lock()                             # the token and the pending runs
 FILE_LOCK = threading.Lock()                        # the open CSV logs
 OPEN_FILES = {}                                     # path -> open log
+PRECONVERT_ENV = "DAILY_REVIEW_PRECONVERT"            # set by menu 1 "send too" with the token file: A (early conversion)
 LIVE = "live"                                       # <run>\live\<groupId>.json: what MC is doing with it now (the UI)
 LIVE_BEAT = 30                                      # seconds: the live file is rewritten at least this often while waiting
 INDEX = "bundle_index.json"                         # RUNTIME_ROOT\mission-control\<run>\bundle_index.json (summaries)
@@ -329,6 +342,15 @@ async def pipeline_async(ctx, run_dir: Path) -> int:
     pool = concurrent.futures.ThreadPoolExecutor(PREPARE_CASES)
     loop = asyncio.get_running_loop()
     running = set()
+    early = early_conversion(cfg, out, feed.paths, log) if preparing and after else None
+
+    def prepare(case, sub):
+        prepare_case(feed.paths, case.id, case.path, out / PREPARED, in_scope(cfg))
+        if early is not None:
+            try:
+                early.case_ready(case.id, (feed.rows.get(case.id) or {}).get("client_number", ""), sub)
+            except Exception as exc:                    # noqa: BLE001 - only a head start; the send converts anyway
+                log("WARNING", note=f"a file could not be queued for early conversion ({type(exc).__name__})")
     try:
         await feed.confirm_ready(terminal, log, stop)
         if preparing:
@@ -345,8 +367,8 @@ async def pipeline_async(ctx, run_dir: Path) -> int:
                     continue
                 polled[case.id] = case
                 log("mission-control", case.alias, note="preparing its files for Mission Control")
-                running.add(loop.run_in_executor(pool, prepare_case, feed.paths, case.id, case.path, out / PREPARED,
-                                                 in_scope(cfg)))
+                running.add(loop.run_in_executor(pool, prepare, case, feed.sub_of.get(case.key) or
+                                                 (feed.rows.get(case.id) or {}).get("sub_worktype_csv", "")))
             for f in [f for f in running if f.done()]:
                 running.discard(f)
                 if f.exception():                           # the bundle build prepares that case's files again
@@ -377,11 +399,19 @@ async def pipeline_async(ctx, run_dir: Path) -> int:
         elif preparing:
             for case in polled.values():
                 results[case.key] = ("not_sent_stopped", feed.stop_reason())
+        if early is not None and early.converter.pending() and not feed.stopping():
+            log("mc-convert", note=f"{early.converter.pending()} early conversion(s) still going - waiting for them "
+                                   "so the send finds every file ready")
+            await asyncio.to_thread(early.converter.wait_all, S.UiStop())
+        if early is not None and early.queued:
+            log("mc-convert", note=f"{early.queued} file(s) converted early (or reused): the send skips them")
     except S.Stopped:
         log("stopped", note="stopped by you: no bundle was built")
     finally:
         relay.cancel()
         pool.shutdown(wait=True)
+        if early is not None:
+            early.converter.close()
         try:
             feed.write_results(results)
         except Exception as exc:                            # noqa: BLE001 - the daily report still lists every row
@@ -392,6 +422,26 @@ async def pipeline_async(ctx, run_dir: Path) -> int:
                   + ("(sent next)" if after else "(menu 5)") + "  |  "
                   + (", ".join(f"{k}: {v}" for k, v in sorted(counts.items())) or "no case prepared"))
     return 0
+
+
+def early_conversion(cfg, out: Path, paths: P.Paths, log) -> EarlyConversion | None:
+    """A: on only when menu 1 sends at the end (run_pipeline sets PRECONVERT_ENV), the conversion flow is set up and
+    the tokens are in the token FILE.  Its tokens are read here (no refresh test: the menu did it); never asked."""
+    if os.environ.get(PRECONVERT_ENV) != "1" or not cfg.mission_control_convert_url:
+        return None
+    path = token_file(cfg)
+    try:
+        tok = {**tokens_from_file(path), "file": str(path)} if path.is_file() else {}
+    except OSError:
+        tok = {}
+    if not tok.get("v"):
+        return None
+    stop = S.UiStop()
+    converter = Converter(cfg, out, tok, lambda *_: "", urllib.request.urlopen, lambda t: stop.sleep(t),
+                          time.monotonic, Slots())
+    log("mc-convert", note="bundles over the size limit get their files converted while the downloads go on "
+                           "(2 at a time)")
+    return EarlyConversion(cfg, out, paths, converter, log)
 
 
 def run_command(args) -> int:
@@ -1153,48 +1203,54 @@ class Progress:
     states and times only - never a file's text.  A write that fails never stops the send (the UI's view only)."""
 
     def __init__(self, out: Path, gid: str, instructions=()):
-        self.path, self.last = out / LIVE / f"{gid}.json", 0.0
+        self.path, self.last, self.lock = out / LIVE / f"{gid}.json", 0.0, threading.RLock()   # 2 conversions at once
         self.data = {"groupId": gid, "t": time.time(), "startedAt": P.now(), "at": "", "stage": "opening",
                      "route": "", "instructions": list(instructions), "steps": []}
         self.save()
 
     def save(self) -> None:
-        self.data["at"], self.last = P.now(), time.monotonic()
-        try:
-            P.write_json(self.path, self.data)
-        except OSError:
-            pass
+        with self.lock:
+            self.data["at"], self.last = P.now(), time.monotonic()
+            try:
+                P.write_json(self.path, self.data)
+            except OSError:
+                pass
 
     def find(self, key: str) -> dict:
-        return next((s for s in self.data["steps"] if s["key"] == key), {})
+        with self.lock:
+            return next((s for s in self.data["steps"] if s["key"] == key), {})
 
     def add(self, route: str, steps: list) -> None:
-        self.data["route"], self.data["stage"] = route, "working"
-        self.data["steps"] += [{"state": "waiting", **s} for s in steps]
-        self.save()
+        with self.lock:
+            self.data["route"], self.data["stage"] = route, "working"
+            self.data["steps"] += [{"state": "waiting", **s} for s in steps]
+            self.save()
 
     def step(self, key: str, **fields) -> None:
-        self.find(key).update(fields)
-        self.save()
+        with self.lock:
+            self.find(key).update(fields)
+            self.save()
 
     def seen(self, key: str):
         """wait_run's callback: a new Mission Control status is shown at once; otherwise a heartbeat every LIVE_BEAT s."""
         def look(status: str):
-            s = self.find(key)
-            if (status and status != s.get("status")) or time.monotonic() - self.last > LIVE_BEAT:
-                if status:
-                    s["status"] = status
-                self.save()
+            with self.lock:
+                s = self.find(key)
+                if (status and status != s.get("status")) or time.monotonic() - self.last > LIVE_BEAT:
+                    if status:
+                        s["status"] = status
+                    self.save()
         return look
 
     def end(self, stage: str = "done") -> None:
-        if stage != "done":                         # stopped here: a run already accepted goes on in Mission Control
-            for s in self.data["steps"]:
-                if s["state"] == "running":
-                    s.update(state="stopped", endedAt=P.now(), note="no longer followed here" + (
-                        " - it goes on in Mission Control" if s.get("runId") else ""))
-        self.data["stage"] = stage
-        self.save()
+        with self.lock:
+            if stage != "done":                     # stopped here: a run already accepted goes on in Mission Control
+                for s in self.data["steps"]:
+                    if s["state"] in ("running", "waiting") and (s["state"] == "running" or s["kind"] == "convert"):
+                        s.update(state="stopped", endedAt=P.now(), note="no longer followed here" + (
+                            " - it goes on in Mission Control" if s.get("runId") else ""))
+            self.data["stage"] = stage
+            self.save()
 
 
 def review_step(n: int, flow: str, instructions: list) -> dict:
@@ -1214,47 +1270,66 @@ def convert_steps(out: Path, docs: list) -> list:
             s["for"].append(e["instructionId"])
         if not e.get("contentBase64"):
             s.update(state="failed", note="no file to convert - the review is told so")
-        elif (out / CONVERTED / f"{key}.md").is_file():
-            s.update(state="done", note="converted earlier")
-    return list(steps.values())
+    return list(steps.values())                        # a file converted before shows "done" as soon as it is checked
 
 
 def flow_name(cfg, url: str) -> str:
     return "review-only" if url == cfg.mission_control_review_url and url != cfg.mission_control_url else "combined"
 
 
+def spawn(fn, *args) -> concurrent.futures.Future:
+    """fn(*args) in a DAEMON thread -> its Future (a stopped menu 5 never waits 45 minutes for a review thread)."""
+    job = concurrent.futures.Future()
+
+    def work():
+        if job.set_running_or_notify_cancel():
+            try:
+                job.set_result(fn(*args))
+            except BaseException as exc:                # noqa: BLE001 - handed to the main thread
+                job.set_exception(exc)
+    threading.Thread(target=work, daemon=True).start()
+    return job
+
+
 def send_bundles(cfg, out: Path, todo: list, tok: dict, limit: float, ask_secret, opener, sleep, clock,
                  pending: dict, index: dict | None = None) -> str:
-    """ONE run at a time: runs still going from an earlier menu 5 are waited for first (a group is never sent while its
-    run is Pending / Running), then each bundle is sent and waited for (finish) before the next.
+    """The run's bundles, in order (user, 2026-12-04), never more than RUNS_AT_ONCE (2) Mission Control runs at once
+    (Slots: 2 conversions / 1 review + 1 conversion / 2 reviews):
+      1. runs still going from an earlier menu 5 are read back first (each holds a slot; never sent again);
+      2. a bundle's files, if its route needs it, are converted (Converter: 2 at a time, or 1 beside a review);
+      3. its review is sent as soon as a slot is free and followed in its own thread, while the next bundle's files
+         are converted in the other slot (C); a bundle whose files are all converted is reviewed beside the first.
+    This computer holds ONE bundle at a time (the one being converted); a bundle in review is followed by its run ID.
     The route of each bundle (after the 3 Dec live run):
       inline         the request is `limit` MB or less: the bundle goes as it was prepared, its files inside, to the
                      combined flow (it converts them itself).
-      pre-converted  the request is bigger (and the conversion flow is set up): its files are converted one at a time
-                     by the conversion flow, then only the text is reviewed (text_review_url).
+      pre-converted  the request is bigger (and the conversion flow is set up): its files are converted first by the
+                     conversion flow (a verified earlier conversion of the same file is reused), then only the text
+                     is reviewed (text_review_url).
     An inline run that ends Failed with an OutOfMemoryException goes once more pre-converted (the same body is never
     sent twice); any other failure is logged and the next bundle goes.  -> "" or why the sending stopped."""
     done = DL.DoneLog(cfg.runtime_root, "mission-control")
     index, counts = index or {}, collections.Counter()
     backup = bool(cfg.mission_control_convert_url)
     stop = S.UiStop()
+    slots, mine = Slots(), threading.Lock()
+    reviews, followed = [], []                          # review Futures; Progress of every bundle started
 
     def cancellable_wait(seconds):
         stop.sleep(seconds, sleep)
 
-    def one(path: Path) -> str:
-        gid = path.stem
-        progress = Progress(out, gid, (index.get(gid) or {}).get("instructionIds") or [])   # the UI sees it at once
-        try:
-            outcome = sent_one(path, progress)
-        except BaseException:
-            progress.end("stopped")
-            raise
-        progress.end("done")
-        return outcome
+    converter = Converter(cfg, out, tok, ask_secret, opener, cancellable_wait, clock, slots) if backup else None
 
-    def sent_one(path: Path, progress: Progress) -> str:
+    def problem():                                      # a review thread that stopped the sending (token, stop, Ctrl+C)
+        for job in reviews:
+            if job.done() and job.exception() is not None:
+                raise job.exception()
+
+    def prepared(path: Path):
+        """Main thread: open the bundle, convert its files if its route needs it -> what its review sends."""
         gid, label = path.stem, bundle_label(path.stem, index)
+        progress = Progress(out, gid, (index.get(gid) or {}).get("instructionIds") or [])   # the UI sees it at once
+        followed.append(progress)
         try:
             bundle = json.loads(path.read_text("utf-8"))
             body = B.body(bundle)
@@ -1262,7 +1337,8 @@ def send_bundles(cfg, out: Path, todo: list, tok: dict, limit: float, ask_secret
             print(paint(f"{label}: NOT SENT - not enough memory to open this bundle", "fail"))
             progress.add("", [{"key": "open", "kind": "open", "name": "Open the bundle", "state": "failed",
                                "note": "not enough memory to open this bundle - not sent"}])
-            return "not sent"
+            progress.end("done")
+            return None
         iids = [i.get("instructionId", "") for i in bundle.get("instructions") or []]
         progress.data["instructions"] = iids
         docs = bundle.get("documents") or []
@@ -1275,34 +1351,48 @@ def send_bundles(cfg, out: Path, todo: list, tok: dict, limit: float, ask_secret
         if big and not backup:
             print(paint(f"  {label}: {len(body) / MB:.1f} MB request, over {limit:g} MB, but no conversion flow is set "
                         "up - sent with its files anyway", "warn"))
-        for attempt in (1, 2):
-            url = cfg.mission_control_url
-            rkey = f"review-{attempt}"
-            if route == "pre-converted":
-                progress.add(route, convert_steps(out, docs) + [review_step(attempt, flow_name(cfg, text_review_url(cfg)),
-                                                                            iids)])
-                print(f"  {label}: {len(body) / MB:.1f} MB request - backup route: its {info['uniqueFiles']} file(s) "
-                      "are converted one at a time first ...")
-                text_bundle, info["conversionFailed"] = converted_bundle(cfg, out, bundle, tok, ask_secret, opener,
-                                                                         cancellable_wait, clock, progress)
-                body, url, text_bundle = B.body(text_bundle), text_review_url(cfg), None
-            else:
-                progress.add(route, [{**review_step(attempt, "combined", iids), "name": "Review (files inside)"}])
-            info.update(route=route, requestMB=len(body) / MB)
-            progress.step(rkey, state="running", status="Sending", startedAt=P.now(), mb=round(len(body) / MB, 2))
+        url = cfg.mission_control_url
+        if route == "pre-converted":
+            body, url = converted_body(bundle, progress, info, 1, label, len(body))
+        else:
+            progress.add(route, [{**review_step(1, "combined", iids), "name": "Review (files inside)"}])
+        info.update(route=route, requestMB=len(body) / MB)
+        return {"path": path, "gid": gid, "label": label, "body": body, "url": url, "route": route, "info": info,
+                "rows": rows, "iids": iids, "progress": progress, "attempt": 1}
+
+    def converted_body(bundle, progress, info, attempt, label, size):
+        iids = [i.get("instructionId", "") for i in bundle.get("instructions") or []]
+        progress.add("pre-converted", convert_steps(out, bundle.get("documents") or [])
+                     + [review_step(attempt, flow_name(cfg, text_review_url(cfg)), iids)])
+        print(f"  {label}: {size / MB:.1f} MB request - backup route: its {info['uniqueFiles']} file(s) are converted "
+              "first (2 at a time, or 1 beside a review) ...")
+        text_bundle, info["conversionFailed"] = converted_bundle(cfg, out, bundle, tok, ask_secret, opener,
+                                                                 cancellable_wait, clock, progress, converter)
+        return B.body(text_bundle), text_review_url(cfg)
+
+    def review(job: dict) -> str:
+        """Review thread: the slot is already held (taken by the main thread, so no later conversion can take it
+        first); sends the review, follows it to its end, releases the slot."""
+        gid, label, progress, info = job["gid"], job["label"], job["progress"], job["info"]
+        rkey, outcome = f"review-{job['attempt']}", "sent"
+        try:
+            progress.step(rkey, state="running", status="Sending", startedAt=P.now(), mb=round(len(job["body"]) / MB, 2))
             t0 = clock()
             try:
-                outcome, detail, status, ref = with_token(cfg, tok, ask_secret,
-                                                          lambda t: send_body(cfg, body, t, opener, cancellable_wait, url))
+                outcome, detail, status, ref = with_token(cfg, tok, ask_secret, lambda t: send_body(
+                    cfg, job["body"], t, opener, cancellable_wait, job["url"]))
             except KeyRefused:
                 log_send(out, gid, "", "401/403")
                 progress.step(rkey, state="failed", status="Refused", endedAt=P.now(), note="the token was refused")
                 raise
+            job["body"] = None                              # sent: not kept in memory while it is reviewed
             log_send(out, gid, ref, status)
-            if attempt == 1:                                # the bundle's lines in ONE write
+            if job["attempt"] == 1:                         # the bundle's lines in ONE write
                 try:
-                    done.add_many([("system3", iid, outcome, e.get("client_account_number", ""),
-                                    f"bundle {gid}: {detail}", out.name, e.get("sub_worktype", "")) for iid, e in rows])
+                    with mine:
+                        done.add_many([("system3", iid, outcome, e.get("client_account_number", ""),
+                                        f"bundle {gid}: {detail}", out.name, e.get("sub_worktype", ""))
+                                       for iid, e in job["rows"]])
                 except OSError:
                     print(f"  WARNING: the already-done log could not be written for bundle {gid}")
             if outcome != "sent" or not ref:
@@ -1310,38 +1400,76 @@ def send_bundles(cfg, out: Path, todo: list, tok: dict, limit: float, ask_secret
                 progress.step(rkey, state="failed", status=outcome, endedAt=P.now(), note=str(detail)[:200])
                 return outcome
             progress.step(rkey, status="Pending", runId=ref)
-            print(f"  {label}: sent {route} ({info['documents']} file(s), {info['requestMB']:.1f} MB request), run "
-                  f"{ref} - waiting for it to finish (up to {RUN_WAIT // 60} min) ...")
+            print(f"  {label}: sent {job['route']} ({info['documents']} file(s), {info['requestMB']:.1f} MB request), "
+                  f"run {ref} - waiting for it to finish (up to {RUN_WAIT // 60} min) ...")
             with LOCK:
                 pending[gid] = ref
-            run = finish(cfg, out, gid, ref, tok, ask_secret, opener, cancellable_wait, clock, pending, index, t0, info,
-                         progress, rkey)
-            if route == "inline" and backup and out_of_memory(run):
-                progress.step(rkey, note="out of memory in Mission Control - sent once more by the backup route")
-                print(paint(f"{label}: out of memory in Mission Control - sent once more by the backup route", "warn"))
-                route = "pre-converted"
-                continue
-            return outcome
+            run = finish(cfg, out, gid, ref, tok, ask_secret, opener, cancellable_wait, clock, pending, index, t0,
+                         info, progress, rkey)
+        finally:
+            slots.release("review")
+        if job["route"] == "inline" and backup and out_of_memory(run):
+            progress.step(rkey, note="out of memory in Mission Control - sent once more by the backup route")
+            print(paint(f"{label}: out of memory in Mission Control - sent once more by the backup route", "warn"))
+            bundle = json.loads(job["path"].read_text("utf-8"))
+            body, url = converted_body(bundle, progress, info, 2, label, len(B.body(bundle)))
+            bundle = None
+            info.update(route="pre-converted", requestMB=len(body) / MB)
+            slots.acquire("review")
+            return review({**job, "body": body, "url": url, "route": "pre-converted", "attempt": 2})
         return outcome
+
+    def followed_review(job: dict) -> str:
+        try:
+            outcome = review(job)
+        except BaseException:
+            job["progress"].end("stopped")
+            raise
+        job["progress"].end("done")
+        return outcome
+
+    def earlier(gid: str, run_id: str) -> str:
+        """Review thread: a run from an earlier menu 5, read back (its slot already held)."""
+        iids = (index.get(gid) or {}).get("instructionIds") or []
+        progress = Progress(out, gid, iids)
+        followed.append(progress)
+        progress.add("earlier", [{**review_step(1, "", iids), "state": "running", "status": "Pending",
+                                  "runId": run_id, "startedAt": P.now(), "note": "sent earlier - read again"}])
+        try:
+            finish(cfg, out, gid, run_id, tok, ask_secret, opener, cancellable_wait, clock, pending, index, clock(),
+                   None, progress, "review-1")
+        except BaseException:
+            progress.end("stopped")
+            raise
+        finally:
+            slots.release("review")
+        progress.end("done")
+        return "read again"
 
     try:
         for gid, run_id in list(pending.items()):
             stop.check()
-            print(f"  {bundle_label(gid, index)}: run {run_id} from an earlier menu 5 - waiting for it first ...")
-            iids = (index.get(gid) or {}).get("instructionIds") or []
-            progress = Progress(out, gid, iids)
-            progress.add("earlier", [{**review_step(1, "", iids), "state": "running", "status": "Pending",
-                                      "runId": run_id, "startedAt": P.now(), "note": "sent earlier - read again"}])
-            try:
-                finish(cfg, out, gid, run_id, tok, ask_secret, opener, cancellable_wait, clock, pending, index, clock(),
-                       None, progress, "review-1")
-            except BaseException:
-                progress.end("stopped")
-                raise
-            progress.end("done")
+            problem()
+            print(f"  {bundle_label(gid, index)}: run {run_id} from an earlier menu 5 - reading it first ...")
+            slots.acquire("review")
+            reviews.append(spawn(earlier, gid, run_id))
         for path in todo:
             stop.check()
-            counts[one(path)] += 1
+            problem()
+            job = prepared(path)
+            if job is None:
+                counts["not sent"] += 1
+                continue
+            problem()
+            slots.acquire("review")                         # in the main thread: before the next bundle's files
+            reviews.append(spawn(followed_review, job))
+            job = None
+        for r in reviews:                                   # every review followed to its end
+            result_of_job(r, stop)
+            problem()
+        for r in reviews:
+            if r.result() != "read again":
+                counts[r.result()] += 1
     except KeyRefused:
         return "Mission Control refused the token and no fresh one was given"
     except S.Stopped as exc:
@@ -1349,6 +1477,11 @@ def send_bundles(cfg, out: Path, todo: list, tok: dict, limit: float, ask_secret
     except KeyboardInterrupt:
         return "stopped by you (Ctrl+C) - a run already started goes on in Mission Control"
     finally:
+        if converter is not None:
+            converter.close()
+        for p in followed:                                  # a stop: what is not finished is no longer followed here
+            if p.data.get("stage") not in ("done", "stopped"):
+                p.end("stopped")
         if counts:
             print("\nSent: " + ", ".join(f"{v} {k}" for k, v in sorted(counts.items())))
     return ""
@@ -1418,20 +1551,199 @@ def finish(cfg, out: Path, gid: str, run_id: str, tok: dict, ask_secret, opener,
 
 
 # ---------------------------------------------------------------------------------------------- backup route
-# Converted text lives in memory and <run>\converted\ only, never in a log.
+# Converted text lives in memory, <run>\converted\ and the shared cache only, never in a log.
+
+class Slots:
+    """How many Mission Control runs this tool has going at once: RUNS_AT_ONCE = 2 (user, 2026-12-04), any mix of
+    2 conversions / 1 review + 1 conversion / 2 reviews.  A review waiting for a slot goes before any conversion
+    waiting: a bundle whose files are all converted is reviewed as soon as a slot is free."""
+
+    def __init__(self, n: int = RUNS_AT_ONCE):
+        self.free, self.reviews_waiting, self.cv = n, 0, threading.Condition()
+        self.busy, self.most = collections.Counter(), 0  # kind -> runs going now; most at once (tests, console)
+
+    def acquire(self, kind: str = "convert") -> None:
+        stop = S.UiStop()
+        with self.cv:
+            if kind == "review":
+                self.reviews_waiting += 1
+            try:
+                while self.free <= 0 or (kind != "review" and self.reviews_waiting):
+                    stop.check()
+                    self.cv.wait(0.25)                  # timed: Ctrl+C and the UI's stop still get through
+            finally:
+                if kind == "review":
+                    self.reviews_waiting -= 1
+            self.free -= 1
+            self.busy[kind] += 1
+            self.most = max(self.most, sum(self.busy.values()))
+
+    def release(self, kind: str = "convert") -> None:
+        with self.cv:
+            self.free += 1
+            self.busy[kind] -= 1
+            self.cv.notify_all()
+
+    @contextlib.contextmanager
+    def take(self, kind: str = "convert"):
+        self.acquire(kind)
+        try:
+            yield
+        finally:
+            self.release(kind)
+
+
+class Converter:
+    """Files through the conversion flow, RUNS_AT_ONCE at a time (B), each run inside one of `slots`.  The same file
+    (SHA-256 of its bytes) is converted ONCE, whichever bundle asks.  Priority 0 = the bundle being sent now, 1 = the
+    next bundle, converted while this one is reviewed (C) or during menu 1 (A).  -> Futures of the converted text."""
+
+    def __init__(self, cfg, out: Path, tok: dict, ask_secret, opener, sleep, clock, slots: Slots,
+                 workers: int = RUNS_AT_ONCE):
+        self.args = (cfg, out, tok, ask_secret, opener, sleep, clock)
+        self.slots, self.jobs, self.lock = slots, {}, threading.Lock()
+        self.q, self.order = queue.PriorityQueue(), itertools.count()
+        self.workers = [threading.Thread(target=self._work, daemon=True) for _ in range(workers)]
+        for t in self.workers:
+            t.start()
+
+    def submit(self, gid: str, entry: dict | None, progress=None, priority: int = 0, key: str = "",
+               load=None) -> concurrent.futures.Future:
+        """`load` (with `key`): the entry is read only when its turn comes - nothing big waits in memory (menu 1)."""
+        key = key or sha(entry)
+        with self.lock:
+            job = self.jobs.get(key)
+            if job is None:
+                job = self.jobs[key] = concurrent.futures.Future()
+                self.q.put((priority, next(self.order), key, gid, entry if load is None else load, progress, job))
+            return job
+
+    def _work(self):
+        cfg, out, tok, ask_secret, opener, sleep, clock = self.args
+        while True:
+            _, _, key, gid, entry, progress, job = self.q.get()
+            if job is None:                             # close()
+                return
+            if not job.set_running_or_notify_cancel():
+                continue
+            try:
+                entry = entry() if callable(entry) else entry
+                if sha(entry) != key:                   # the prepared file changed since it was queued: not converted
+                    raise ValueError("the file changed after it was queued")
+                job.set_result(convert_file(cfg, out, gid, entry, key, tok, ask_secret, opener, sleep, clock,
+                                            progress, self.slots))
+            except BaseException as exc:                # noqa: BLE001 - handed to whoever waits for this file
+                job.set_exception(exc)
+
+    def pending(self) -> int:
+        with self.lock:
+            return sum(1 for j in self.jobs.values() if not j.done())
+
+    def wait_all(self, stop=None) -> None:
+        while self.pending():
+            if stop is not None:
+                stop.check()
+            time.sleep(0.25)
+
+    def close(self) -> None:
+        """Queued files are dropped (a run already accepted is followed to its end by its worker)."""
+        with self.lock:
+            for job in self.jobs.values():
+                job.cancel()
+        for _ in self.workers:
+            self.q.put((float("inf"), next(self.order), None, None, None, None, None))
+
+
+class EarlyConversion:
+    """A (user, 2026-12-04): during a menu 1 that also SENDS, the files of a bundle that is CERTAINLY over the inline
+    limit are converted while Systems 1 + 2 still download (2 at a time: no review runs yet), so the send that follows
+    finds them in the verified cache (E) at once.  Certain = the prepared files of its cases so far (each Document ID
+    once, counted by their prepared size) are already over the limit: a bundle only grows, and its request carries at
+    least those files.  Bundle key = Client Number + Sub Worktype, as bundles are made.  Needs the token FILE (a
+    token renewed here is written back there for the send); a refused token ends the early conversions quietly - the
+    send converts whatever is left.  Nothing big is kept in memory: each file is read when its turn comes."""
+
+    OVERHEAD = 4096                                     # bytes of a prepared file that are not the file itself (at most)
+
+    def __init__(self, cfg, out: Path, paths: P.Paths, converter: Converter, log=None):
+        self.limit, self.out, self.paths, self.converter = float(cfg.mission_control_inline_mb) * MB, out, paths, converter
+        self.size, self.dids, self.big, self.lock, self.log = collections.Counter(), {}, set(), threading.Lock(), log
+        self.queued = 0
+
+    def case_ready(self, iid: str, client: str, sub: str) -> None:
+        """One case's files are prepared: count them for its bundle; convert them all once the bundle is certainly
+        over the limit."""
+        key = (str(client or "").strip(), P.norm_key(sub))
+        m = P.read_json(self.paths.downloads / f"{iid}.json") or {}
+        dids = [r.get("document_id") or f"NOID-{iid}-{n}" for n, r in enumerate(m.get("documents_table") or [], 1)
+                if r.get("saved_file")]
+        with self.lock:
+            known = self.dids.setdefault(key, [])
+            new = [d for d in dids if d not in known]
+            known.extend(new)
+            for d in new:
+                self.size[key] += max(0, file_mb(self.out / PREPARED / B.prepared_name(d)) * MB - self.OVERHEAD)
+            if key not in self.big and self.size[key] <= self.limit:
+                return
+            todo = known if key not in self.big else new
+            if key not in self.big and self.log:
+                self.log("mc-convert", note=f"a bundle is over {self.limit / MB:g} MB already - converting its "
+                                             f"files now, while the downloads go on")
+            self.big.add(key)
+        for d in todo:
+            self.queue(d)
+
+    def queue(self, did: str) -> None:
+        path = self.out / PREPARED / B.prepared_name(did)
+        for n, e in enumerate(P.read_json(path) or []):
+            if not (isinstance(e, dict) and e.get("contentBase64")):
+                continue
+            self.converter.submit("menu 1", None, None, 1, key=sha(e), load=lambda p=path, i=n: as_sent(
+                (P.read_json(p) or [{}])[i]))
+            self.queued += 1
+
+
+def as_sent(e: dict) -> dict:
+    """A prepared entry with exactly the 7 fields a bundle sends (bundles.run_documents)."""
+    return {k: e.get(k) or ("" if k == "contentBase64" else "unknown") for k in B.DOCUMENT_FIELDS}
+
+
+def result_of_job(job: concurrent.futures.Future, stop=None) -> str:
+    """A Future's text, waited for in short steps so Ctrl+C and the UI's stop get through."""
+    while True:
+        try:
+            return job.result(timeout=0.25)
+        except concurrent.futures.TimeoutError:
+            if stop is not None:
+                stop.check()
+
 
 def converted_bundle(cfg, out: Path, bundle: dict, tok: dict, ask_secret, opener, sleep, clock,
-                     progress: Progress | None = None) -> tuple:
+                     progress: Progress | None = None, converter: Converter | None = None) -> tuple:
     """The backup route's bundle -> (the bundle with documents [] and each instruction's documents[].markdown, how many
-    CONVERSION FAILED blocks it has).  Each unique file (SHA-256 of its bytes) is converted ONCE, one at a time; every
-    instruction gets the block with its OWN header lines (the conversion: and CONTENT: lines are kept as they are).
-    A file without a line of its own in the instruction (e-mail attachment, unread Audit Trail) gets one."""
+    CONVERSION FAILED blocks it has).  Each unique file (SHA-256 of its bytes) is converted ONCE - with `converter`
+    two at a time, else one at a time; every instruction gets the block with its OWN header lines (the conversion: and
+    CONTENT: lines are kept as they are).  A file without a line of its own in the instruction (e-mail attachment,
+    unread Audit Trail) gets one."""
     gid, docs, texts, blocks = bundle.get("groupId", ""), bundle.get("documents") or [], {}, {}
+    jobs, stop = {}, S.UiStop()
+    for e in docs:                                      # every file asked for first: the workers start at once
+        key = sha(e)
+        if converter is not None and e.get("contentBase64") and key not in jobs:
+            jobs[key] = converter.submit(gid, e, progress, 0)
     for e in docs:
         key = sha(e)
         if key not in texts:
-            texts[key] = (convert_file(cfg, out, gid, e, key, tok, ask_secret, opener, sleep, clock, progress)
-                          if e.get("contentBase64") else "")
+            if not e.get("contentBase64"):
+                texts[key] = ""
+            elif key in jobs:
+                texts[key] = result_of_job(jobs[key], stop)
+                if progress and progress.find("convert-" + key).get("state") in ("waiting", "running"):
+                    progress.step("convert-" + key, state="done" if texts[key] else "failed", endedAt=P.now(),
+                                  note="converted for another bundle" if texts[key] else
+                                  "could not be converted - the review is told so")
+            else:
+                texts[key] = convert_file(cfg, out, gid, e, key, tok, ask_secret, opener, sleep, clock, progress)
         blocks.setdefault((e.get("instructionId"), e.get("documentId")), []).append(
             for_entry(texts[key], e) if texts[key] else note(e, FAILED_TEXT))
     instructions = []
@@ -1451,57 +1763,172 @@ def converted_bundle(cfg, out: Path, bundle: dict, tok: dict, ask_secret, opener
     return {**bundle, "instructions": instructions, "documents": []}, failed
 
 
+# ---------------------------------------------------------------------------------------------- the converted cache (E)
+# A converted text is reused - in this run or any later one - ONLY when every check below passes; any doubt = the
+# file is converted again (user, 2026-12-04: a wrong reuse would put the review at risk).  Each entry is two files:
+#   <sha256>.md    the text exactly as the conversion flow returned it
+#   <sha256>.json  what it was made from: SHA-256 of the base64, SHA-256 AND SHA-512 of the decoded bytes, their
+#                  length, fileType, file extension, the conversion flow's address (fingerprint), the text's SHA-256
+#                  and length, cache version; plus where it came from (run, Document ID, run ID, time).
+
+def cache_dir(cfg) -> Path:
+    return Path(cfg.runtime_root) / CACHE / CONVERTED
+
+
+def flow_print(cfg) -> str:
+    return hashlib.sha256(str(cfg.mission_control_convert_url or "").strip().encode("utf-8")).hexdigest()
+
+
+def file_facts(entry: dict) -> dict | None:
+    """The facts a cached text must match: None when the base64 cannot be decoded (never cached, never reused)."""
+    b64 = entry.get("contentBase64") or ""
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    if not raw:
+        return None
+    return {"sha256": sha(entry), "rawSha256": hashlib.sha256(raw).hexdigest(),
+            "rawSha512": hashlib.sha512(raw).hexdigest(), "bytes": len(raw),
+            "fileType": str(entry.get("fileType") or "unknown"),
+            "extension": Path(str(entry.get("fileName") or "")).suffix.lower()}
+
+
+def text_problem(text: str) -> str:
+    """Why a converted text is not a complete document block ('' = it is): the format of the 3 Dec live run."""
+    lines = [l for l in (text or "").strip().split("\n")]
+    if not text or not text.strip():
+        return "empty"
+    if "CONVERSION FAILED" in text:
+        return "it says CONVERSION FAILED"
+    if not lines[0].startswith("=== DOCUMENT "):
+        return "no '=== DOCUMENT' first line"
+    if not lines[-1].startswith("=== END DOCUMENT "):
+        return "no '=== END DOCUMENT' last line (cut short?)"
+    if not any(l.startswith("CONTENT:") for l in lines):
+        return "no 'CONTENT:' line"
+    return ""
+
+
+def cache_save(cfg, out: Path, key: str, entry: dict, text: str, run_id: str, facts: dict | None) -> None:
+    """Keeps a good conversion in the run's folder and the shared cache: the text first, its facts last (an entry
+    without its facts file is never used, so a write cut short is harmless).  Never raises."""
+    if facts is None or facts["sha256"] != key or text_problem(text):
+        return
+    meta = {"version": CACHE_VERSION, **facts, "flow": flow_print(cfg),
+            "textSha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "textChars": len(text),
+            "documentId": entry.get("documentId", ""), "run": out.name, "runId": run_id, "convertedAt": P.now()}
+    for folder in (out / CONVERTED, cache_dir(cfg)):
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"{key}.json").unlink(missing_ok=True)
+            tmp = folder / f".{key}.md.tmp-{os.getpid()}-{threading.get_ident()}"
+            tmp.write_text(text, "utf-8")
+            os.replace(tmp, folder / f"{key}.md")
+            P.write_json(folder / f"{key}.json", meta)
+        except OSError:
+            pass
+
+
+def cache_check(cfg, folder: Path, key: str, facts: dict) -> tuple:
+    """-> (text, '') when the entry in `folder` is EXACTLY this file converted by this flow; ('', why) when it is
+    there but any check fails; ('', '') when there is none."""
+    meta = P.read_json(folder / f"{key}.json")
+    if not isinstance(meta, dict):
+        return "", ""
+    expected = {"version": CACHE_VERSION, **facts, "flow": flow_print(cfg)}
+    for k, v in expected.items():
+        if meta.get(k) != v:
+            return "", f"{k} differs"
+    try:
+        text = (folder / f"{key}.md").read_text("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return "", "its text cannot be read"
+    if len(text) != meta.get("textChars") or hashlib.sha256(text.encode("utf-8")).hexdigest() != meta.get("textSha256"):
+        return "", "its text changed after it was saved"
+    why = text_problem(text)
+    return (text, "") if not why else ("", "its text is " + why)
+
+
+def cache_lookup(cfg, out: Path, key: str, entry: dict) -> tuple:
+    """A verified earlier conversion of this exact file -> (text, where: 'this run' / 'run <name>'); else ('', '').
+    Every refused entry is written to conversion_log.csv with its reason."""
+    facts = file_facts(entry)
+    if facts is None or facts["sha256"] != key:
+        return "", ""
+    for folder in (out / CONVERTED, cache_dir(cfg)):
+        text, why = cache_check(cfg, folder, key, facts)
+        if text:
+            meta = P.read_json(folder / f"{key}.json") or {}
+            return text, ("this run" if meta.get("run") == out.name else f"run {meta.get('run', '?')}")
+        if why:
+            append_row(out / CONVERSION_LOG, CONVERSION_COLUMNS,
+                       [entry.get("_gid", ""), entry.get("documentId", ""), key, "", f"cache refused: {why}", "0",
+                        P.now()])
+    return "", ""
+
+
+def pace_of(entry: dict) -> tuple:
+    """F (2026-12-04 VDI logs: each look at a converting 10 MB file downloaded the whole run, 4-24 MB, 5 looks = 87 MB):
+    a file of BIG_FILE_MB or more is first looked at after 2 s per MB (max 20 s), then every POLL s.
+    -> (first wait, every); (0, None) = the usual 1, 2, 3, then every POLL s."""
+    mb = raw_size(entry.get("contentBase64") or "") / MB
+    return (min(FIRST_LOOK_MAX, FIRST_LOOK_PER_MB * mb), POLL) if mb >= BIG_FILE_MB else (0, None)
+
+
 def convert_file(cfg, out: Path, gid: str, entry: dict, key: str, tok: dict, ask_secret, opener, sleep, clock,
-                 progress: Progress | None = None) -> str:
+                 progress: Progress | None = None, slots: Slots | None = None) -> str:
     """One file through the conversion flow (its 7 fields) -> its converted block ('' = it could not be converted).
-    Out of memory -> once more after OOM_WAIT s.  A good text is kept in <run>\\converted\\, so a menu 5 run again
-    never converts it twice.  `progress`: the file's step for the UI (Progress)."""
+    A verified earlier conversion of the very same file is reused (cache_lookup).  Out of memory -> once more after
+    OOM_WAIT s.  A good text is kept (cache_save), so it is never converted twice.  `progress`: the file's step for
+    the UI; `slots`: the run limit shared with the review (each attempt takes one slot while Mission Control works)."""
     step = (lambda **f: progress.step("convert-" + key, **f)) if progress else (lambda **f: None)
-    cached = out / CONVERTED / f"{key}.md"
-    if cached.is_file():
-        step(state="done", note="converted earlier")
-        return cached.read_text("utf-8")
-    marker = cached.with_suffix(".pending.json")
+    did = entry.get("documentId", "")
+    text, where = cache_lookup(cfg, out, key, {**entry, "_gid": gid})
+    if text:
+        append_row(out / CONVERSION_LOG, CONVERSION_COLUMNS,
+                   [gid, did, key, "", f"reused from {where} - verified identical", "0", P.now()])
+        step(state="done", status="Reused", endedAt=P.now(), note=f"converted before ({where}) - checked identical")
+        return text
+    marker = out / CONVERTED / f"{key}.pending.json"
     previous = P.read_json(marker) or {}
     stop = S.UiStop()
-    did = entry.get("documentId", "")
+    first, every = pace_of(entry)
     body = json.dumps({"triggerInput": json.dumps({k: entry.get(k, "") for k in B.DOCUMENT_FIELDS},
                                                   ensure_ascii=False)}, ensure_ascii=False).encode("utf-8")
     for attempt in (1, 2):
-        t0 = clock()
-        run_id = previous.pop("runId", "")
-        step(state="running", status="Sending" if not run_id else "Pending", runId=run_id, startedAt=P.now(),
-             attempt=attempt)
-        if not run_id:
-            outcome, _, status, run_id = with_token(cfg, tok, ask_secret, lambda t: send_body(
-                cfg, body, t, opener, sleep, cfg.mission_control_convert_url))
-            if outcome != "sent" or not run_id:
-                append_row(out / CONVERSION_LOG, CONVERSION_COLUMNS, [gid, did, key, run_id, f"not started ({outcome} "
-                                                                      f"{status})", f"{clock() - t0:.0f}", P.now()])
-                print(paint(f"    {did}: could not be sent for conversion ({outcome})", "warn"))
-                step(state="failed", status=outcome, endedAt=P.now(), note="could not be sent for conversion")
-                return ""
-            if stop.path:                          # keep the accepted conversion if this UI job stops waiting
-                P.write_json(marker, {"runId": run_id})
-            step(status="Pending", runId=run_id)
-        run = wait_run(cfg, run_id, tok, ask_secret, opener, sleep, clock, CONVERT_WAIT, did, out,
-                       progress.seen("convert-" + key) if progress else None)
+        with (slots.take("convert") if slots is not None else contextlib.nullcontext()):
+            t0 = clock()
+            run_id = previous.pop("runId", "")
+            step(state="running", status="Sending" if not run_id else "Pending", runId=run_id, startedAt=P.now(),
+                 attempt=attempt)
+            if not run_id:
+                outcome, _, status, run_id = with_token(cfg, tok, ask_secret, lambda t: send_body(
+                    cfg, body, t, opener, sleep, cfg.mission_control_convert_url))
+                if outcome != "sent" or not run_id:
+                    append_row(out / CONVERSION_LOG, CONVERSION_COLUMNS, [gid, did, key, run_id, f"not started "
+                                                                          f"({outcome} {status})", f"{clock() - t0:.0f}",
+                                                                          P.now()])
+                    print(paint(f"    {did}: could not be sent for conversion ({outcome})", "warn"))
+                    step(state="failed", status=outcome, endedAt=P.now(), note="could not be sent for conversion")
+                    return ""
+                if stop.path:                      # keep the accepted conversion if this UI job stops waiting
+                    P.write_json(marker, {"runId": run_id})
+                step(status="Pending", runId=run_id)
+            run = wait_run(cfg, run_id, tok, ask_secret, opener, sleep, clock, CONVERT_WAIT, did, out,
+                           progress.seen("convert-" + key) if progress else None, first, every)
         state = str((run or {}).get("status") or "not finished in time")
         text = str(variable(run, "convertedDocument") or "") if state.lower() == "completed" else ""
         good = bool(text.strip()) and "CONVERSION FAILED" not in text
         append_row(out / CONVERSION_LOG, CONVERSION_COLUMNS,
                    [gid, did, key, run_id, state if good or not text else state + " - CONVERSION FAILED in the text",
                     f"{clock() - t0:.0f}", P.now()])
+        marker.unlink(missing_ok=True)
         if good:
-            cached.parent.mkdir(exist_ok=True)
-            tmp = cached.with_name("." + cached.name + ".tmp")
-            tmp.write_text(text, "utf-8")
-            os.replace(tmp, cached)
-            marker.unlink(missing_ok=True)
+            cache_save(cfg, out, key, entry, text, run_id, file_facts(entry))
             print(f"    {did}: converted ({clock() - t0:.0f} s)")
             step(state="done", status=state, endedAt=P.now(), note="")
             return text
-        marker.unlink(missing_ok=True)
         if attempt == 1 and out_of_memory(run):
             print(paint(f"    {did}: out of memory while converting - tried once more in {OOM_WAIT} s", "warn"))
             step(status="Out of memory", note=f"out of memory - trying once more in {OOM_WAIT} s")
@@ -1568,14 +1995,17 @@ def variable(run, key: str):
 
 
 def wait_run(cfg, run_id: str, tok: dict, ask_secret, opener, sleep, clock, limit: float, label: str,
-             out: Path | None = None, on_look=None):
+             out: Path | None = None, on_look=None, first: float = 0, every: float | None = None):
     """Reads one run every POLL s until it is Completed / Failed / Cancelled -> the run; None after `limit` s.  A look
     that times out or gets an error is UNKNOWN (never 'Running'): shown with its HTTP code or error each time, and
     after UNKNOWN_POLLS in a row -> an 'Unknown' run saying "check Mission Control by hand".  Every look -> out's
     poll_log.csv (what came back, its size, how long it took) and on_look(status) ('' = unknown; Progress.seen).
+    `first` / `every` (F, pace_of): the first look only after `first` s, then one every `every` s.
     Raises KeyRefused when the token is refused and no fresh one given."""
     start, unknown, odd, looks = clock(), 0, set(), 0
     stop = S.UiStop()
+    if first:
+        sleep(first)
     while True:
         stop.check()
         looks, t0 = looks + 1, clock()
@@ -1606,7 +2036,7 @@ def wait_run(cfg, run_id: str, tok: dict, ask_secret, opener, sleep, clock, limi
                 print(f"  {label}: run {run_id} is '{status[:40]}' - still waiting")
         if clock() - start > limit:
             return None
-        sleep(min(POLL, looks))                         # 1, 2, 3, then every POLL s: a quick run is seen quickly
+        sleep(every or min(POLL, looks))                # 1, 2, 3, then every POLL s: a quick run is seen quickly
 
 
 def test_bundle(cfg, path: Path, opener, sleep, ask_secret, clock) -> int:
@@ -1776,8 +2206,8 @@ def check_command(args, opener=urllib.request.urlopen) -> int:
         print("Mission Control: Audit Trail text reading available (pypdf).")
     except ImportError:
         print("Mission Control: pypdf is not installed - each Audit Trail will be sent as a document instead of text.")
-    print(f"Mission Control: menu 5 sends each bundle with its files to the combined flow, one run at a time, and "
-          f"reads each result back before the next. Bundles over {cfg.mission_control_inline_mb:g} MB "
+    print(f"Mission Control: menu 5 sends each bundle with its files to the combined flow, 2 runs at most at once, "
+          f"and reads every result back. Bundles over {cfg.mission_control_inline_mb:g} MB "
           + ("go by the backup route (the conversion flow first)." if cfg.mission_control_convert_url else
              "are sent the same way: no conversion flow is set up for the backup route."))
     if not cfg.mission_control_url:
@@ -1806,7 +2236,7 @@ def main(argv=None) -> int:
     r = sub.add_parser("run", help="the daily pipeline's System 3: prepare the bundles (started by the coordinator)")
     r.add_argument("--pipeline", metavar="RUN_DIR", required=True)
     r.add_argument("--detail", choices=("minimal", "full"))
-    s = sub.add_parser("send", help="send the bundles of a prepared run, one run at a time, and read the results (menu 5)")
+    s = sub.add_parser("send", help="send the bundles of a prepared run, 2 runs at most at once, and read the results (menu 5)")
     s.add_argument("--bundle", metavar="FILE", help="test: send and read ONE ready bundle file (no run records)")
     s.add_argument("--run", metavar="NAME", help="this prepared run (no run question)")
     s.add_argument("--all", action="store_true", help="every unsent bundle, no questions (menu 1 'send too'; tokens "

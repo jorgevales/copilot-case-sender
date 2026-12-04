@@ -441,7 +441,7 @@ export function SendQueue({ mc, nameOf }: { mc: any; nameOf?: (client: string) =
     <div className="card mb-4 px-5 py-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className="text-[14px] font-semibold">Bundle {now >= 0 ? now + 1 : Math.min(finished + 1, list.length)} of {list.length} in this send</span>
-        <span className="text-[12.5px] text-ink-3">{finished} finished · {next.length} waiting · one at a time</span>
+        <span className="text-[12.5px] text-ink-3">{finished} finished · {next.length} waiting · 2 runs at a time</span>
       </div>
       <div className={cx("mt-3 flex h-2.5", list.length > 60 ? "gap-px" : "gap-[3px]")}>
         {list.map((b: any) => {

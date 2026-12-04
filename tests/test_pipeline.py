@@ -973,7 +973,7 @@ def test_one_whole_run_coordinates_the_three_parts_and_reports_every_csv_row(bas
     monkeypatch.setattr(sender, "cdp_http", lambda *a, **k: None)     # no real Edge: the pointer sweep finds none
     monkeypatch.setattr(R, "open_systems_edge", lambda cfg, rt, used="12": "started (fake)")
     monkeypatch.setattr(R, "PART_SCRIPTS", {"part1": fakes["part1"], "part2": fakes["part2"]})
-    monkeypatch.setattr(R, "run_sender", lambda paths, detail, script: subprocess.call(
+    monkeypatch.setattr(R, "run_sender", lambda paths, detail, script, early=False: subprocess.call(
         [sys.executable, "-B", str(script), "run", "--pipeline", str(paths.run)], stdin=subprocess.DEVNULL))
     try:
         code = R.main(["--report", str(csv), "--mode", "full", "--scope", "all"])

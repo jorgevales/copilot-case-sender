@@ -460,7 +460,7 @@ def ask_mission_control(cur: dict) -> None:
     for _, title, what in MC_FLOWS:
         print(f"    {title}: {what}")
     print("\n  The BACKUP ROUTE is for a bundle bigger than the size limit asked below, or one that runs out of\n"
-          "  memory in flow 3: its files go through flow 1 one at a time, then only the text is sent for review.\n")
+          "  memory in flow 3: its files go through flow 1 (2 at a time), then only the text is sent for review.\n")
     for key, title, _ in MC_FLOWS:
         while True:
             cur[key] = ask_text(f"  {title} - trigger address", cur.get(key) or "", True)

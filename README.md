@@ -7,7 +7,7 @@ Three parts work **at the same time**; Mission Control (the company's review wor
 |---|---|---|---|
 | `1_system1_documents/` | **System 1** | Per case: every Received Document + the Audit Trail from System 1 | the ONE System 1 tab of the **systems Edge** (port 9223) |
 | `2_system2_snapshots/` | **System 2** | All account snapshots from System 2, in bulk (usually done before case 1) | signed-in requests with the systems Edge's cookies (no tab) |
-| `3_mission_control/` | **Mission Control** | Packs the run's cases into **bundles** (one customer + one Sub Worktype each), sends each one with its files to the combined flow (which converts them; a big bundle is converted first by the conversion flow), one run at a time, and reads the results back (see its README) | no browser |
+| `3_mission_control/` | **Mission Control** | Packs the run's cases into **bundles** (one customer + one Sub Worktype each), sends each one with its files to the combined flow (which converts them; a big bundle is converted first by the conversion flow), 2 runs at most at once, and reads the results back (see its README) | no browser |
 | `orchestrator/` | Coordinator | The **menu**; asks for the BAM Report and the run choice, starts everything, hands complete cases over, writes the reports | no browser |
 | `shared/core.py` | Core | Settings + setup + check, storage rules and write guard, redaction, the console log, the fast Playwright start on S:, the hand-over feed | — |
 | `shared/pipeline.py` | Contract | The small files the parts use to work together (read its header) | — |
@@ -77,8 +77,8 @@ stay in your local, git-ignored `sender_config.json`.
 - **Full run**: each case's files are prepared the moment it is complete; once System 1 and System 2 have finished
   **every** case, the run's cases are packed into **bundles**. At the start it asks whether to **send them at the end
   of the run too** (tokens from the token file; the refresh is tested before anything is retrieved). Otherwise
-  **menu 5** sends them: it lists them biggest first, you choose which, then they go ONE run at a time - each sent
-  with its files and its result read back (up to 45 minutes) before the next (coloured: red = fail, yellow = review,
+  **menu 5** sends them: it lists them biggest first, you choose which, then they go with at most 2 Mission Control runs at once (a
+  big bundle's files convert while the bundle before it is reviewed) - each result read back (up to 45 minutes) (coloured: red = fail, yellow = review,
   green = pass) into `CASES_ROOT\Mission Control results <run>.xlsx`. See `3_mission_control/README.md`.
 - **Clean everything** (menu 8 or **Clear all** in the app): a fresh start. It lists what will go - in RUNTIME_ROOT the pipeline runs,
   downloads, snapshots, Mission Control bundles / results / logs, the already-done log, logs, reports and tmp; in

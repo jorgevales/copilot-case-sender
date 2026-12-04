@@ -287,7 +287,7 @@ function StepMode({ names, mode, setMode, sendToo, setSendToo, mcReady }: any) {
               <Switch on={sendToo && mcReady} />
               <div>
                 <div className="text-[15px] font-medium">Send to Mission Control when the bundles are ready</div>
-                <div className="text-[13px] text-ink-3">{mcReady ? "Every bundle of this run goes at the end, one run at a time, with the token file's tokens. Off = prepare only (send later from Mission Control)." : "Mission Control has no address yet - add it in setup (Run.cmd setup)."}</div>
+                <div className="text-[13px] text-ink-3">{mcReady ? "Every bundle of this run goes at the end (2 runs at most at once; big bundles start converting during the downloads), with the token file's tokens. Off = prepare only (send later from Mission Control)." : "Mission Control has no address yet - add it in setup (Run.cmd setup)."}</div>
               </div>
             </button>
           </motion.div>

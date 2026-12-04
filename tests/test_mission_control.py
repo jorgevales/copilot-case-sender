@@ -23,6 +23,7 @@ P, MC = TP.P, DU.MC
 B, CP = MC.B, MC.CP
 hexid = TP.hexid
 from shared import document_map as DM                 # noqa: E402
+from shared import pipeline as P                      # noqa: E402
 
 
 def inst(iid, client, sub, docs, status="ready", account=None, workstep="END", related=()):
@@ -436,7 +437,7 @@ def test_the_results_workbook_is_a_clean_aptos_table_with_what_needs_a_person_fi
 
 class FakeMC:
     """The merged workflow: POST -> RUN-n; GET -> that run, with the status `statuses[n]` gives (default Completed).
-    `log` keeps the order of POSTs and finished reads, to prove one run at a time."""
+    `log` keeps the order of POSTs and finished reads, to check how many go at once."""
 
     def __init__(self, statuses=None):
         self.posts, self.log, self.statuses = [], [], statuses or {}
@@ -472,18 +473,27 @@ def bundles_in(base, names):
     return out, [out / MC.BUNDLES / f"{n}.json" for n in names]
 
 
-def test_bundles_go_one_run_at_a_time_and_without_a_conversion_flow_nothing_is_sent_twice(base):
+def most_at_once(log):
+    """The most Mission Control runs going at the same time in a FakeMC log."""
+    going = most = 0
+    for what, _ in log:
+        going += 1 if what == "POST" else -1
+        most = max(most, going)
+    return most
+
+
+def test_bundles_go_two_runs_at_most_and_without_a_conversion_flow_nothing_is_sent_twice(base):
     out, files = bundles_in(base, ["G1", "G2", "G3"])
     mc = FakeMC({"RUN-1": ("Failed", "System.OutOfMemoryException: page images"), "RUN-2": ("Failed", "agent crashed")})
     slept, pending = [], {}
     stopped = MC.send_bundles(DU.mc_cfg(runtime_root=str(base)), out, files, {"v": "T"}, 5, None, mc, slept.append,
                               lambda: 0, pending)
     assert stopped == "" and pending == {} and MC.OOM_WAIT not in slept
-    assert [p["groupId"] for p in mc.posts] == ["G1", "G2", "G3"]          # the same body is never sent twice
-    assert mc.log == [x for n in range(1, 4) for x in (("POST", f"RUN-{n}"), ("DONE", f"RUN-{n}"))]   # never 2 at once
-    assert mc.posts[0]["documents"] == BUNDLE["documents"]                 # inline: the files go in the run itself
+    assert sorted(p["groupId"] for p in mc.posts) == ["G1", "G2", "G3"]    # the same body is never sent twice
+    assert len(mc.log) == 6 and most_at_once(mc.log) <= MC.RUNS_AT_ONCE    # 2 reviews at once at most (user 2026-12-04)
+    assert all(p["documents"] == BUNDLE["documents"] for p in mc.posts)   # inline: the files go in the run itself
     results = MC.load_results(out)
-    assert {g: r["outcome"] for g, r in results.items()} == {"G1": "failed", "G2": "failed", "G3": "reviewed"}
+    assert sorted(r["outcome"] for r in results.values()) == ["failed", "failed", "reviewed"]   # RUN-n: in POST order
     log = list(csv.DictReader(io.StringIO((out / MC.RUN_LOG).read_text("utf-8"))))
     assert [r["route"] for r in log] == ["inline"] * 3 and log[0]["documents"] == "1" and log[0]["filesMB"] == "0.00"
 
@@ -539,7 +549,7 @@ def test_a_big_bundle_goes_by_the_backup_route_each_unique_file_converted_once_w
     cfg = DU.mc_cfg(runtime_root=str(base), mission_control_convert_url=CONVERT)
     assert MC.send_bundles(cfg, out, [out / MC.BUNDLES / "G1.json"], {"v": "T"}, 0.0001, None, mc, slept.append,
                            lambda: 0, {}) == ""
-    assert mc.converted == ["D1_letter.pdf", "D2_form.pdf", "D2_form.pdf"]   # same bytes once; out of memory: once more
+    assert sorted(mc.converted) == ["D1_letter.pdf", "D2_form.pdf", "D2_form.pdf"]   # same bytes once; OOM: once more
     assert slept.count(MC.OOM_WAIT) == 1 and mc.urls[-1] == DU.MC_BASE + "W-9/trigger"   # the text -> flow 3
     sent = mc.posts[-1]
     assert sent["documents"] == []
@@ -556,7 +566,8 @@ def test_a_big_bundle_goes_by_the_backup_route_each_unique_file_converted_once_w
     (row,) = csv.DictReader(io.StringIO((out / MC.RUN_LOG).read_text("utf-8")))
     assert (row["route"], row["documents"], row["uniqueFiles"], row["conversionFailed"], row["fileWarning"]) == \
         ("pre-converted", "4", "3", "1", "yes")
-    assert sorted(f.name for f in (out / MC.CONVERTED).iterdir()) == sorted(MC.sha(d) + ".md" for d in docs[1:3])
+    kept = sorted(f.name for f in (out / MC.CONVERTED).iterdir())
+    assert kept == sorted(MC.sha(d) + x for d in docs[1:3] for x in (".json", ".md"))   # each text + its facts
 
 
 def test_the_ui_sees_every_call_of_a_bundle_from_the_start_one_step_per_file_then_the_review(base):
@@ -582,10 +593,11 @@ def test_the_ui_sees_every_call_of_a_bundle_from_the_start_one_step_per_file_the
                            lambda s: None, lambda: 0, {}) == ""
     first = seen[0]                                 # before the first conversion is even accepted
     assert first["stage"] == "working" and first["route"] == "pre-converted" and first["instructions"] == ["i1", "i2"]
-    assert [(s["kind"], s["name"], s["state"]) for s in first["steps"]] == [
-        ("convert", "D1_letter.pdf", "running"), ("convert", "D2_form.pdf", "waiting"),
-        ("convert", "D3_scan.pdf", "failed"), ("review", "Review", "waiting")]
-    assert first["steps"][0]["status"] == "Sending" and first["steps"][1]["for"] == ["i2"]
+    assert [(s["kind"], s["name"]) for s in first["steps"]] == [
+        ("convert", "D1_letter.pdf"), ("convert", "D2_form.pdf"), ("convert", "D3_scan.pdf"), ("review", "Review")]
+    states = [s["state"] for s in first["steps"]]                # 2 conversions at once: either may be the first POST
+    assert "running" in states[:2] and set(states[:2]) <= {"running", "waiting"} and states[2:] == ["failed", "waiting"]
+    assert "Sending" in [s.get("status") for s in first["steps"][:2]] and first["steps"][1]["for"] == ["i2"]
     assert first["steps"][-1]["for"] == ["i1", "i2"] and first["steps"][-1]["flow"] == "combined"
     assert seen[-1]["steps"][-1]["state"] == "running" and seen[-1]["steps"][1]["state"] == "done"
     end = json.loads(live.read_text("utf-8"))
@@ -610,20 +622,36 @@ def test_a_stopped_send_leaves_its_steps_marked_stopped_never_running(base):
     assert step["state"] == "stopped" and "goes on in Mission Control" in step["note"] and step["runId"] == "RUN-1"
 
 
+class ByBundle(FakeFlows):
+    """FakeFlows whose review runs end as `rule(groupId, text_only)` says (POST order no longer fixes the run IDs:
+    two reviews can go at once)."""
+
+    def __init__(self, rule):
+        super().__init__()
+        self.rule = rule
+
+    def __call__(self, req, timeout):
+        answer = super().__call__(req, timeout)
+        if req.get_method() == "POST" and req.full_url != CONVERT:
+            sent = self.posts[-1]
+            self.statuses[f"RUN-{len(self.posts)}"] = self.rule(sent["groupId"], sent["documents"] == [])
+        return answer
+
+
 def test_an_inline_run_out_of_memory_goes_once_more_by_the_backup_route_and_text_can_go_to_flow_2(base):
     out, files = bundles_in(base, ["G1", "G2"])
-    oom = ("Failed", "System.OutOfMemoryException: page images")
-    mc = FakeFlows({"RUN-1": oom, "RUN-3": oom, "RUN-4": oom})
+    oom, ok = ("Failed", "System.OutOfMemoryException: page images"), ("Completed", "")
+    # G1: inline OOM -> converted -> text to flow 2 -> reviewed.  G2: inline OOM -> converted -> OOM again -> failed
+    mc = ByBundle(lambda gid, text: ok if gid == "G1" and text else oom)
     cfg = DU.mc_cfg(runtime_root=str(base), mission_control_convert_url=CONVERT,
                     mission_control_review_url=REVIEW_ONLY, mission_control_text_review="2")
     assert MC.send_bundles(cfg, out, files, {"v": "T"}, 5, None, mc, lambda s: None, lambda: 0, {}) == ""
-    # G1: inline OOM -> converted -> text to flow 2 -> reviewed.  G2: inline OOM -> converted -> OOM again -> failed
-    assert [u.rsplit("/", 2)[1] for u in mc.urls] == ["W-9", "W-1", "W-2", "W-9", "W-2"]   # G2's file: converted already
-    assert [p["documents"] == [] for p in mc.posts] == [False, True, False, True]
+    assert sorted(u.rsplit("/", 2)[1] for u in mc.urls) == ["W-1", "W-2", "W-2", "W-9", "W-9"]   # the file: once
+    assert sorted((p["groupId"], p["documents"] == []) for p in mc.posts) ==         [("G1", False), ("G1", True), ("G2", False), ("G2", True)]
     assert {g: r["outcome"] for g, r in MC.load_results(out).items()} == {"G1": "reviewed", "G2": "failed"}
     log = list(csv.DictReader(io.StringIO((out / MC.RUN_LOG).read_text("utf-8"))))
-    assert [(r["groupId"], r["route"]) for r in log] == [("G1", "inline"), ("G1", "pre-converted"), ("G2", "inline"),
-                                                         ("G2", "pre-converted")]
+    assert sorted((r["groupId"], r["route"]) for r in log) == [("G1", "inline"), ("G1", "pre-converted"),
+                                                               ("G2", "inline"), ("G2", "pre-converted")]
 
 
 def test_five_looks_in_a_row_without_a_status_mean_check_mission_control_by_hand(base, capsys):
@@ -667,14 +695,16 @@ def test_ui_stop_ends_polling_and_preserves_the_sent_bundle_for_a_later_send(bas
 
     cfg = DU.mc_cfg(runtime_root=str(base))
     why = MC.send_bundles(cfg, out, files, {"v": "T"}, 5, None, look, must_not_wait, lambda: 0, pending)
-    assert "stopped from" in why and pending == {"G1": "RUN-1"}
-    assert [p["groupId"] for p in mc.posts] == ["G1"]
-    assert MC.sent_log(out)["G1"]["runId"] == "RUN-1" and not MC.load_results(out)
+    posted = {p["groupId"] for p in mc.posts}               # G2 may be accepted too: 2 reviews can go at once
+    assert "stopped from" in why and "G1" in posted and set(pending) == posted and not MC.load_results(out)
+    assert all(MC.sent_log(out)[g]["runId"] == pending[g] for g in posted)  # kept, to be read back later
 
     marker.unlink()
     mc.statuses.clear()
-    assert MC.send_bundles(cfg, out, files[1:], {"v": "T"}, 5, None, mc, must_not_wait, lambda: 0, pending) == ""
-    assert mc.log == [("POST", "RUN-1"), ("DONE", "RUN-1"), ("POST", "RUN-2"), ("DONE", "RUN-2")]
+    rest = [f for f in files if f.stem not in pending]
+    assert MC.send_bundles(cfg, out, rest, {"v": "T"}, 5, None, mc, must_not_wait, lambda: 0, pending) == ""
+    assert sorted(p["groupId"] for p in mc.posts) == ["G1", "G2"]          # never sent twice
+    assert pending == {} and sorted(MC.load_results(out)) == ["G1", "G2"]
 
 
 def test_a_conversion_accepted_before_stop_is_collected_without_resending_it(base, monkeypatch):
@@ -823,3 +853,195 @@ def test_a_refused_token_alerts_rereads_the_file_and_refreshes_by_itself(base, m
     assert MC.with_token(DU.mc_cfg(), tok, ask, lambda t: (calls.append(t), (_ for _ in ()).throw(MC.KeyRefused("x"))
                                                           if t == "FRESH" else "ok")[1]) == "ok"
     assert calls == ["FRESH", "TYPED-IN-FILE"]
+
+
+# ---------------------------------------------------------------------------------------------- speed (2026-12-04)
+
+class Slow(FakeFlows):
+    """Every run (conversion or review) answers Running for `looks` looks, then Completed.  Records which runs were
+    going at each moment: (kind, groupId) per run, kind = convert / review."""
+
+    def __init__(self, looks=3):
+        super().__init__()
+        import threading
+        self.lock, self.looks, self.going, self.moments, self.kind = threading.Lock(), looks, {}, [], {}
+
+    def __call__(self, req, timeout):
+        with self.lock:
+            if req.get_method() == "POST":
+                answer = super().__call__(req, timeout)
+                run_id = json.loads(answer.read())["runId"]
+                sent = json.loads(json.loads(req.data)["triggerInput"])
+                self.kind[run_id] = ("convert", sent["fileName"]) if req.full_url == CONVERT else ("review", sent["groupId"])
+                self.going[run_id] = self.looks
+                self.moments.append(sorted(self.kind[r] for r in self.going))
+                return DU.Resp(202, json.dumps({"runId": run_id}).encode())
+            run_id = req.full_url.rsplit("/", 1)[1]
+            self.going[run_id] = self.going.get(run_id, 1) - 1
+            if self.going[run_id] > 0:
+                return DU.Resp(200, json.dumps({"id": run_id, "status": "Running"}).encode())
+            del self.going[run_id]
+            if run_id.startswith("CONV-"):
+                return super().__call__(req, timeout)
+            return DU.Resp(200, json.dumps({**run_with("Completed"), "id": run_id}).encode())
+
+
+def big_bundles(base, names, files=2):
+    out = base / "run"
+    (out / MC.BUNDLES).mkdir(parents=True)
+    for g in names:
+        docs = [{**entry(f"{g}-D{n}", f"{g}-i1", f"{g}-D{n}.pdf"),
+                 "contentBase64": base64.b64encode(f"%PDF {g} {n}".encode()).decode()} for n in range(files)]
+        bundle = {"groupId": g, "documents": docs, "instructions": [{"instructionId": f"{g}-i1", "documents": [
+            {"documentId": d["documentId"]} for d in docs]}]}
+        (out / MC.BUNDLES / f"{g}.json").write_text(json.dumps(bundle), "utf-8")
+    return out, [out / MC.BUNDLES / f"{g}.json" for g in names]
+
+
+def test_never_more_than_two_runs_and_the_next_bundles_files_convert_beside_a_review(base):
+    """User, 2026-12-04: bundle 1's files 2 at a time; then its review + ONE conversion of bundle 2 (then 3 ...);
+    a bundle fully converted is reviewed beside the first (2 reviews); never 3 runs."""
+    import time
+    out, files = big_bundles(base, ["G1", "G2", "G3"], files=3)
+    mc = Slow(looks=4)
+    cfg = DU.mc_cfg(runtime_root=str(base), mission_control_convert_url=CONVERT)
+    assert MC.send_bundles(cfg, out, files, {"v": "T"}, 0.0001, None, mc, lambda s: time.sleep(0.003),
+                           lambda: 0, {}) == ""
+    assert max(len(m) for m in mc.moments) <= 2                             # the queue: 2 runs at most, always
+    reviews = [m for m in mc.moments if ("review", "G1") in m]
+    assert reviews and any(k == "convert" and n.startswith(("G2", "G3")) for m in reviews for k, n in m)   # C
+    g1 = [m for m in mc.moments if any(n.startswith("G1") for _, n in m)]
+    assert ["convert", "convert"] in [[k for k, _ in m] for m in g1]        # bundle 1: 2 conversions at once
+    first_g1_review = next(i for i, m in enumerate(mc.moments) if ("review", "G1") in m)
+    assert all(not n.startswith("G1") or k == "review" for k, n in mc.moments[first_g1_review])   # converted first
+    assert sorted(MC.load_results(out)) == ["G1", "G2", "G3"] and len(mc.converted) == 9   # every file once
+
+
+def test_a_review_waiting_for_a_slot_goes_before_conversions_waiting():
+    import threading
+    import time
+    slots, order = MC.Slots(2), []
+    slots.acquire("convert"), slots.acquire("convert")                     # both slots busy
+    waiters = [threading.Thread(target=lambda k=k: (slots.acquire(k), order.append(k))) for k in ("convert", "review")]
+    waiters[0].start()
+    time.sleep(0.1)
+    waiters[1].start()                                                     # asks AFTER the conversion did
+    time.sleep(0.1)
+    slots.release("convert")
+    time.sleep(0.4)
+    assert order == ["review"]                                             # the review got the free slot
+    slots.release("convert")
+    for t in waiters:
+        t.join(2)
+    assert order == ["review", "convert"] and slots.most == 2
+
+
+def file_entry(text: bytes, name="D1.pdf", kind="application/pdf"):
+    return {**entry("D1", "i1", name), "fileType": kind, "contentBase64": base64.b64encode(text).decode()}
+
+
+def test_a_conversion_is_reused_by_a_later_run_only_when_everything_is_verified_identical(base):
+    cfg = DU.mc_cfg(runtime_root=str(base), mission_control_convert_url=CONVERT)
+    e = file_entry(b"%PDF the same letter")
+    key = MC.sha(e)
+    mc = FakeFlows()
+    for run in ("run-A", "run-B"):
+        (base / run).mkdir()
+    first = MC.convert_file(cfg, base / "run-A", "G1", e, key, {"v": "T"}, None, mc, lambda s: None, lambda: 0)
+    assert first and len(mc.converted) == 1 and (MC.cache_dir(cfg) / f"{key}.json").is_file()
+
+    def again(entry_, cfg_=cfg):                                            # a later run: its own folder, same cache
+        before = len(mc.urls)                                               # every POST = a conversion sent
+        text = MC.convert_file(cfg_, base / "run-B", "G9", entry_, MC.sha(entry_), {"v": "T"}, None, mc,
+                               lambda s: None, lambda: 0)
+        return text, len(mc.urls) - before
+
+    assert again(e) == (first, 0)                                           # reused: nothing sent
+    log = (base / "run-B" / MC.CONVERSION_LOG).read_text("utf-8")
+    assert "reused from run run-A - verified identical" in log
+    for d in (base / "run-B" / MC.CONVERTED, ):                             # this run's copy is not made by a reuse
+        assert not d.exists() or not any(d.iterdir())
+
+    shared = MC.cache_dir(cfg) / f"{key}.md"
+    shared.write_text(shared.read_text("utf-8").replace("ok", "OK"), "utf-8")   # changed after it was saved
+    assert again(e)[1] == 1
+    assert "its text changed after it was saved" in (base / "run-B" / MC.CONVERSION_LOG).read_text("utf-8")
+    other_type = file_entry(b"%PDF the same letter", kind="image/tiff")    # same bytes, said to be another type
+    assert again(other_type)[1] == 1
+    assert "cache refused: fileType differs" in (base / "run-B" / MC.CONVERSION_LOG).read_text("utf-8")
+    other_flow = DU.mc_cfg(runtime_root=str(base), mission_control_convert_url=CONVERT + "?v=2")
+    e2 = file_entry(b"%PDF a second letter")
+    MC.convert_file(cfg, base / "run-A", "G1", e2, MC.sha(e2), {"v": "T"}, None, mc, lambda s: None, lambda: 0)
+    mc.converted.clear()
+    assert again(e2, other_flow)[1] == 1                                    # another conversion flow: converted again
+
+
+def test_a_text_that_is_not_a_whole_document_block_is_used_once_but_never_cached(base):
+    cfg = DU.mc_cfg(runtime_root=str(base), mission_control_convert_url=CONVERT)
+    e = file_entry(b"%PDF odd")
+    (base / "run").mkdir()
+
+    def opener(req, timeout):
+        if req.get_method() == "POST":
+            return DU.Resp(202, b'{"runId": "CONV-1"}')
+        return DU.Resp(200, json.dumps({"id": "CONV-1", "status": "Completed", "variables": [
+            {"key": "convertedDocument", "value": "=== DOCUMENT D1 ===\nsome text without its end"}]}).encode())
+    text = MC.convert_file(cfg, base / "run", "G1", e, MC.sha(e), {"v": "T"}, None, opener, lambda s: None, lambda: 0)
+    assert text.startswith("=== DOCUMENT") and not (MC.cache_dir(cfg) / f"{MC.sha(e)}.json").exists()
+    assert MC.text_problem(text) == "no '=== END DOCUMENT' last line (cut short?)"
+    assert MC.text_problem("x CONVERSION FAILED y") == "it says CONVERSION FAILED" and MC.text_problem("") == "empty"
+
+
+def test_a_big_file_is_first_looked_at_later_and_then_every_four_seconds(base):
+    """F (VDI 2026-12-04: 5 looks at one converting file downloaded 87 MB)."""
+    big = file_entry(b"x" * (3 * MC.MB))
+    assert MC.pace_of(big) == (6.0, MC.POLL) and MC.pace_of(file_entry(b"small")) == (0, None)
+    assert MC.pace_of(file_entry(b"x" * (30 * MC.MB)))[0] == MC.FIRST_LOOK_MAX
+    looks, slept = iter(["Running", "Running", "Completed"]), []
+
+    def opener(req, timeout):
+        if req.get_method() == "POST":
+            return DU.Resp(202, b'{"runId": "CONV-1"}')
+        status = next(looks)
+        block = "=== DOCUMENT D1 ===\nconversion: ok\nCONTENT:\ntext\n=== END DOCUMENT D1 ==="
+        return DU.Resp(200, json.dumps({"id": "CONV-1", "status": status, "variables": [
+            {"key": "convertedDocument", "value": block}]}).encode())
+    cfg = DU.mc_cfg(runtime_root=str(base), mission_control_convert_url=CONVERT)
+    (base / "run").mkdir()
+    assert MC.convert_file(cfg, base / "run", "G1", big, MC.sha(big), {"v": "T"}, None, opener, slept.append, lambda: 0)
+    assert slept == [6.0, MC.POLL, MC.POLL]                                 # not 1, 2, 3 ...
+
+
+def test_menu_1_converts_a_bundle_early_only_once_it_is_certainly_over_the_limit(base):
+    paths = TP.make_paths(base)[0]
+    out = base / "outbox"
+    (out / MC.PREPARED).mkdir(parents=True)
+
+    def case(iid, dids, size):
+        P.write_json(paths.downloads / f"{iid}.json", {"documents_table": [
+            {"document_id": d, "saved_file": f"{d}.pdf"} for d in dids]})
+        for d in dids:
+            e = file_entry(b"y" * size, name=f"{d}.pdf")
+            P.write_json(out / MC.PREPARED / MC.B.prepared_name(d), [{**e, "documentId": d, "instructionId": ""}])
+
+    class Seen:
+        def __init__(self):
+            self.got = []
+
+        def submit(self, gid, entry, progress=None, priority=0, key="", load=None):
+            self.got.append((key, load()))
+    seen = Seen()
+    early = MC.EarlyConversion(DU.mc_cfg(mission_control_inline_mb=1), out, paths, seen)
+    case("a1", ["A1"], 600_000)                                             # client A: 0.8 MB base64 - not yet
+    early.case_ready("a1", "C-A", "Change of Address")
+    case("b1", ["B1"], 100_000)                                             # client B: small
+    early.case_ready("b1", "C-B", "Change of Address")
+    assert seen.got == []
+    case("a2", ["A1", "A2"], 600_000)                                       # A1 again (copied) + A2: now over 1 MB
+    early.case_ready("a2", "C-A", "change of address")
+    assert sorted(e["documentId"] for _, e in seen.got) == ["A1", "A2"]
+    assert all(set(e) == set(MC.B.DOCUMENT_FIELDS) and e["instructionId"] == "unknown" and k == MC.sha(e)
+               for k, e in seen.got)                                        # exactly what a bundle sends
+    case("a3", ["A3"], 10)
+    early.case_ready("a3", "C-A", "Change of Address")                      # later files of a big bundle: at once
+    assert [e["documentId"] for _, e in seen.got][-1] == "A3"

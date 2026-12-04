@@ -64,7 +64,7 @@ export function MissionControl({ names, job, focus }: { names: any; job: any; fo
   return (
     <div className="pb-28">
       <PageHead eyebrow="Mission Control" title="Bundles for review"
-        sub="One customer + one Sub Worktype per bundle, biggest first. Choose which to send: they go one run at a time, and each result is read back before the next."
+        sub="One customer + one Sub Worktype per bundle, biggest first. Choose which to send: up to 2 Mission Control runs go at once (big bundles convert while the one before is reviewed), and every result is read back."
         right={Object.keys(tally).length ? (
           <div className="flex gap-2">{(["pass", "review", "fail"] as Kind[]).filter((k) => tally[k]).map((k) => <Verdict key={k} kind={k}>{tally[k]} {KIND[k].label.toLowerCase()}</Verdict>)}</div>
         ) : null}

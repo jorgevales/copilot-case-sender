@@ -8,7 +8,7 @@ this computer only: `127.0.0.1:8765`) and opens it in the browser. Keep that con
 | Overview | Live diagram of the connected systems + the latest run's documents map (customers Mission Control is working on first) | - |
 | New run | Choose or drop a BAM or BAMInstances `.xlsx` report, then choose what to run, which cases, and whether to rerun completed cases | menu 1-4 |
 | Live run | Flow with counters, case cards (in progress / complete / held + why), activity, console, hold-to-stop | the run's console |
-| Mission Control | A prepared run's bundles biggest first; tick and send (one run at a time); results red / yellow / green with a details sheet | menu 5 |
+| Mission Control | A prepared run's bundles biggest first; tick and send (2 Mission Control runs at most at once); results red / yellow / green with a details sheet | menu 5 |
 | Documents map | One customer's instructions and documents on a timeline, with filters, previews and live Mission Control status. **Open the full map** expands the same timeline to fill the window | `document_map.json` + `plan.json` + the run's Mission Control files |
 | Daily report | Saved Excel workbooks starting with "Mission Control", newest first, with Open in Excel and Download | `CASES_ROOT` |
 | Clear all | Preview generated output and type CLEAN to remove it | menu 8 |

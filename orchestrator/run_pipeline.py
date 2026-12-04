@@ -337,7 +337,7 @@ def run_mission_send() -> int:
 def ask_send_too(cfg, plan: dict, ask=ask_line, ask_secret=None, early=None):
     """Menu 1 with Mission Control (user, 2026-12-01): send the bundles at the end of this same run?  If yes, BOTH tokens
     are asked now, before any retrieval, and the refresh is tested at once (which route renews the token).
-    -> the tokens, or None (prepare only).  The bundles then go one run at a time."""
+    -> the tokens, or None (prepare only).  The bundles then go 2 runs at most at once."""
     if plan.get("mode") != "full" or not cfg.mission_control_url:
         return None
     sys.path.insert(0, str(MISSION_SCRIPT.parent))
@@ -366,10 +366,12 @@ def run_mission_send_all(paths: P.Paths, tok: dict) -> int:
                             "--all"], env=env)
 
 
-def run_sender(paths: P.Paths, detail, script: Path) -> int:
-    """Mission Control's console in THIS window (the sign-in Enter, progress, the bundles).  Ctrl+C belongs to it."""
+def run_sender(paths: P.Paths, detail, script: Path, early: bool = False) -> int:
+    """Mission Control's console in THIS window (the sign-in Enter, progress, the bundles).  Ctrl+C belongs to it.
+    `early`: it converts big bundles' files while the downloads go on (A; it reads the token FILE itself)."""
     cmd = [sys.executable, "-B", "-E", "-s", str(script), "run", "--pipeline", str(paths.run)]
-    proc = subprocess.Popen(cmd + (["--detail", detail] if detail else []))
+    env = {**os.environ, "DAILY_REVIEW_PRECONVERT": "1"} if early else None
+    proc = subprocess.Popen(cmd + (["--detail", detail] if detail else []), env=env)
     while True:
         try:
             return proc.wait()
@@ -485,7 +487,8 @@ def run_mode(cfg, mode: str, args) -> int:
     worker.start()
     who = names["system3"] if "3" in systems else "the run's console"
     print(f"\nStarting {who} ...\n", flush=True)
-    code = run_sender(paths, args.detail, MISSION_SCRIPT)
+    convert_early = bool(tok and tok.get("file") and getattr(cfg, "mission_control_convert_url", ""))   # A: send too + file
+    code = run_sender(paths, args.detail, MISSION_SCRIPT, convert_early)
     if code != 0 or not control.feed_closed():
         control.stop("coordinator", f"{who} ended (code {code})")
     quit_.set()
@@ -560,7 +563,7 @@ def check(cfg) -> None:
 
 # Menu 8 (user, 2026-12-03): a fresh start.  The tool's own output only: never the settings, the token file, the BAM
 # Reports folder, the systems Edge profile or the installed tools.
-CLEAN_RUNTIME = ("pipeline", "mission-control", "already_done_log", "logs", "reports", "tmp")   # in RUNTIME_ROOT
+CLEAN_RUNTIME = ("pipeline", "mission-control", "mission-control-cache", "already_done_log", "logs", "reports", "tmp")   # in RUNTIME_ROOT
 CLEAN_CASES_FILES = (DL.XLSX_NAME[:-len(".xlsx")], "Mission Control results ")    # .xlsx in CASES_ROOT starting so
 
 

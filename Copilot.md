@@ -8,7 +8,7 @@ User is a medium beginner: plain language, minimal jargon. Push each finished ch
 The daily statics review as ONE pipeline of three parts running at the same time: **System 1** (Part 1) downloads
 each case's documents + Audit Trail (UI, one tab, systems Edge on port 9223), **System 2** (Part 2) fetches every
 account's snapshot in bulk (requests with the systems Edge's cookies), **Mission Control** (Part 3) packs the complete
-cases into bundles, sends each (files inside; the combined flow converts them) one run at a time and reads the results back. A coordinator hands each case
+cases into bundles, sends each (files inside; the combined flow converts them) with at most 2 MC runs at once and reads the results back. A coordinator hands each case
 over the moment it is complete.
 
 **2026-12-01 (user): Mission Control is the ONLY reviewer.** The Copilot sender, the Azure reviewer, the case-timing
@@ -32,11 +32,11 @@ them; a stash `azure-reviewer-wip` is parked). The shared core moved from `3_cop
   Worktype (`bundles.py`, allow-list `mission_control_in_scope`, whole bundle held if any instruction not ready, only
   the bundle's own accounts' snapshots). Menu 1 prepares (per case, cached per Document ID) and, if the user says so
   at the start, **sends at the end** (`ask_send_too` -> `send --run <run> --all`). Menu 5 lists a run's unsent bundles
-  biggest first, `pick`, then **one run at a time** (2026-12-03, `send_bundles` / `finish`). 3 flows, addresses
+  biggest first, `pick`, then **at most 2 MC runs at once** (2026-12-04, user: 2 conversions / 1 review + 1 conversion / 2 reviews; `Slots`, reviews first; `send_bundles` follows each review in a daemon thread, the main thread converts the next bundle meanwhile; one bundle in memory). 3 flows, addresses
   only in setup: flow 3 combined `mission_control_url` (main), flow 1 conversion `mission_control_convert_url`, flow 2
   review-only `mission_control_review_url`. Route per bundle: request <= `mission_control_inline_mb` (5) = INLINE,
   files inside, to flow 3; bigger, or inline `OutOfMemoryException` = PRE-CONVERTED (`converted_bundle`: each unique
-  SHA-256 file through flow 1 one at a time, OOM -> once more after 60 s, header lines rewritten per instruction,
+  SHA-256 file through flow 1 (`Converter`, 2 workers), verified cache reused first (E: `cache_lookup`, shared `RUNTIME_ROOT\mission-control-cache\converted`, sha256+sha512+bytes+fileType+ext+flow+text hash+block format), big files looked at later (F: `pace_of`), menu 1 `EarlyConversion` (A, send-too + token file), OOM -> once more after 60 s, header lines rewritten per instruction,
   `documents: []`, text to flow 3, or flow 2 when `mission_control_text_review` = "2"). Never the same body twice.
   Read until Completed/Failed/Cancelled up to 45 min (`RUN_WAIT`; over = `NOT_FINISHED` label, never resent); 5
   unknown looks in a row = "check Mission Control by hand"; 120 s read timeout; `poll_log.csv` per look. Earlier runs

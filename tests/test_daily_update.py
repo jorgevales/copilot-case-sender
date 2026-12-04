@@ -552,7 +552,7 @@ def whole_run(base, monkeypatch, capsys, mode, cases, extra=None, argv_extra=(),
     monkeypatch.setattr(sender, "cdp_http", lambda *a, **k: None)
     monkeypatch.setattr(R, "open_systems_edge", lambda cfg, rt, used="12": "started (fake)")
     monkeypatch.setattr(R, "PART_SCRIPTS", {"part1": fakes["part1"], "part2": fakes["part2"]})
-    monkeypatch.setattr(R, "run_sender", lambda paths, detail, script: subprocess.call(
+    monkeypatch.setattr(R, "run_sender", lambda paths, detail, script, early=False: subprocess.call(
         [sys.executable, "-B", str(script), "run", "--pipeline", str(paths.run)], stdin=subprocess.DEVNULL))
     def mission_send():                               # its console text into capsys
         done = subprocess.run([sys.executable, "-B", str(R.MISSION_SCRIPT), "send"], stdin=subprocess.DEVNULL,

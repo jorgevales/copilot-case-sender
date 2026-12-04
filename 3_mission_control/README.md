@@ -16,17 +16,37 @@ in the code:
 - **inline**: the whole request is `mission_control_inline_mb` (default 5 MB) or less: the bundle goes as it was
   prepared, its files inside (`documents[].contentBase64`), to flow 3.
 - **pre-converted** (the backup route; needs flow 1): the request is bigger, or an inline run ended `Failed` with
-  `OutOfMemoryException`. Each **unique** file (SHA-256 of its bytes) goes through flow 1, **one at a time** (its 7
-  fields); `convertedDocument` is read from the run. Each instruction gets the text in its own
+  `OutOfMemoryException`. Each **unique** file (SHA-256 of its bytes) goes through flow 1, **2 at a time, or 1
+  beside a review** (its 7 fields); `convertedDocument` is read from the run. Each instruction gets the text in its own
   `instructions[].documents[].markdown`, with **its own header lines** (`=== DOCUMENT`, `instructionId:`,
   `fileName:`, `uploadedAt:`, `mapOriginLabel:`, `=== END DOCUMENT`; `conversion:` and `CONTENT:` untouched). Then
   the text alone (`"documents": []`) goes for review to flow 3 - or flow 2 when setup says
   `mission_control_text_review = 2` (default 3: every case is judged by the same agents). A conversion that ends out
   of memory is sent once more after 60 s; any other failure gets the `CONVERSION FAILED` note under the same header
   lines, and the script adds the file warning to the group's result and log line (the flow cannot see it). Converted
-  text is kept in `<run>\converted\<sha256>.md`, so a menu 5 run again never converts a file twice;
-  `conversion_log.csv` has one line per conversion (IDs and status only).
+  text is kept (see **Converted cache** below), so no run converts the same file twice; `conversion_log.csv` has one
+  line per conversion, reuse or refused cache entry (IDs and status only).
 - Without flow 1 every bundle goes inline, whatever its size (a warning is shown), and nothing is ever sent twice.
+- **Speed** (2026-12-04, from the VDI logs; user's rules): **at most 2 Mission Control runs at once** (2026-12-04): 2 conversions, 1 review + 1 conversion, or 2 reviews (`Slots`,
+  `RUNS_AT_ONCE`). Bundle 1's files convert 2 at a time; its review then goes, and while it runs the NEXT bundle's
+  files convert one at a time (then the one after, ...). A bundle whose files are all converted is reviewed as soon as
+  a slot is free - beside the first review if that is still going. A review waiting for a slot always goes before
+  conversions waiting. This computer holds one bundle at a time (the one converting); a bundle in review is followed
+  by its run ID in its own thread.
+- **Early conversion in menu 1** (A; `EarlyConversion`): when menu 1 also SENDS ("send too") and the tokens come from
+  the token file, a bundle whose prepared files ALONE are already over the size limit (so it is certainly a backup-
+  route bundle) has its files converted while Systems 1 and 2 still download - 2 at a time. Menu 1 waits for them
+  before the send starts, which then finds them in the cache. Prepare-only runs never call Mission Control.
+- **Converted cache** (E; `cache_save` / `cache_lookup`): `<run>\converted\` and the shared
+  `RUNTIME_ROOT\mission-control-cache\converted\` keep, per file, `<sha256>.md` (the text exactly as the flow returned
+  it) and `<sha256>.json` (what it was made from). A text is reused - in this run or any later one - ONLY when ALL of
+  these match: cache version; SHA-256 of the base64; SHA-256 **and** SHA-512 of the decoded bytes and their length;
+  `fileType`; file extension; the conversion flow's address; the text's own SHA-256 and length (not changed since it
+  was saved); and the text is a whole block (`=== DOCUMENT` first, `CONTENT:` inside, `=== END DOCUMENT` last, no
+  `CONVERSION FAILED`). Any doubt = converted again, with the reason in `conversion_log.csv` ("cache refused: ...").
+  A text that is not a whole block is used for that send but never kept. Clean everything (menu 8) empties it.
+- **Slower looks at big conversions** (F): a file of 2 MB or more is first looked at after 2 s per MB (at most 20 s),
+  then every 4 s (each look downloads the whole run: 4-24 MB for one 10 MB file on the VDI).
 - **Live progress for the UI** (2026-12-04, `Progress`): the moment a bundle is opened, `<run>\live\<groupId>.json`
   lists one step per call to Mission Control - each unique file through flow 1 (backup route), then the review run -
   with its state (waiting / running / done / failed / stopped), Mission Control's status (Sending, Pending, Running
@@ -44,7 +64,7 @@ in the code:
 Mission Control at the end of this run too? Enter = yes, n = prepare only". Yes = both tokens are pasted now (shown),
 the **refresh is tested at once** and the route printed — `ROUTE: AUTOMATIC` (the refresh worked; the token renews
 itself) or `ROUTE: MANUAL` (no / refused refresh token: paste a fresh token when asked). Once System 1 + 2 are done
-and the bundles are built, every bundle of the run is sent and its result read, one at a time, with no more questions (`send --run <run> --all`; the tokens go to that process's environment only, never a
+and the bundles are built, every bundle of the run is sent and its result read (2 runs at most at once), with no more questions (`send --run <run> --all`; the tokens go to that process's environment only, never a
 file). A stopped run sends nothing: use menu 5. Menu 5 does the same refresh test the moment the tokens are given.
 
 **Token file** (user, 2026-12-01, no pasting): `mission_control_tokens.txt` beside `Run.cmd` by default
@@ -57,7 +77,8 @@ the file's refresh token when it changed), then a new access token from the file
 or update the file and press Enter). A token once refused is never tried again. No file = the old questions.
 
 **Speed and memory for ~1000 instructions** (user, 2026-12-01). Bundles are built 6 at a time at the end of menu 1.
-Sending is ONE run at a time (2026-12-03: scanned pages take a lot of memory in Mission Control). Menu 5 never opens
+Sending is at most 2 runs at once (2026-12-04; it was ONE until then - scanned pages take a lot of memory in
+Mission Control). Menu 5 never opens
 the big bundle files to list them: their summaries are in `<run>\bundle_index.json` (a bundle missing there is read
 once and added). The CSV logs stay open for the whole menu 5 (one open on S:, flushed per row), the already-done log
 takes a bundle in one write, and the console's event log file stays open. A run is looked at after 1, 2, 3 s, then
@@ -89,7 +110,7 @@ every 4 s. Menu 5 runs inside the menu's own Python (no second start from S:). A
    | `none` | nothing |
 
    You confirm the choice (Enter = yes, `n` = choose again). Only then is the token asked. The chosen bundles go
-   **smallest first**, **one run at a time**. The ones not chosen stay ready for the next menu 5. No BAM Report
+   **smallest first**, **2 runs at most at once** (see Speed above). The ones not chosen stay ready for the next menu 5. No BAM Report
    question.
    - **Each bundle (since 2026-12-03)**: sent by its route (above). Then its run is read (step 3) until it is `Completed`,
      `Failed` or `Cancelled`, **up to 45 minutes** (Mission Control can restart a run from the start, so long waits
