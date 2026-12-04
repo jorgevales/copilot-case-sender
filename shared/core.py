@@ -287,13 +287,6 @@ class PathPolicy:
             raise PathError(f"{label} resolves through a link or junction outside the approved storage")
         return p
 
-    def unc_spelling(self, path):
-        """The same location spelled through the UNC share, or None when no mapping is known."""
-        drive, rest = ntpath.splitdrive(str(path))
-        unc = self.overrides.get(drive.casefold())
-        return (unc + rest) if unc else None
-
-
 def is_reparse(path) -> bool:
     try:
         return bool(getattr(os.lstat(path), "st_file_attributes", 0) & 0x400) or os.path.islink(path)
@@ -430,12 +423,6 @@ def load_config(required: bool = True):
 def save_config(cfg) -> None:
     keep = {k: v for k, v in vars(cfg).items() if k in DEFAULTS or k in REQUIRED}
     write_atomic(config_path(), json.dumps(keep, indent=2))
-
-
-def public_settings(cfg) -> dict:
-    """Every setting, for a report or the console: each secret key replaced by "set" / "not set"."""
-    items = vars(cfg) if not isinstance(cfg, dict) else cfg
-    return {k: (("set" if v else "not set") if k in SECRET_KEYS else v) for k, v in items.items()}
 
 
 def ask_secret(prompt: str, current: str) -> str:
@@ -1527,30 +1514,6 @@ def endpoint_valid(payload, port: int) -> str:
     return ""
 
 
-def port_owned_by_profile(profile: Path, payload) -> bool:
-    """Is the endpoint on our port driven by OUR dedicated profile (not someone else's debug session)?
-
-    Strong proof: Edge's DevToolsActivePort file inside the profile, when it writes one.  Some Edge
-    builds do not, so otherwise we accept that Edge currently holds the profile's `lockfile` (a second
-    process cannot open it).  This is a heuristic: it shows our profile is in use by a running Edge, and
-    the port is the one we asked that Edge to use.
-    """
-    try:
-        lines = (profile / "DevToolsActivePort").read_text().splitlines()
-        return lines[1].strip() == urlparse(payload["webSocketDebuggerUrl"]).path
-    except (IndexError, KeyError):
-        return False
-    except OSError:
-        pass
-    try:
-        open(profile / "lockfile", "rb").close()
-        return False  # openable: no running browser holds this profile
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-
-
 # --------------------------------------------------------------------------------------------
 # 9. PIPELINE FEED (Run.cmd run): cases arrive while Part 1 is still downloading the next ones
 # --------------------------------------------------------------------------------------------
@@ -1806,10 +1769,6 @@ class StdinLines:
     def _end(self):
         self.eof = True
         self.q.put_nowait(None)
-
-    def drain(self):
-        while not self.q.empty() and not self.eof:
-            self.q.get_nowait()
 
     async def line(self):
         """Next typed line; None when there is no terminal input (redirected/closed)."""

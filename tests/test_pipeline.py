@@ -63,14 +63,8 @@ def base():
     shutil.rmtree(b, ignore_errors=True)
 
 
-def write_csv(path, rows, header=("instrcution id", "Client Account Number", "Client Number", "Process Status", "Sub Worktype")):
-    lines = [",".join(header)] + [",".join(r) for r in rows]
-    path.write_text("\n".join(lines) + "\n", "utf-8-sig")
-    return path
-
-
 def plan_row(paths, iid, end_date):
-    """Give a planned case its CSV End Date (as read_case_list would)."""
+    """Give a planned case its End Date (as the BAM Report reader would)."""
     plan = P.read_plan(paths)
     for c in plan["cases"]:
         if c["iid"] == iid:
@@ -97,41 +91,6 @@ def fake_download(paths, iid, account, sub="Change of Address", docs=("b form.pd
 
 def fake_snapshot(paths, account, day=None):
     P.write_json(paths.snapshot(account, day), {"Account Summary": {"metadata": {"requestedAccount": account}}})
-
-
-# ---------------------------------------------------------------------------------------------- the daily CSV
-
-def test_only_ended_rows_are_reviewed_and_every_other_row_is_listed_with_its_reason(base):
-    csv = write_csv(base / "daily.csv", [
-        (hexid(1), "ab 123456", "C1", "Ended", "Change of Address"),
-        (hexid(2), "AB223456", "C2", "Voided", "Change of Address"),
-        (hexid(3), "AB323456", "C3", "", "Change of Address"),
-        ("not-an-id", "AB423456", "C4", "Ended", "X"),
-        (hexid(1), "AB123456", "C1", "Ended", "Change of Address"),
-        (hexid(5), "", "C5", "Ended", "X"),
-        (hexid(6).upper(), "AB623456", "C6", "ENDED", "Bank details"),
-    ])
-    cases, skipped = P.read_case_list(csv)
-    assert [c["iid"] for c in cases] == [hexid(1), hexid(6)]
-    assert cases[0]["account"] == "AB123456" and cases[0]["sub_worktype_csv"] == "Change of Address"
-    reasons = {s["row_number"]: s["reason"] for s in skipped}
-    assert reasons == {3: "Process Status is Voided", 4: "Process Status is blank",
-                       5: "not a valid instruction ID (32 hex characters)",
-                       6: "the same instruction ID is on an earlier row", 7: "no Client Account Number"}
-
-
-def test_a_csv_without_a_needed_column_is_refused_with_the_column_named(base):
-    csv = write_csv(base / "daily.csv", [(hexid(1), "AB1", "Ended")], header=("instruction id", "Client Account Number", "Status"))
-    with pytest.raises(P.CsvError, match="Process Status, Sub Worktype"):
-        P.read_case_list(csv)
-
-
-def test_semicolon_csv_and_the_corrected_column_spelling_are_accepted(base):
-    p = base / "daily.csv"
-    p.write_text("Instruction ID;Client Account Number;Process Status;Sub Worktype\n"
-                 f"{hexid(9)};AB999999;Ended;Change of Address\n", "utf-8")
-    cases, skipped = P.read_case_list(p)
-    assert [c["iid"] for c in cases] == [hexid(9)] and not skipped
 
 
 # ---------------------------------------------------------------------------------------------- control signals
@@ -1041,18 +1000,6 @@ def test_one_whole_run_coordinates_the_three_parts_and_reports_every_csv_row(bas
 
 
 # ---------------------------------------------------------------------------------------------- case timing (End Date)
-
-def test_the_csv_end_date_column_is_read_and_is_optional(base):
-    with_end = write_csv(base / "a.csv", [(hexid(1), "AB100000", "C1", "Ended", "Change of Address", "46308.48958"),
-                                          (hexid(2), "AB200000", "C2", "Ended", "Change of Address", "")],
-                         header=("instruction id", "Client Account Number", "Client Number", "Process Status", "Sub Worktype",
-                                 "End  date"))
-    cases, _ = P.read_case_list(with_end)
-    assert [c["end_date"] for c in cases] == ["46308.48958", ""]
-    without = write_csv(base / "b.csv", [(hexid(1), "AB100000", "C1", "Ended", "Change of Address")])
-    cases, _ = P.read_case_list(without)
-    assert cases[0]["end_date"] == ""
-
 
 # ---------------------------------------------------------------------------------------------- the purple pointer
 

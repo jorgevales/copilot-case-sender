@@ -803,24 +803,6 @@ def file_token(tok: dict, used: str) -> str:
     return found["v"]
 
 
-def fresh_token(cfg, ask=shown_input, tok: dict | None = None, used: str = "") -> str:
-    """After a 401/403 (the token lasts about 5 minutes) and no working refresh token: a new one from the token file,
-    else pasted (or put in the file, then Enter); "" = stop."""
-    if cfg.mission_control_auth != "token":
-        return ""
-    tok = tok or {}
-    token = file_token(tok, used)
-    if token:
-        return token
-    where = f", or update {TOKEN_FILE} and press Enter" if tok.get("file") else ""
-    token = secret(ask, f"Mission Control refused the token (expired?). Paste a fresh one (shown){where}, or Enter "
-                        "to stop: ")
-    if not token:
-        return file_token(tok, used)
-    out("  Token received: " + describe(token))
-    return token
-
-
 def secret(ask, prompt: str) -> str:
     if ask is None or (ask in (getpass.getpass, shown_input) and not keyboard()):   # no keyboard: it would wait
         return ""

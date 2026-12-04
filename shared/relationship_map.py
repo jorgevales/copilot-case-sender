@@ -193,10 +193,3 @@ def write(paths: P.Paths, doc_map: dict, hours: float) -> tuple:
 def read(paths: P.Paths):
     return P.read_json(paths.run / MAP_FILE)
 
-
-def slice_of(rel_map, iid: str) -> dict:
-    """What a case's send carries: its place in the tree and its related instructions."""
-    e = ((rel_map or {}).get("instructions") or {}).get(iid) or {}
-    return {"client_number": e.get("client_number", ""), "sub_worktype": e.get("sub_worktype", ""),
-            "time_cluster": e.get("time_cluster"), "related": e.get("related") or [],
-            "window_hours": (rel_map or {}).get("window_hours")}

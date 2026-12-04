@@ -303,19 +303,6 @@ async def return_to_my_inbox(context, page, events):
         await asyncio.sleep(.05)
     raise TimeoutError(f'My Inbox did not return within 200 seconds after clicking the example organisation logo. Last URL: {last_url}')
 
-async def notes_content_is_open(page):
-    """Notes is open when Notes and Add a note are visible outside the sidebar."""
-    return await page.evaluate(r"""()=>{
-      const clean=v=>(v??'').toString().replace(/\s+/g,' ').trim().toLowerCase();
-      const visible=e=>{const s=getComputedStyle(e),r=e.getBoundingClientRect();return !!(r.width||r.height)&&s.display!=='none'&&s.visibility!=='hidden'};
-      const sidebar=document.querySelector('#aua-hub-sidebar-sections');
-      const nodes=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6,span,div,p,button,a,label')]
-        .filter(e=>visible(e)&&(!sidebar||!sidebar.contains(e)));
-      const hasNotes=nodes.some(e=>clean(e.innerText||e.textContent)==='notes');
-      const hasAddNote=nodes.some(e=>clean(e.innerText||e.textContent)==='add a note');
-      return hasNotes&&hasAddNote;
-    }""")
-
 async def detect_open_section(page):
     # Check Notes first because its content can coexist with all four sidebar labels.
     if await notes_content_is_open(page):return 'Notes'
@@ -525,20 +512,6 @@ async def verified_overview_identity(context,page,instruction_id,events,timeout=
         await asyncio.sleep(.10)
     raise TimeoutError('Overview fields did not verify: '+json.dumps(last,ensure_ascii=False))
 
-async def wait_instruction_ready(context,page,instruction_id,events,timeout=45):
-    end=time.monotonic()+timeout;last={}
-    while time.monotonic()<end:
-        page=await live(context,page)
-        try:
-            text=await page.locator('body').inner_text(timeout=1000)
-            found=[x for x in ('Overview','Documents','Notes','History') if x in text]
-            meta=await identity(page);last={'sections':found,'identity':meta,'url':page.url}
-            if 'Overview' in found and len(found)>=3 and (instruction_id in text or 'Instruction ID' in text) and all(meta.values()):
-                event(events,'instruction-ready',sections=found,url=page.url);return page,meta
-        except Exception as exc:last={'error':f'{type(exc).__name__}: {exc}','url':getattr(page,'url','')}
-        await asyncio.sleep(.10)
-    raise TimeoutError('Instruction Overview did not fully render: '+json.dumps(last,ensure_ascii=False))
-
 async def notes_content_is_open(page):
     """Confirm Notes outside the navigation sidebar with exact content markers."""
     return await page.evaluate(r"""()=>{
@@ -718,21 +691,6 @@ async def mark_document_view(page, item):
       if(!target)return false;
       target.setAttribute('data-s4-document-view','1');return true;
     }""",item)
-
-async def save_document_forensics(page, folder, label, extra=None):
-    """Persist much richer live evidence before a document-resolution failure."""
-    folder.mkdir(parents=True,exist_ok=True)
-    stamp=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-    data=await page.evaluate(r"""() => ({
-      url:location.href,title:document.title,bodyText:document.body?.innerText||'',
-      html:document.documentElement.outerHTML,
-      rows:[...document.querySelectorAll('tr')].map((r,i)=>({i,text:r.innerText,html:r.outerHTML})),
-      elements:[...document.querySelectorAll('button,a,[role=button],span.awIcon,.awInteractiveElement')].map((e,i)=>({i,tag:e.tagName,id:e.id||'',text:e.innerText||e.textContent||'',title:e.title||'',aria:e.getAttribute('aria-label')||'',testId:e.getAttribute('data-appway-test-id')||'',html:e.outerHTML}))
-    })""")
-    data['extra']=extra or {}
-    (folder/f'{safe(label)}_{stamp}.json').write_text(json.dumps(data,indent=2,ensure_ascii=False),encoding='utf-8')
-    (folder/f'{safe(label)}_{stamp}.html').write_text(data['html'],encoding='utf-8')
-    await visual_screenshot(page,path=str(folder/f'{safe(label)}_{stamp}.png'),full_page=True,animations='disabled',caret='hide')
 
 FILE_KINDS=((b'%PDF','pdf','.pdf'),(b'PK\x03\x04','office/zip','.zip'),(b'\x89PNG','png','.png'),(b'\xff\xd8\xff','jpg','.jpg'),
             (b'GIF8','gif','.gif'),(b'II*\x00','tif','.tif'),(b'MM\x00*','tif','.tif'),(b'\xd0\xcf\x11\xe0','office/ole','.doc'),

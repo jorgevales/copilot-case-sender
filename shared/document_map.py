@@ -385,13 +385,6 @@ def read_map(paths: P.Paths):
     return P.read_json(paths.run / MAP_FILE)
 
 
-def related_of(doc_map, iid: str) -> dict:
-    """What a case's send carries from the map: its group and the instructions it shares documents with."""
-    entry = ((doc_map or {}).get("instructions") or {}).get(iid) or {}
-    return {"group": entry.get("group"), "related_instructions": entry.get("related_instructions") or [],
-            "document_ids": entry.get("document_ids") or []}
-
-
 def name_with_id(document_id: str, name: str) -> str:
     """The saved file's name: '<Document ID>_<Document Name>' (only the name when the row has no Document ID)."""
     name = name or "document"

@@ -419,14 +419,6 @@ class VisualCursor:
             options['style']=options.get('style','')+'\n[data-studio-visual-cursor]{visibility:hidden!important}'
         return await page.screenshot(**options)
 
-    async def set_enabled(self, enabled):
-        if self._closed:return
-        enabled=bool(enabled) and (not self._tracing or self.config.visuals_in_traces)
-        if enabled==self.enabled:return
-        self.enabled=enabled
-        if enabled:await self._start()
-        else:await self._stop()
-
     async def _stop(self):
         if self._started:
             self.context.remove_listener('page',self._page_handler);self._started=False

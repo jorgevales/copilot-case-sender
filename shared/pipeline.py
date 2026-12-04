@@ -13,7 +13,7 @@ The parts never call each other.  They only read and write the small files descr
     cases\\<id>.json             Coordinator: the case folder is complete in CASES_ROOT, ready for Part 3 (persistent)
     snapshots\\<YYYY-MM-DD>\\     Part 2: <ACCOUNT>_Complete_Account_Profile.json (reused the same day only if it checks out)
     runs\\<run id>\\
-      plan.json                 Coordinator: the CSV rows of this run, what each one needs and the reviewer (mission_control)
+      plan.json                 Coordinator: the BAM Report rows of this run, what each one needs and the reviewer (mission_control)
       control\\                  go / check / stop / pause / resume / feed-closed / <part>-finished
       status\\                   answers to the sign-in check, Part 2's failed accounts
       events\\<part>.jsonl        progress lines Part 3 shows on the one console
@@ -31,7 +31,6 @@ so Part 3 never sees a half-downloaded case.
 """
 from __future__ import annotations
 
-import csv
 import datetime
 import json
 import os
@@ -144,107 +143,20 @@ def strip_queries(text) -> str:
     return URL_IN_TEXT.sub(lambda m: strip_query(m.group(0)), str(text or ""))
 
 
-# ---------------------------------------------------------------------------------------------- the daily CSV
+# ---------------------------------------------------------------------------------------------- the daily case list
 
 class CsvError(Exception):
-    """The CSV cannot be used at all (message is safe to show)."""
-
-
-def _norm_head(text) -> str:
-    return re.sub(r"[^a-z0-9]", "", str(text or "").casefold())
-
-
-ID_HEADS = ("requestid", "instructionid", "instrcutionid")   # BAM Studio report: "Request Id"; older CSVs: "Instruction Id"
-
-
-def source_head(heads: dict):
-    """The case source column: the first header (in file order) containing 'source' - e.g. 'Case Source'."""
-    return next((h for k, h in heads.items() if "source" in k), None)
+    """The BAM Report cannot be used at all (message is safe to show).  The name is older than the .xlsx input."""
 
 
 def read_report(path) -> tuple[list, list, list]:
     """The daily run's case list: the BAM Report .xlsx (shared/bam_report.py) -> (cases, excluded rows, warnings).
-    Only an .xlsx is accepted here; the CSV reader below stays for the laptop's synthetic tests (azure-test)."""
+    Only an .xlsx is accepted (the old CSV input was removed 2026-12-04)."""
     from shared import bam_report as BAM
     try:
         return BAM.read_bam_report(path, ID_RE, REVIEWED_STATUS, norm_account)
     except BAM.ReportError as exc:
         raise CsvError(str(exc)) from None
-
-
-def read_case_list(path) -> tuple[list, list]:
-    """A case list -> (cases to review, skipped rows): the BAM Report .xlsx, or a CSV (laptop tests only).
-
-    The CSV (the BAM Studio report saved as CSV):
-
-    Columns (header spelling is loose): Request Id (also the older 'Instruction Id' / 'instrcution id' spellings),
-    Client Account Number, Client Number, Process Status, Sub Worktype, (optional) End Date - the case end in UK time,
-    as text or as an Excel serial number (shared/timing.py) - and (optional) the case source: the first header that
-    contains 'source', i.e. where the customer request came in (email, post ...); '' when there is none.  Other
-    columns are ignored.  Only Process Status 'Ended' is reviewed; every other row is returned in `skipped` with the
-    reason, so it can be shown clearly - nothing is dropped silently."""
-    path = Path(path)
-    if path.suffix.lower() == ".xlsx":
-        cases, skipped, _warnings = read_report(path)
-        return cases, skipped
-    if not path.is_file():
-        raise CsvError("the CSV file was not found")
-    text = path.read_text(encoding="utf-8-sig", errors="replace")
-    try:
-        dialect = csv.Sniffer().sniff(text[:65536], delimiters=",;\t|")
-    except csv.Error:
-        dialect = csv.excel
-    with path.open("r", encoding="utf-8-sig", newline="") as fh:
-        reader = csv.DictReader(fh, dialect=dialect)
-        heads = {_norm_head(h): h for h in reader.fieldnames or [] if h}
-        col = {"iid": next((heads[k] for k in ID_HEADS if k in heads), None),
-               "account": heads.get("clientaccountnumber"), "client": heads.get("clientnumber"),
-               "status": heads.get("processstatus"), "sub": heads.get("subworktype"), "end": heads.get("enddate"),
-               "source": source_head(heads)}
-        missing = [name for key, name in (("iid", "Request Id"), ("account", "Client Account Number"),
-                                          ("status", "Process Status"), ("sub", "Sub Worktype")) if not col[key]]
-        if missing:
-            raise CsvError("the CSV has no column for: " + ", ".join(missing))
-        cases, skipped, seen = [], [], set()
-        for n, row in enumerate(reader, 2):
-            get = lambda key: " ".join(str(row.get(col[key]) or "").split()) if col[key] else ""
-            item = {"row_number": n, "iid": get("iid").lower(), "account": norm_account(get("account")),
-                    "client_number": get("client"), "status": get("status"), "sub_worktype_csv": get("sub"),
-                    "end_date": get("end"), "case_source": get("source"),
-                    "row": {" ".join(str(k).split()): " ".join(str(v or "").split()) for k, v in row.items() if k}}
-            if not any(item["row"].values()):
-                continue                                    # an empty line
-            if not ID_RE.match(item["iid"]):
-                skipped.append({**item, "reason": "not a valid instruction ID (32 hex characters)"})
-            elif item["status"].casefold() != REVIEWED_STATUS:
-                skipped.append({**item, "reason": f"Process Status is {item['status'] or 'blank'}"})
-            elif item["iid"] in seen:
-                skipped.append({**item, "reason": "the same instruction ID is on an earlier row"})
-            elif not item["account"]:
-                skipped.append({**item, "reason": "no Client Account Number"})
-            else:
-                seen.add(item["iid"])
-                cases.append(item)
-    return cases, skipped
-
-
-CASE_SOURCE_LABEL = "Case source (where the customer request came in, from the Studio report)"
-
-
-def case_source_line(source) -> str:
-    """The one line of case context both reviewers get: '- Case source (...): Email' ('not stated' when blank)."""
-    return f"- {CASE_SOURCE_LABEL}: {' '.join(str(source or '').split()) or CASE_SOURCE_NOT_STATED}"
-
-
-def with_case_source(message: str, source) -> str:
-    """A case's message with its case source line: right after the case-timing line 'Case age statement' when the
-    base message has one (the line stays inside the case facts), else as the message's first line."""
-    line = case_source_line(source)
-    lines = str(message or "").split("\n")
-    for n, text in enumerate(lines):
-        if "case age statement" in text.casefold():
-            return "\n".join(lines[:n + 1] + [line] + lines[n + 1:])
-    return line + "\n\n" + str(message or "")
 
 
 # ---------------------------------------------------------------------------------------------- folders

@@ -352,8 +352,8 @@ def test_the_map_links_instructions_through_shared_documents_and_groups_them(bas
     assert m["documents_without_id"][0]["file_name"] == "loose.pdf" and inst[ids[2]]["documents_without_id"] == 1
     assert m["summary"] == {"instructions": 6, "documents": 3, "documents_in_several_instructions": 2,
                             "documents_without_id": 1, "groups": 1, "instructions_without_table": 1}
-    assert m["how_to_read"] and DM.related_of(m, ids[3]) == {"group": None, "related_instructions": [],
-                                                             "document_ids": ["D4"]}
+    e = m["instructions"][ids[3]]
+    assert m["how_to_read"] and e.get("group") is None and not e.get("related_instructions")
 
 
 def test_the_coordinator_writes_the_map_before_it_closes_the_feed(base):
@@ -435,7 +435,7 @@ def test_the_relationship_map_groups_one_customer_and_ranks_every_pair():
     assert rel["customers"][2]["client_number"] == RM.UNKNOWN_CUSTOMER
     assert rel["summary"] == {"instructions": 7, "customers": 2, "customers_with_several_instructions": 1,
                               "pairs": {"strong": 1, "likely": 5, "possible": 4}, "without_customer": 1}
-    assert RM.slice_of(rel, i[0])["time_cluster"] == "C1/T1" and rel["how_to_read"] and rel["window_hours"] == 2
+    assert rel["instructions"][i[0]]["time_cluster"] == "C1/T1" and rel["how_to_read"] and rel["window_hours"] == 2
     assert RM.tidy_subject("Fwd: RE:  Hello  World") == "hello world"
     wider = RM.build_relationships(doc_map, 24)["instructions"]        # the window is the setting
     assert next(x for x in wider[i[2]]["related"] if x["instruction_id"] == i[4])["strength"] == "likely"
