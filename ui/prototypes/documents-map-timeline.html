@@ -33,6 +33,9 @@ header{position:sticky;top:0;z-index:5;background:rgba(245,247,250,.86);backdrop
 #cust{padding-right:34px!important}
 #cust{font:inherit;font-size:13.5px;font-weight:600;color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:10px;padding:6px 10px;
   box-shadow:0 1px 2px rgba(15,23,42,.06);width:300px;font-variant-numeric:tabular-nums;transition:border-color .15s,box-shadow .15s}
+#days{font:inherit;font-size:13.5px;font-weight:600;color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:10px;padding:6px 10px;
+  box-shadow:0 1px 2px rgba(15,23,42,.06);cursor:pointer;min-width:190px}
+#days:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(0,81,127,.15)}
 #subs{font:inherit;font-size:13.5px;font-weight:600;color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:10px;padding:6px 10px;
   box-shadow:0 1px 2px rgba(15,23,42,.06);cursor:pointer;min-width:220px}
 #subs:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(0,81,127,.15)}
@@ -168,6 +171,7 @@ footer{color:var(--mute);font-size:12px;text-align:center;padding-bottom:24px}
     </div>
     <span class="miss" id="custMiss" hidden>No customer with that number</span>
     <label class="fl">Sub Worktype <select id="subs" aria-label="Sub Worktype"></select></label>
+    <label class="fl">Date received <select id="days" aria-label="Date received"></select></label>
     <div class="spacer"></div>
     <button class="toggle" id="voided" aria-pressed="false">Hide voided instructions</button>
   </div>
@@ -193,23 +197,25 @@ const GREY = { fg: "#64748b", bg: "#e9eef3" };
 /* ---------- made-up BAM report + documents tables: ~100 instructions, many customers ---------- */
 // voided instructions come from the BAM report only: no documents fetched
 const CUSTOMERS = { "10042": "Margaret Holloway" };
+// date received (BAM report) - the same client can send instructions on different days
+const DAYS = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"];
 const INS = [
-  { id: "58213", cust: "10042", acc: "CB771204", sub: "Change of Address",   t: "09:14" },
-  { id: "58214", cust: "10042", acc: "CO771205", sub: "Change of Address",   t: "09:14" },
-  { id: "58215", cust: "10042", acc: "CA771206", sub: "Change of Address",   t: "09:15" },
-  { id: "58216", cust: "10042", acc: "CA771206", sub: "Change of Address",   t: "09:16", voided: true },
-  { id: "58219", cust: "10042", acc: "PS771210", sub: "Bank Details Update", t: "09:15" },
-  { id: "58222", cust: "10042", acc: "CB771212", sub: "Name Change",         t: "10:02" },
-  { id: "58225", cust: "10042", acc: "PS771215", sub: "Bank Details Update", t: "10:05", voided: true },
-  { id: "58230", cust: "10042", acc: "CO771213", sub: "Bank Details Update", t: "10:40" },
+  { id: "58222", cust: "10042", acc: "CB771212", sub: "Name Change",         day: "2026-12-03", t: "10:02" },
+  { id: "58225", cust: "10042", acc: "PS771215", sub: "Bank Details Update", day: "2026-12-03", t: "10:05", voided: true },
+  { id: "58213", cust: "10042", acc: "CB771204", sub: "Change of Address",   day: "2026-12-04", t: "09:14" },
+  { id: "58214", cust: "10042", acc: "CO771205", sub: "Change of Address",   day: "2026-12-04", t: "09:14" },
+  { id: "58215", cust: "10042", acc: "CA771206", sub: "Change of Address",   day: "2026-12-04", t: "09:15" },
+  { id: "58216", cust: "10042", acc: "CA771206", sub: "Change of Address",   day: "2026-12-04", t: "09:16", voided: true },
+  { id: "58219", cust: "10042", acc: "PS771210", sub: "Bank Details Update", day: "2026-12-04", t: "09:15" },
+  { id: "58230", cust: "10042", acc: "CO771213", sub: "Bank Details Update", day: "2026-12-04", t: "10:40" },
 ];
 const DOCS = [
-  { id: "900311", kind: "email", name: "Updating my details.msg",   type: "Email",                 t: "09:14", by: "customer",  in: ["58213","58214","58215","58219"] },
-  { id: "900312", kind: "pdf",   name: "Utility bill.pdf",          type: "Proof of address",      t: "09:14", by: "customer",  in: ["58213","58214","58215"] },
-  { id: "900315", kind: "none",  name: "Signed instruction.tif",    type: "Instruction form",      t: "09:14", by: "customer",  in: ["58213"] },
-  { id: "900313", kind: "image", name: "Passport.jpg",              type: "Proof of ID",           t: "09:15", by: "customer",  in: ["58213","58219","58222"] },
-  { id: "900316", kind: "none",  name: "Marriage certificate.docx", type: "Supporting document",   t: "10:03", by: "customer",  in: ["58222"] },
-  { id: "900314", kind: "pdf",   name: "Bank statement.pdf",        type: "Proof of bank account", t: "10:41", by: "processor", in: ["58219","58230"] },
+  { id: "900316", kind: "none",  name: "Marriage certificate.docx", type: "Supporting document",   day: "2026-12-03", t: "10:03", by: "customer",  in: ["58222"] },
+  { id: "900311", kind: "email", name: "Updating my details.msg",   type: "Email",                 day: "2026-12-04", t: "09:14", by: "customer",  in: ["58213","58214","58215","58219"] },
+  { id: "900312", kind: "pdf",   name: "Utility bill.pdf",          type: "Proof of address",      day: "2026-12-04", t: "09:14", by: "customer",  in: ["58213","58214","58215"] },
+  { id: "900315", kind: "none",  name: "Signed instruction.tif",    type: "Instruction form",      day: "2026-12-04", t: "09:14", by: "customer",  in: ["58213"] },
+  { id: "900313", kind: "image", name: "Passport.jpg",              type: "Proof of ID",           day: "2026-12-04", t: "09:15", by: "customer",  in: ["58213","58219","58222"] },
+  { id: "900314", kind: "pdf",   name: "Bank statement.pdf",        type: "Proof of bank account", day: "2026-12-04", t: "10:41", by: "processor", in: ["58219","58230"] },
 ];
 (function makeUp() {
   let seed = 20261204, nIns = 58300, nDoc = 900400;
@@ -225,16 +231,16 @@ const DOCS = [
     const accounts = Array.from({ length: 2 + Math.floor(rnd() * 5) }, () => any(["CB", "CO", "CA", "PS"]) + (100000 + Math.floor(rnd() * 900000)));
     const used = [];
     for (let b = 1 + Math.floor(rnd() * 3); b > 0; b--) {
-      let T; do T = 8 * 60 + 30 + Math.floor(rnd() * 48) * 10; while (used.some(u => Math.abs(u - T) < 30)); used.push(T);
+      let T, day; do { day = any(DAYS); T = 8 * 60 + 30 + Math.floor(rnd() * 48) * 10; } while (used.some(u => u.day === day && Math.abs(u.T - T) < 30)); used.push({ day, T });
       const made = [];
       for (let j = 1 + Math.floor(rnd() * 5); j > 0; j--) {
-        const i = { id: String(nIns++), cust: num, acc: any(accounts), sub: any(Object.keys(SUB)), t: at(T + made.length + Math.floor(rnd() * 2)) };
+        const i = { id: String(nIns++), cust: num, acc: any(accounts), sub: any(Object.keys(SUB)), day, t: at(T + made.length + Math.floor(rnd() * 2)) };
         if (rnd() < 0.1) i.voided = true;
         INS.push(i); made.push(i);
       }
       const live = made.filter(i => !i.voided);
       if (!live.length) continue;
-      const doc = (kind, name, type, t, by, list) => DOCS.push({ id: String(nDoc++), kind, name, type, t: at(t), by, in: list.map(i => i.id) });
+      const doc = (kind, name, type, t, by, list) => DOCS.push({ id: String(nDoc++), kind, name, type, day, t: at(t), by, in: list.map(i => i.id) });
       if (live.length > 1 || rnd() < 0.6) doc("email", any(["Updating my details.msg", "Instruction request.msg", "Please action.msg", "Changes to my accounts.msg"]), "Email", T, "customer", live);
       [...new Set(live.map(i => i.sub))].forEach(s => { const [k, n, ty] = SUB[s].doc; doc(k, n, ty, T, "customer", live.filter(i => i.sub === s)); });
       const id = live.filter(i => NEEDS_ID.has(i.sub));
@@ -258,6 +264,12 @@ const icon = k => `<span class="ico" style="color:${TILE[k][0]};background:${TIL
 const TICK = '<span class="tick"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>';
 const mins = s => { const [h, m] = s.split(":").map(Number); return h * 60 + m; };
 const hhmm = m => `${String(m / 60 | 0).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+// one clock for date + time: minutes since the first day
+const stamp = x => (Date.parse(x.day) - Date.parse(DAYS[0])) / 60000 + mins(x.t);
+const dayOf = s => new Date(Date.parse(DAYS[0]) + Math.floor(s / 1440) * 86400000).toISOString().slice(0, 10);
+const dayLabel = day => new Date(day + "T12:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+const dayShort = day => new Date(day + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+const dayLong = day => new Date(day + "T12:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 const byId = id => INS.find(i => i.id === id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -267,14 +279,15 @@ let SHOWN = null;            // instructions focused on (null = all)
 let HIDE_VOIDED = false;
 let CUR = "10042";                // one customer at a time keeps the page fast
 let SUB_ONLY = "";                // "" = all Sub Worktypes
-const passes = i => i.cust === CUR && (!SUB_ONLY || i.sub === SUB_ONLY) && !(HIDE_VOIDED && i.voided);
+let DAY_ONLY = "";                // "" = every date received
+const passes = i => i.cust === CUR && (!SUB_ONLY || i.sub === SUB_ONLY) && (!DAY_ONLY || i.day === DAY_ONLY) && !(HIDE_VOIDED && i.voided);
 const visibleSet = () => new Set(INS.filter(i => passes(i) && (!SHOWN || SHOWN.has(i.id))).map(i => i.id));
 
 function card(i, x, y, w, h = 78) {
   const c = i.voided ? GREY : SUB[i.sub];
   const cls = ["card", i.voided && "voided", SEL.has(i.id) && "sel"].filter(Boolean).join(" ");
   return `<div class="${cls}" data-ins="${i.id}" role="button" tabindex="0" aria-pressed="${SEL.has(i.id)}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px">${TICK}
-    <div class="eye"><span>Instruction ${i.id}</span><span>${i.voided ? '<span class="void">Voided</span> ' : ""}${i.t}</span></div>
+    <div class="eye"><span>Instruction ${i.id}</span><span>${i.voided ? '<span class="void">Voided</span> ' : ""}${dayShort(i.day)} ${i.t}</span></div>
     <div class="title">${esc(CUSTOMERS[i.cust])} · ${i.acc}</div>
     <div class="sub"><span class="pill" style="color:${c.fg};background:${c.bg}">${esc(i.sub)}</span><span>Customer ${i.cust}</span></div>
   </div>`;
@@ -282,7 +295,7 @@ function card(i, x, y, w, h = 78) {
 function docNode(d, x, y, w) {
   return `<button class="doc" data-doc="${d.id}" style="left:${x}px;top:${y}px;width:${w}px" aria-label="Preview ${esc(d.name)}">
     ${icon(d.kind)}<span class="txt"><div class="n">${esc(d.name)}</div>
-    <div class="m">Doc ${d.id} · ${d.t} · in <span class="count">${d.in.length}</span></div></span></button>`;
+    <div class="m">Doc ${d.id} · ${dayShort(d.day)} ${d.t} · in <span class="count">${d.in.length}</span></div></span></button>`;
 }
 // one line shape only: straight runs joined by the same rounded corner
 function metro(sx, sy, rx, ey, ex) {
@@ -298,7 +311,7 @@ function render() {
   if (!shown.length) return { W: 900, H: 120, html: `<div class="lab" style="left:0;top:40px;font-size:14px">Nothing to show</div>` };
   const docs = DOCS.filter(d => d.in.some(id => vis.has(id))).map(d => ({ ...d, held: d.in.filter(id => vis.has(id)) }));
   const L = 170, cw = 236, ch = 76, dw = 236, dh = 46, top = 34, GAP = 84, JOIN = 15;
-  const times = [...shown.map(i => mins(i.t)), ...docs.map(d => mins(d.t))];
+  const times = [...shown.map(i => stamp(i)), ...docs.map(d => stamp(d))];
 
   // time columns, left to right: everything within 15 minutes of a column's first time shares its left edge
   const spans = [], colOf = {};
@@ -312,17 +325,17 @@ function render() {
   let html = "", y = top;
   spans.forEach(([a, b], c) => {
     html += `<div class="grid" style="left:${cols[c] - 10}px;top:${top - 6}px;height:VAR_H"></div>
-      <div class="lab" style="left:${cols[c]}px;top:6px;font-weight:600">${hhmm(a)}${b > a ? " – " + hhmm(b) : ""}</div>`;
+      <div class="lab" style="left:${cols[c]}px;top:6px;font-weight:600"><span style="color:var(--ink)">${dayLabel(dayOf(a))}</span> · ${hhmm(a % 1440)}${b > a ? " – " + hhmm(b % 1440) : ""}</div>`;
   });
-  const keys = [...new Set([...shown].sort((a, b) => mins(a.t) - mins(b.t)).map(i => i.sub))];
+  const keys = [...new Set([...shown].sort((a, b) => stamp(a) - stamp(b)).map(i => i.sub))];
   const pos = {}, rects = [];
   keys.forEach(k => {
     // voided cards always sit on their own line(s) at the bottom of their Sub Worktype
-    const items = shown.filter(i => i.sub === k).sort((a, b) => mins(a.t) - mins(b.t)), used = {}, vused = {};
+    const items = shown.filter(i => i.sub === k).sort((a, b) => stamp(a) - stamp(b)), used = {}, vused = {};
     const live = items.filter(i => !i.voided), dead = items.filter(i => i.voided);
-    live.forEach(i => { const c = colOf[mins(i.t)], lane = used[c] = (used[c] ?? -1) + 1; pos[i.id] = { c, x: cols[c], lane }; });
+    live.forEach(i => { const c = colOf[stamp(i)], lane = used[c] = (used[c] ?? -1) + 1; pos[i.id] = { c, x: cols[c], lane }; });
     const base = live.length ? Math.max(...Object.values(used)) + 1 : 0;
-    dead.forEach(i => { const c = colOf[mins(i.t)], lane = base + (vused[c] = (vused[c] ?? -1) + 1); pos[i.id] = { c, x: cols[c], lane }; });
+    dead.forEach(i => { const c = colOf[stamp(i)], lane = base + (vused[c] = (vused[c] ?? -1) + 1); pos[i.id] = { c, x: cols[c], lane }; });
     items.forEach(i => pos[i.id].y = y + 10 + pos[i.id].lane * (ch + 10));
     const lanes = Math.max(...items.map(i => pos[i.id].lane)) + 1, h = lanes * (ch + 10) + 16, s = SUB[k];
     html += `<div class="band" style="left:0;top:${y}px;width:${W}px"></div>
@@ -339,8 +352,8 @@ function render() {
     y += 22;
     html += `<div class="band" style="left:0;top:${y - 10}px;width:${W}px;border-top-style:dashed"></div>
       <div class="rowlab" style="left:0;top:${y}px;height:${dh}px;width:${L - 14}px"><span class="cap">Documents</span></div>`;
-    [...docs].sort((a, b) => mins(a.t) - mins(b.t)).forEach((d, n) => {
-      const c = colOf[mins(d.t)];
+    [...docs].sort((a, b) => stamp(a) - stamp(b)).forEach((d, n) => {
+      const c = colOf[stamp(d)];
       dpos[d.id] = { c, x: cols[c], y: y + n * (dh + 8) };
       html += docNode(d, cols[c], dpos[d.id].y, dw);
     });
@@ -442,6 +455,7 @@ function goCustomer(num) {
   swap(() => {
     CUR = num; SHOWN = null; SEL.clear(); document.querySelector("main").scrollLeft = 0;
     if (SUB_ONLY && !INS.some(i => i.cust === CUR && i.sub === SUB_ONLY)) SUB_ONLY = "";   // that type isn't in this customer
+    if (DAY_ONLY && !INS.some(i => i.cust === CUR && i.day === DAY_ONLY)) DAY_ONLY = "";   // nothing received that day
   });
 }
 // dropdown + typing in one box: opening shows every customer, typing narrows the list
@@ -508,8 +522,14 @@ function drawFilters() {
     .map(s => [s, mine.filter(i => i.sub === s).length]).filter(([, n]) => n)
     .map(([s, n]) => `<option value="${esc(s)}">${esc(s)} (${n})</option>`).join("");
   subsBox.value = SUB_ONLY;
+  // only the dates this client sent something on
+  daysBox.innerHTML = `<option value="">All dates received (${mine.length})</option>` + [...new Set(mine.map(i => i.day))].sort()
+    .map(d => `<option value="${d}">${dayLong(d)} (${mine.filter(i => i.day === d).length})</option>`).join("");
+  daysBox.value = DAY_ONLY;
 }
 subsBox.addEventListener("change", () => swap(() => { SUB_ONLY = subsBox.value; SHOWN = null; SEL.clear(); }));
+const daysBox = document.getElementById("days");
+daysBox.addEventListener("change", () => swap(() => { DAY_ONLY = daysBox.value; SHOWN = null; SEL.clear(); }));
 function swap(fn) {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) { fn(); draw(); return; }
   stage.classList.add("swap");
@@ -603,7 +623,7 @@ function preview(id) {
   const origin = d.by === "customer" ? "Probably from the customer" : "Probably uploaded by a processor";
   side.innerHTML = `
     <div class="dh">${icon(d.kind)}<div style="min-width:0"><div class="n">${esc(d.name)}</div>
-      <div class="m">${esc(d.type)} · Doc ${d.id} · created ${d.t} · ${origin}</div></div>
+      <div class="m">${esc(d.type)} · Doc ${d.id} · created ${dayShort(d.day)} ${d.t} · ${origin}</div></div>
       <button class="x" aria-label="Close preview" onclick="closePreview()">✕</button></div>
     <div class="found">In ${d.in.length} instruction${d.in.length > 1 ? "s" : ""}: ${d.in.map(i => {
       const x = byId(i), c = SUB[x.sub];
@@ -628,7 +648,7 @@ function body(d) {
       <span>From</span><div>${esc(name)} &lt;${mail}&gt;</div>
       <span>To</span><div>Client Services</div>
       <span>Subject</span><div><b>${esc(d.name.replace(/\.msg$/, ""))}</b></div>
-      <span>Sent</span><div>4 Dec 2026, ${d.t}</div></div>
+      <span>Sent</span><div>${dayLong(d.day)}, ${d.t}</div></div>
     <div class="bd">Hello,<br><br>Please action the following on my accounts:<ul style="margin:8px 0">${held.map(i => `<li>${esc(i.sub)} on ${i.acc}</li>`).join("")}</ul>
       The documents are attached.<br><br>Kind regards,<br>${esc(name)}</div>
     <div class="att">${att.map(a => `<span class="chip">📎 ${esc(a.name)}</span>`).join("")}</div></div>`;
@@ -649,7 +669,7 @@ function body(d) {
   return `<div class="page"><h3>${esc(d.name.replace(/\.\w+$/, ""))}</h3><div style="color:var(--mute)">${esc(d.type)}</div>
       <table><tr><td>Customer</td><td>${esc(name)} · ${held[0].cust}</td></tr>
       ${held.map(i => `<tr><td>${esc(i.sub)}</td><td>${i.acc}</td></tr>`).join("")}
-      <tr><td>Signed</td><td>Yes · 4 Dec 2026</td></tr></table></div>`;
+      <tr><td>Signed</td><td>Yes · ${dayLong(d.day)}</td></tr></table></div>`;
 }
 draw();
 </script>

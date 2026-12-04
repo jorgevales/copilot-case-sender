@@ -36,8 +36,9 @@ into `ui/static`, which is committed - the VDI needs no Node. `ui/web` is Next.j
 
 **Prototype: documents map timeline** (`ui/prototypes/documents-map-timeline.html`, open it in a browser; made-up data,
 ~100 instructions). The agreed next look for the Documents map, built from the detailed BAM report + the documents
-tables after System 1: one client at a time (type or pick the client number; Sub Worktype dropdown; hide voided),
-rows = Sub Worktype, columns = time (within 15 min share a left edge), voided instructions dashed and without
+tables after System 1: one client at a time (type or pick the client number; Sub Worktype dropdown; Date received
+dropdown, as a client can send different types on different days; hide voided), rows = Sub Worktype, columns = date +
+time (within 15 min share a left edge, headed e.g. "Thu 3 Dec · 10:02 – 10:05"), voided instructions dashed and without
 documents. One line out of each instruction; instructions in the same column sharing a document share one line;
 arms branch into each document near the end; every piece of line lights only for the links it really carries.
 Click = focus on one instruction, Ctrl + click = pick several; a document opens its preview in a panel on the right
