@@ -47,8 +47,8 @@ header{position:sticky;top:0;z-index:5;background:rgba(245,247,250,.86);backdrop
 .fchip.off{background:#fff!important;color:#94a3b8!important;border-color:var(--line)}
 .fchip.off .nm{text-decoration:line-through}
 .fchip:disabled{opacity:.35;cursor:default}
-h1{font-size:17px;margin:0;letter-spacing:-.01em}
-h1 small{font-weight:500;color:var(--mute);font-size:14px;margin-left:6px}
+h1{font-size:26px;line-height:1.2;margin:0;letter-spacing:-.02em}
+h1 small{font-weight:500;color:var(--mute);font-size:18px;margin-left:8px;letter-spacing:0}
 .spacer{flex:1}
 .toggle{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 14px;font:inherit;font-weight:600;color:var(--ink);cursor:pointer;
   box-shadow:0 1px 2px rgba(15,23,42,.06);transition:background .15s,border-color .15s}
@@ -73,17 +73,7 @@ svg.wires{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
 .card:active{transform:scale(.985)}
 .card.focus{border:2px solid var(--ink);box-shadow:0 8px 24px rgba(15,23,42,.12)}
 .card .eye{font-size:11px;color:var(--mute);font-variant-numeric:tabular-nums;display:flex;justify-content:space-between;align-items:center;gap:6px}
-.card .title{font-weight:650;font-size:13px;margin:2px 0 6px;letter-spacing:-.005em;display:flex;align-items:center;gap:8px;min-width:0}
-.card .title .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.acc{flex:none;margin-left:auto;background:var(--ink);color:#fff;font-weight:800;font-size:13px;letter-spacing:.03em;border-radius:6px;padding:1px 7px;
-  font-variant-numeric:tabular-nums;font-family:ui-monospace,"Cascadia Mono",Consolas,monospace}
-.card.voided .acc{background:#94a3b8}
-.cn{color:var(--mute);white-space:nowrap}
-.cn b{color:var(--ink);font-size:13px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:.02em}
-.card.voided .cn b{color:#64748b}
-h1 .cnum{display:inline-block;background:var(--ink);color:#fff;border-radius:9px;padding:2px 11px;margin-right:10px;font-size:19px;letter-spacing:.03em;
-  font-variant-numeric:tabular-nums;font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;vertical-align:middle}
-h1 .cnum small{color:#cbd5e1;font-size:11px;font-weight:600;margin:0 6px 0 0;font-family:system-ui,sans-serif;letter-spacing:.04em;text-transform:uppercase}
+.card .title{font-weight:650;font-size:13px;margin:1px 0 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.005em}
 .card .sub{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mute);white-space:nowrap}
 .pill{font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rowpick{align-self:flex-start;font:inherit;font-size:12px;font-weight:700;border:1px solid transparent;cursor:pointer;max-width:100%;
@@ -283,11 +273,10 @@ const visibleSet = () => new Set(INS.filter(i => passes(i) && (!SHOWN || SHOWN.h
 function card(i, x, y, w, h = 78) {
   const c = i.voided ? GREY : SUB[i.sub];
   const cls = ["card", i.voided && "voided", SEL.has(i.id) && "sel"].filter(Boolean).join(" ");
-  // the numbers people look for stand out: account number as a dark tag, client number in bold
   return `<div class="${cls}" data-ins="${i.id}" role="button" tabindex="0" aria-pressed="${SEL.has(i.id)}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px">${TICK}
     <div class="eye"><span>Instruction ${i.id}</span><span>${i.voided ? '<span class="void">Voided</span> ' : ""}${i.t}</span></div>
-    <div class="title"><span class="nm">${esc(CUSTOMERS[i.cust])}</span><span class="acc">${i.acc}</span></div>
-    <div class="sub"><span class="pill" style="color:${c.fg};background:${c.bg}">${esc(i.sub)}</span><span class="cn">Client <b>${i.cust}</b></span></div>
+    <div class="title">${esc(CUSTOMERS[i.cust])} · ${i.acc}</div>
+    <div class="sub"><span class="pill" style="color:${c.fg};background:${c.bg}">${esc(i.sub)}</span><span>Customer ${i.cust}</span></div>
   </div>`;
 }
 function docNode(d, x, y, w) {
@@ -308,7 +297,7 @@ function render() {
   const shown = INS.filter(i => vis.has(i.id));
   if (!shown.length) return { W: 900, H: 120, html: `<div class="lab" style="left:0;top:40px;font-size:14px">Nothing to show</div>` };
   const docs = DOCS.filter(d => d.in.some(id => vis.has(id))).map(d => ({ ...d, held: d.in.filter(id => vis.has(id)) }));
-  const L = 170, cw = 244, ch = 80, dw = 236, dh = 46, top = 34, GAP = 84, JOIN = 15;
+  const L = 170, cw = 236, ch = 76, dw = 236, dh = 46, top = 34, GAP = 84, JOIN = 15;
   const times = [...shown.map(i => mins(i.t)), ...docs.map(d => mins(d.t))];
 
   // time columns, left to right: everything within 15 minutes of a column's first time shares its left edge
@@ -512,8 +501,7 @@ custBtn.addEventListener("click", () => {
 });
 function drawFilters() {
   const mine = INS.filter(i => i.cust === CUR);
-  const accs = new Set(mine.map(i => i.acc)).size;
-  document.getElementById("title").innerHTML = `<span class="cnum"><small>Client</small>${CUR}</span>${esc(CUSTOMERS[CUR])} <small>${mine.length} instructions · ${accs} accounts</small>`;
+  document.getElementById("title").innerHTML = `${esc(CUSTOMERS[CUR])} <small>Customer ${CUR} · ${mine.length} instructions</small>`;
   if (document.activeElement !== custIn) custIn.value = label(CUR);
   // only the Sub Worktypes this customer has
   subsBox.innerHTML = `<option value="">All Sub Worktypes (${mine.length})</option>` + Object.keys(SUB)
