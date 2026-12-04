@@ -34,5 +34,15 @@ into the BAM Reports folder, never over an existing file.
 **Rebuilding the page** (laptop only, needs Node): `bash ui/web/build.sh <folder outside OneDrive>` builds `ui/web`
 into `ui/static`, which is committed - the VDI needs no Node. `ui/web` is Next.js + Tailwind + framer-motion.
 
+**Prototype: documents map timeline** (`ui/prototypes/documents-map-timeline.html`, open it in a browser; made-up data,
+~100 instructions). The agreed next look for the Documents map, built from the detailed BAM report + the documents
+tables after System 1: one client at a time (type or pick the client number; Sub Worktype dropdown; hide voided),
+rows = Sub Worktype, columns = time (within 15 min share a left edge), voided instructions dashed and without
+documents. One line out of each instruction; instructions in the same column sharing a document share one line;
+arms branch into each document near the end; every piece of line lights only for the links it really carries.
+Click = focus on one instruction, Ctrl + click = pick several; a document opens its preview in a panel on the right
+("Unable to preview this document type, please review in System 1" when it cannot be shown). Not wired to real data
+yet - *Proposed*.
+
 *Locally verified* (synthetic data, a stand-in run, `tests/test_ui.py`); *Proposed* until a VDI run: the real
 pipeline's prompts as cards, the stop from the UI, Edge opening the page.
