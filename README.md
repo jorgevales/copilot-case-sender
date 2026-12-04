@@ -80,7 +80,7 @@ stay in your local, git-ignored `sender_config.json`.
   **menu 5** sends them: it lists them biggest first, you choose which, then they go ONE run at a time - each sent
   with its files and its result read back (up to 45 minutes) before the next (coloured: red = fail, yellow = review,
   green = pass) into `CASES_ROOT\Mission Control results <run>.xlsx`. See `3_mission_control/README.md`.
-- **Clean everything** (menu 8): a fresh start. It lists what will go - in RUNTIME_ROOT the pipeline runs,
+- **Clean everything** (menu 8 or **Clear all** in the app): a fresh start. It lists what will go - in RUNTIME_ROOT the pipeline runs,
   downloads, snapshots, Mission Control bundles / results / logs, the already-done log, logs, reports and tmp; in
   CASES_ROOT the case folders the tool made (`<instruction ID> - <account>`), `.work`, `_Document maps`, `Mission
   Control results *.xlsx` and `Already sent log.xlsx` - and deletes them only when you type `CLEAN` (S: has no
@@ -127,7 +127,9 @@ Every run option (except 5) then asks for:
 3. **Cases already done before.** Every download (System 1), snapshot (System 2) and Mission Control send is written
    to the **already-done log** on S: (`RUNTIME_ROOT\already_done_log\`, shown as `CASES_ROOT\Already sent log.xlsx`).
    When the chosen cases include some already done: **Enter = run them all again**, `1` = skip them, `2` = show the
-   list first. Running a case again moves its earlier files to `RUNTIME_ROOT\pipeline\older\<run>\` (never deleted).
+   list first. Running a case again archives its earlier files in `RUNTIME_ROOT\pipeline\older\<run>\` by default.
+   To permanently delete the files this rerun replaces, type `DELETE` when prompted in the menu. In the app,
+   select the deletion option, then type `DELETE` before starting.
    `1` = skip works per **bundle**: a case already sent skips every chosen case of its bundle, so a bundle is never
    split.
 
