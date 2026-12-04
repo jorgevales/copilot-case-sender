@@ -2,6 +2,7 @@
 and the server refuses other host names and POSTs without its header.  Synthetic data only."""
 import json
 import sys
+import threading
 import time
 import types
 import urllib.error
@@ -113,6 +114,109 @@ def test_a_bundle_sent_long_ago_without_a_result_is_not_finished_not_in_review(b
 def test_each_instruction_gets_its_own_colour_from_the_result():
     assert [UI.instruction_kind(s) for s in ("Pass", "", "Correct", "Fail", "INCORRECT", "Review", "Unclear")] == \
         ["pass", "pass", "pass", "fail", "fail", "review", "review"]
+
+
+def timeline_run(base):
+    """A run with a document map (2 instructions sharing an email) and a BAM Report voided row - synthetic."""
+    c = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"))
+    run = UI.runs_root(c) / "20261204-091512-a1b2"
+    run.mkdir(parents=True)
+    a, b, v = "a" * 32, "b" * 32, "c" * 32
+    def inst(acc, sub, folder):
+        return {"client_number": "10042", "client_name": "Test Client", "client_account_number": acc, "sub_worktype": sub,
+                "received_date": "04/12/2026 09:14 AM", "status": "ready", "case_folder": folder, "folder_location": "CASES_ROOT"}
+    doc_map = {"instructions": {a: inst("CB1", "Change of Address", "case-a"), b: inst("CO2", "Name Change", "case-b")},
+               "documents": {
+                   "D1": {"document_name": "Request", "type": "Email", "date_created": "2026-12-04T09:14:00",
+                          "in_instructions": [{"instruction_id": a, "file_name": "D1_Request.msg", "origin": "probable customer document"},
+                                              {"instruction_id": b, "file_name": "D1_Request.msg", "origin": "probable customer document"}]},
+                   "D2": {"document_name": "Bill", "type": "Proof of address", "date_created": "2026-12-04T10:40:00",
+                          "in_instructions": [{"instruction_id": a, "file_name": "D2_Bill.pdf", "origin": "probable processor upload"}]},
+                   "D3": {"document_name": "Unusable path", "in_instructions": [{"instruction_id": a, "file_name": "..\\..\\secret.pdf"}]}},
+               "documents_without_id": [{"instruction_id": b, "document_name": "Unlabelled", "file_name": "note.txt"}]}
+    (run / "document_map.json").write_text(json.dumps(doc_map), "utf-8")
+    plan = {"cases": [], "skipped": [{"iid": v, "status": "Voided", "client_number": "10042", "account": "PS3",
+                                      "sub_worktype_csv": "Change of Address", "received_date": "03/12/2026 10:05 AM"},
+                                     {"iid": "d" * 32, "status": "Open", "client_number": "10042", "account": "PS4"}]}
+    (run / "plan.json").write_text(json.dumps(plan), "utf-8")
+    return c, run, a, b, v
+
+
+def test_the_timeline_has_every_instruction_the_voided_rows_and_who_shares_each_document(base):
+    c, run, a, b, v = timeline_run(base)
+    t = UI.timeline(c, run.name)
+    by = {i["id"]: i for i in t["instructions"]}
+    assert set(by) == {a, b, v}                        # an 'Open' excluded row is not a voided instruction
+    assert by[v]["voided"] and by[v]["day"] == "2026-12-03" and by[v]["t"] == "10:05" and by[v]["acc"] == "PS3"
+    assert by[a]["day"] == "2026-12-04" and by[a]["t"] == "09:14" and t["customers"] == {"10042": "Test Client"}
+    docs = {d["id"]: d for d in t["documents"]}
+    assert docs["D1"]["in"] == [a, b] and docs["D1"]["kind"] == "email"
+    assert docs["D1"]["references"][b] == {"preview": False, "by": "customer"}
+    assert docs["D2"]["kind"] == "pdf" and docs["D2"]["references"][a] == {"preview": True, "by": "processor"}
+    assert docs["unidentified-1"]["unidentified"] and docs["unidentified-1"]["in"] == [b]
+    assert not docs["D3"]["references"][a]["preview"]
+    assert UI.runs(c)[0]["hasTimeline"] and not UI.runs(c)[0]["hasMap"]
+
+
+def test_a_document_file_is_only_ever_read_from_its_case_folder(base):
+    c, run, *_ = timeline_run(base)
+    with pytest.raises(ValueError):
+        UI.doc_file(c, run.name, "D2", "10042")
+    work = base / "cases" / ".work" / "case-a"
+    work.mkdir(parents=True)
+    (work / "D2_Bill.pdf").write_bytes(b"%PDF-1.4")
+    (work / "secret.pdf").write_bytes(b"%PDF secret")
+    assert UI.doc_file(c, run.name, "D2", "10042") == work / "D2_Bill.pdf"
+    for bad in ("D1", "D3", "D9", "../D2"):            # an email (no preview), a path in the map, unknown ids
+        with pytest.raises(ValueError):
+            UI.doc_file(c, run.name, bad, "10042")
+    with pytest.raises(ValueError):
+        UI.doc_file(c, "../" + run.name, "D2", "10042")
+    with pytest.raises(ValueError):
+        UI.doc_file(c, run.name, "D2", "other customer")
+
+
+def test_older_plan_without_a_map_keeps_dates_and_voided_instructions(base):
+    c, run, a, _, v = timeline_run(base)
+    (run / "document_map.json").unlink()
+    plan = UI.P.read_json(run / "plan.json")
+    plan["cases"] = [{"iid": a, "account": "CB1", "created_date": "2026-12-04T09:14:00"}]
+    UI.P.write_json(run / "plan.json", plan)
+    data = UI.timeline(c, run.name)
+    assert not data["hasMap"] and not data["documents"]
+    assert [i["id"] for i in data["instructions"]] == [a, v]
+    assert not data["instructions"][0]["day"]
+
+
+def test_timeline_and_preview_through_the_http_server(base, monkeypatch):
+    c, run, *_ = timeline_run(base)
+    monkeypatch.setattr(UI, "cfg", lambda: c)
+    case = base / "cases" / "case-a"
+    case.mkdir(parents=True)
+    (case / "D2_Bill.pdf").write_bytes(b"%PDF-1.4")
+    with UI.Server(("127.0.0.1", 0), UI.Handler) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            api = f"http://127.0.0.1:{server.server_port}/api/"
+            with urllib.request.urlopen(api + f"timeline?run={run.name}", timeout=5) as response:
+                assert json.load(response)["run"] == run.name
+            uri = api + f"doc?run={run.name}&doc=D2&customer=10042"
+            with urllib.request.urlopen(uri, timeout=5) as response:
+                assert response.read() == b"%PDF-1.4"
+                assert response.headers["Content-Type"] == "application/pdf"
+                assert response.headers["Cache-Control"] == "no-store"
+            request = urllib.request.Request(uri, headers={"Sec-Fetch-Site": "cross-site"})
+            with pytest.raises(urllib.error.HTTPError) as exc:
+                urllib.request.urlopen(request, timeout=5)
+            assert exc.value.code == 403
+            monkeypatch.setattr(UI, "PREVIEW_MAX", 4)
+            with pytest.raises(urllib.error.HTTPError) as exc:
+                urllib.request.urlopen(uri, timeout=5)
+            assert exc.value.code == 404
+        finally:
+            server.shutdown()
+            worker.join()
 
 
 def test_a_second_window_never_shares_the_port_of_the_first():

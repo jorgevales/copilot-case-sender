@@ -17,6 +17,7 @@ import csv
 import datetime
 import json
 import mimetypes
+import ntpath
 import os
 import re
 import socket
@@ -26,7 +27,7 @@ import threading
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from urllib.parse import parse_qs, unquote, urlsplit
 
 HERE = Path(os.path.abspath(__file__)).parent      # never .resolve(): it turns a mapped drive (S:) into its UNC form
@@ -39,6 +40,7 @@ from shared import core as sender                  # noqa: E402
 from shared import pipeline as P                   # noqa: E402
 from shared import run_scope as RS                 # noqa: E402
 from shared import done_log as DL                  # noqa: E402
+from shared import document_map as DM               # noqa: E402
 
 STATIC = HERE / "static"
 RUN_SCRIPT = PROJECT / "orchestrator" / "run_pipeline.py"
@@ -204,7 +206,8 @@ def runs(c, limit=30) -> list:
         plan = P.read_json(d / "plan.json") or {}
         out.append({"name": d.name, "label": run_label(d.name), "mode": plan.get("mode", ""), "bam": plan.get("bam", ""),
                     "scope": plan.get("scope", ""), "cases": len(plan.get("cases") or []),
-                    "hasMap": (d / "relationship_map.json").is_file()})
+                    "hasMap": (d / "relationship_map.json").is_file(),
+                    "hasTimeline": (d / DM.MAP_FILE).is_file()})
     return out
 
 
@@ -443,6 +446,121 @@ def report_path(c, name: str) -> Path:
     return path
 
 
+# ---------------------------------------------------------------------------------------------- the documents timeline
+
+# File types the page can show beside the map; anything else = "please review in System 1" (never HTML or SVG:
+# nothing that can run in the page).
+PREVIEW_TYPES = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                 ".gif": "image/gif", ".bmp": "image/bmp", ".webp": "image/webp", ".txt": "text/plain; charset=utf-8",
+                 ".eml": "text/plain; charset=utf-8"}
+PREVIEW_MAX = 60 * 1024 * 1024
+DOC_KINDS = {".pdf": "pdf", ".png": "image", ".jpg": "image", ".jpeg": "image", ".gif": "image", ".bmp": "image",
+             ".webp": "image", ".tif": "image", ".tiff": "image", ".msg": "email", ".eml": "email", ".txt": "text"}
+ORIGIN_BY = {DM.ORIGIN_CUSTOMER: "customer", DM.ORIGIN_PROCESSOR: "processor"}
+
+
+def day_time(text) -> tuple:
+    """A BAM / System 1 date ('dd/mm/yyyy hh:mm AM/PM' or ISO) -> ('YYYY-MM-DD', 'HH:MM'); ('', '') when unreadable."""
+    t = DM.when(text)
+    return (t.date().isoformat(), t.strftime("%H:%M")) if t else ("", "")
+
+
+def doc_kind(name: str) -> str:
+    return DOC_KINDS.get(Path(str(name or "")).suffix.lower(), "none")
+
+
+def preview_name(value) -> bool:
+    """The map must give a plain file name, just as the downloader recorded it."""
+    return case_path_part(value) and Path(value).suffix.lower() in PREVIEW_TYPES
+
+
+def case_path_part(value) -> bool:
+    return (isinstance(value, str) and bool(value) and value not in (".", "..")
+            and value == value.rstrip(" .") and not any(ch in value for ch in '/\\:\x00')
+            and not (ntpath.isreserved(value) if hasattr(ntpath, "isreserved") else PureWindowsPath(value).is_reserved()))
+
+
+def timeline_documents(m: dict) -> dict:
+    docs = dict(m.get("documents") or {})
+    for index, ref in enumerate(m.get("documents_without_id") or []):
+        key = f"unidentified-{index + 1}"
+        while key in docs:
+            key = "_" + key
+        docs[key] = {**ref, "in_instructions": [ref], "unidentified": True}
+    return docs
+
+
+def timeline(c, name: str) -> dict:
+    """The documents timeline of one run: every instruction (client, account, Sub Worktype, date received), the voided
+    rows of its BAM Report (no documents: only the report knows them) and every document with the instructions that
+    have it - from the run's document_map.json (System 1's documents tables) and plan.json."""
+    paths = P.Paths(c.runtime_root, c.cases_root, runs_root(c) / safe_name(name))
+    m = P.read_json(paths.run / DM.MAP_FILE) or {}
+    plan = P.read_json(paths.plan) or {}
+    if not m and not plan:
+        raise KeyError(name)
+    customers, ins = {}, []
+
+    def client(num, nm):
+        num = str(num or "").strip() or "?"
+        if not customers.get(num):
+            customers[num] = str(nm or "").strip()
+        return num
+    instructions = m.get("instructions") or {i["iid"]: i for i in plan.get("cases") or []}
+    for iid, i in instructions.items():
+        day, t = day_time(i.get("received_date"))
+        ins.append({"id": iid, "cust": client(i.get("client_number"), i.get("client_name")),
+                    "acc": i.get("client_account_number") or i.get("account", ""),
+                    "sub": i.get("sub_worktype") or i.get("sub_worktype_csv") or "No Sub Worktype",
+                    "day": day, "t": t, "status": i.get("status", "")})
+    known = {x["id"] for x in ins}
+    for s in plan.get("skipped") or []:
+        if str(s.get("status", "")).strip().casefold() == "voided" and s.get("iid") and s["iid"] not in known:
+            day, t = day_time(s.get("received_date"))
+            ins.append({"id": s["iid"], "cust": client(s.get("client_number"), s.get("client_name")),
+                        "acc": s.get("account", ""), "sub": s.get("sub_worktype_csv") or "No Sub Worktype",
+                        "day": day, "t": t, "voided": True})
+            known.add(s["iid"])
+    docs = []
+    for did, d in timeline_documents(m).items():
+        refs = [x for x in d.get("in_instructions") or [] if x.get("instruction_id") in known]
+        if not refs:
+            continue
+        file_name = next((x.get("file_name") for x in refs if x.get("file_name")), "")
+        day, t = day_time(d.get("date_created") or d.get("date_created_raw"))
+        docs.append({"id": did, "kind": doc_kind(file_name or d.get("document_name", "")),
+                     "name": d.get("document_name") or file_name or did, "type": d.get("type", ""), "day": day, "t": t,
+                     "unidentified": bool(d.get("unidentified")),
+                     "in": [x["instruction_id"] for x in refs],
+                     "references": {x["instruction_id"]: {"by": ORIGIN_BY.get(x.get("origin"), "unknown"),
+                                    "preview": preview_name(x.get("file_name"))} for x in refs}})
+    return {"run": paths.run.name, "label": run_label(paths.run.name), "customers": customers,
+            "instructions": ins, "documents": docs, "hasMap": bool(m)}
+
+
+def doc_file(c, name: str, did: str, customer: str) -> Path:
+    """One document's saved file, for its preview: found through the run's document map (never a path from the page),
+    in the case folder of an instruction that has it, and only inside CASES_ROOT."""
+    m = P.read_json(runs_root(c) / safe_name(name) / DM.MAP_FILE) or {}
+    root = Path(c.cases_root)
+    real_root = root.resolve()
+    for ref in timeline_documents(m).get(did, {}).get("in_instructions") or []:
+        inst = (m.get("instructions") or {}).get(ref.get("instruction_id")) or {}
+        if (str(inst.get("client_number") or "").strip() or "?") != customer:
+            continue
+        folder, file_name = inst.get("case_folder"), ref.get("file_name")
+        if not case_path_part(folder) or not preview_name(file_name):
+            continue
+        for relative in (Path(folder, file_name), Path(".work", folder, file_name)):
+            path = root / relative
+            try:
+                if path.is_file() and path.resolve(strict=True) == real_root / relative:
+                    return path
+            except (OSError, RuntimeError):
+                continue
+    raise ValueError("no file to show for that document")
+
+
 # ---------------------------------------------------------------------------------------------- the API
 
 def api_get(route: str, q: dict):
@@ -472,6 +590,8 @@ def api_get(route: str, q: dict):
     if route == "map":
         m = P.read_json(runs_root(c) / safe_name(arg("run")) / "relationship_map.json")
         return m or {"customers": [], "instructions": {}, "summary": {}}
+    if route == "timeline":
+        return timeline(c, arg("run"))
     if route == "report":
         paths = P.Paths(c.runtime_root, c.cases_root, runs_root(c) / safe_name(arg("run")))
         plan = P.read_json(paths.plan) or {"cases": [], "skipped": []}
@@ -617,6 +737,31 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
             self.send_header("Content-Disposition", f'attachment; filename="{path.name}"')
             self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            return self.wfile.write(body)
+        if url.path == "/api/doc":                    # a document's file, shown beside the documents map
+            if (self.headers.get("Sec-Fetch-Site") or "same-origin") not in ("same-origin", "none"):
+                return self._send(403, b"forbidden", "text/plain")   # only this window's own page may show it
+            q = parse_qs(url.query)
+            try:
+                path = doc_file(cfg(), (q.get("run") or [""])[0], (q.get("doc") or [""])[0], (q.get("customer") or [""])[0])
+                with path.open("rb") as file:
+                    if os.fstat(file.fileno()).st_size > PREVIEW_MAX:
+                        raise ValueError("too big to show")
+                    body = file.read(PREVIEW_MAX + 1)
+                if len(body) > PREVIEW_MAX:
+                    raise ValueError("too big to show")
+                if path.suffix.lower() == ".pdf" and not body.startswith(b"%PDF-"):
+                    raise ValueError("invalid PDF")
+            except (ValueError, OSError, sender.SenderError):
+                return self._send(404, b"No file to show for that document.", "text/plain")
+            self.send_response(200)
+            self.send_header("Content-Type", PREVIEW_TYPES[path.suffix.lower()])
+            self.send_header("Content-Disposition", "inline")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.end_headers()
             return self.wfile.write(body)
         if url.path.startswith("/api/"):

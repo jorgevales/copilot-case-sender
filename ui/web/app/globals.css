@@ -237,3 +237,131 @@ body {
     box-shadow: 0 0 0 1px rgb(17 26 74 / 0.5);
   }
 }
+.timeline-workspace {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+}
+.timeline-scroll {
+  flex: 1 1 430px;
+  min-width: 0;
+  max-height: 66vh;
+  overflow: auto;
+  @apply border border-line;
+  border-radius: 16px;
+  background: rgb(255 255 255 / .58);
+}
+.timeline-stage { position: relative; }
+.timeline-column {
+  position: absolute;
+  inset-block: 0;
+  margin-left: -9px;
+  padding: 9px 0 0 8px;
+  @apply border-l border-dotted border-line text-ink-2;
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.timeline-row {
+  position: absolute;
+  inset-inline: 0;
+  @apply border-t border-line;
+  padding: 12px 10px 0;
+}
+.timeline-doc-row {
+  border-top-style: dashed;
+  @apply text-ink-2;
+  font-size: 12px;
+  font-weight: 650;
+}
+.timeline-type {
+  display: inline-block;
+  max-width: 142px;
+  overflow: hidden;
+  border-radius: 999px;
+  padding: 3px 8px;
+  background: var(--timeline-type-bg, #e7eff6);
+  color: var(--timeline-type-text, #00517f);
+  font-size: 11px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.timeline-type[data-sub="Change of Address"] { --timeline-type-bg: #ddf3ec; --timeline-type-text: #0f6b5c; }
+.timeline-type[data-sub="Bank Details Update"] { --timeline-type-bg: #ebe6fb; --timeline-type-text: #5b3fb0; }
+.timeline-type[data-sub="Name Change"] { --timeline-type-bg: #fbefd9; --timeline-type-text: #9a5a06; }
+.timeline-type[data-sub="Withdrawal"] { --timeline-type-bg: #e3ecfd; --timeline-type-text: #1d4ed8; }
+.timeline-type[data-sub="Transfer In"] { --timeline-type-bg: #fbe5ef; --timeline-type-text: #a3255f; }
+.timeline-type[data-sub="Power of Attorney"] { --timeline-type-bg: #eef3d6; --timeline-type-text: #5f6b0f; }
+button.timeline-type:hover, button.timeline-type[aria-pressed="true"] { box-shadow: inset 0 0 0 1px currentColor; }
+.timeline-voided .timeline-type { --timeline-type-bg: #e9eef3; --timeline-type-text: #52647b; }
+.timeline-card-type { min-width: 0; flex-shrink: 1; }
+.timeline-state { max-width: 124px; padding-inline: 6px; font-size: 10px; line-height: 1.05; white-space: normal; }
+.timeline-wires { position: absolute; inset: 0; pointer-events: none; }
+.timeline-wires path { fill: none; stroke: #8495aa; stroke-width: 1.6; opacity: .7; }
+.timeline-node {
+  position: absolute;
+  @apply border border-line;
+  border-radius: 12px;
+  background: white;
+  box-shadow: 0 1px 2px rgb(15 23 42 / .08);
+  padding: 7px 10px;
+  text-align: left;
+  font-size: 13px;
+  transition: opacity 140ms, box-shadow 140ms, border-color 140ms;
+}
+.timeline-node:focus-visible, .timeline-type:focus-visible, .timeline-scroll:focus-visible {
+  outline: 2px solid #00517f;
+  outline-offset: -2px;
+}
+.timeline-node:hover { box-shadow: 0 4px 12px rgb(15 23 42 / .12); }
+.timeline-instruction > strong { margin: 4px 0; }
+.timeline-meta { @apply text-ink-3; font-size: 11px; font-variant-numeric: tabular-nums; }
+.timeline-voided { @apply text-ink-2; border-style: dashed; background: #f8fafc; }
+.timeline-doc { display: flex; align-items: center; gap: 9px; }
+.timeline-file-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 8px;
+  background: #e7eff6;
+  color: #00517f;
+}
+.timeline-file-icon[data-kind="pdf"] { background: #fdeceb; color: #b42318; }
+.timeline-file-icon[data-kind="image"] { background: #ddf3ec; color: #0f6b5c; }
+.timeline-dim .timeline-node:not(.timeline-lit):not(.timeline-selected) { opacity: .4; }
+.timeline-dim .timeline-wires path { opacity: .12; }
+.timeline-dim .timeline-wires .timeline-lit { stroke: #00517f; stroke-width: 2.6; opacity: 1; }
+.timeline-node.timeline-lit, .timeline-node.timeline-selected {
+  border-color: #00517f;
+  box-shadow: 0 0 0 2px rgb(0 81 127 / .14);
+}
+.timeline-check {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: #00517f;
+  color: white;
+}
+.timeline-preview {
+  flex: 0 1 370px;
+  min-width: 0;
+  max-height: 66vh;
+  overflow: auto;
+  @apply border border-line;
+  border-radius: 16px;
+  background: white;
+  padding: 14px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .timeline-node { transition: none; }
+}

@@ -9,7 +9,7 @@ this computer only: `127.0.0.1:8765`) and opens it in the browser. Keep that con
 | New run | BAM Report (newest in the folder, a list, or drag and drop) -> what to run -> which cases (the 10 run choices) -> done before -> Start; full run: "send to Mission Control when ready" | menu 1-4 |
 | Live run | Flow with counters, case cards (in progress / complete / held + why), activity, console, hold-to-stop | the run's console |
 | Mission Control | A prepared run's bundles biggest first; tick and send (one run at a time); results red / yellow / green with a details sheet | menu 5 |
-| Documents map | Per customer, one lane per Sub Worktype (= one Mission Control bundle) coloured by its state; instructions linked "Same document" / "Related", with the reasons; instructions that arrived together sit closer | `relationship_map.json` + the run's Mission Control files |
+| Documents map | One customer's instructions and documents on a timeline, with filters, previews and live Mission Control status. **Open the full map** shows the existing relationship explorer | `document_map.json` + `plan.json` + the run's Mission Control files |
 | Daily report | "Needs you" first, then every BAM Report row and why | `daily-report-<run>.csv` |
 
 **How it drives the pipeline.** It starts `orchestrator/run_pipeline.py run --mode ... --report ... --scope ... --again
@@ -34,16 +34,15 @@ into the BAM Reports folder, never over an existing file.
 **Rebuilding the page** (laptop only, needs Node): `bash ui/web/build.sh <folder outside OneDrive>` builds `ui/web`
 into `ui/static`, which is committed - the VDI needs no Node. `ui/web` is Next.js + Tailwind + framer-motion.
 
-**Prototype: documents map timeline** (`ui/prototypes/documents-map-timeline.html`, open it in a browser; made-up data,
-~100 instructions). The agreed next look for the Documents map, built from the detailed BAM report + the documents
-tables after System 1: one client at a time (type or pick the client number; Sub Worktype dropdown; Date received
-dropdown, as a client can send different types on different days; hide voided), rows = Sub Worktype, columns = date +
-time (within 15 min share a left edge, headed e.g. "Thu 3 Dec · 10:02 – 10:05"), voided instructions dashed and without
-documents. One line out of each instruction; instructions in the same column sharing a document share one line;
-arms branch into each document near the end; every piece of line lights only for the links it really carries.
-Click = focus on one instruction, Ctrl + click = pick several; a document opens its preview in a panel on the right
-("Unable to preview this document type, please review in System 1" when it cannot be shown). Not wired to real data
-yet - *Proposed*.
+**Documents timeline.** Choose one customer by name, number or account and filter by Sub Worktype, received date
+or voided status. The timeline places instructions in Sub Worktype rows and groups records within 15 minutes of
+the first time in each column on the same date. Voided BAM rows appear as dashed cards without documents. Lines
+show which instructions share each document. Click an instruction to focus on it, or Ctrl, Command or Shift-click
+to select several and then choose **Focus instructions**.
+
+Click a document to preview the saved PDF, supported image or plain text beside the timeline. The preview lists
+the selected customer's instructions that share the document and its likely origin. For formats such as Outlook
+`.msg`, and for files that are missing or too large, the preview directs you to System 1.
 
 *Locally verified* (synthetic data, a stand-in run, `tests/test_ui.py`); *Proposed* until a VDI run: the real
 pipeline's prompts as cards, the stop from the UI, Edge opening the page.

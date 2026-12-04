@@ -1,11 +1,13 @@
 "use client"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
-import { Maximize2, Network, Search } from "lucide-react"
+import { Maximize2, Network } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { get, runLabel, spring } from "@/lib/api"
 import { Button, Count, Empty, PageHead, RunPicker } from "./ui"
-import { laneState, LINKS, LinkSample, MapExplorer, MapFocus } from "./MapExplorer"
-import { instructionState, LEGEND, LiveDot, MC_LOOK, McIndex, mcIndex, McState, NowCard, StatePill, useMcRun } from "./McProgress"
+import { laneState, LINKS, MapExplorer, MapFocus } from "./MapExplorer"
+import { instructionState, MC_LOOK, McIndex, mcIndex, McState, NowCard, StatePill, useMcRun } from "./McProgress"
+import { DocumentsTimeline } from "./DocumentsTimeline"
+import type { Timeline } from "@/lib/timeline"
 
 const W = 320, ROW = 36, RGAP = 6, TOP = 4, DOTS_X = 200, DOTS_W = 104
 
@@ -139,85 +141,74 @@ export function McStrip({ ix }: { ix: McIndex }) {
   )
 }
 
-export function MapView({ runs, focus }: { runs: any[]; focus: string | null }) {
-  const withMap = runs.filter((r) => r.hasMap)
-  const [run, setRun] = useState<string | null>(null)
-  const [map, setMap] = useState<any>(null)
-  const [q, setQ] = useState("")
-  const [open, setOpen] = useState<MapFocus | null>(null)
-  useEffect(() => {                                      // the run asked for, else the newest - once the list is known
-    if (!run && withMap.length) setRun(focus && withMap.some((r) => r.name === focus) ? focus : withMap[0].name)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [withMap.length, focus])
-  useEffect(() => {
-    let alive = true                                    // a slow answer for an earlier run never replaces this one
-    setMap(null)
-    if (run) get(`map?run=${run}`).then((m) => alive && setMap(m)).catch(() => alive && setMap({ customers: [], instructions: {} }))
-    return () => { alive = false }
-  }, [run])
-  const mcData = useMcRun(run)
-  const ix = useMemo(() => (mcData ? mcIndex(mcData) : null), [mcData])
-
-  const customers = useMemo(() => {
-    const t = q.trim().toLowerCase()
-    return (map?.customers || [])
-      .filter((c: any) => c.instructions > 1)
-      .filter((c: any) => !t || [c.client_number, ...(c.client_names || []), ...(c.client_account_numbers || [])].join(" ").toLowerCase().includes(t))
-      .sort((a: any, b: any) => b.instructions - a.instructions)
-  }, [map, q])
-  const nameOf = (cust: string) => (map?.customers || []).find((c: any) => c.client_number === cust)?.client_names?.[0]
-
-  if (!withMap.length)
-    return (
-      <>
-        <PageHead eyebrow="Documents map" title="How the instructions fit together" />
-        <Empty icon={<Network className="h-6 w-6" />} title="No map yet" text="It appears here after a run has finished its cases." />
-      </>
-    )
-
+export function MapView({ runs, focus, system1 }: { runs: any[]; focus: string | null; system1: string }) {
+  const withMap = runs.filter((r) => r.hasTimeline || r.hasMap)
+  const [chosen, setChosen] = useState<string | null>(null)
+  const current = withMap.find((r) => r.name === (chosen ?? focus)) ?? withMap[0]
+  const run = current?.name ?? null
   return (
     <div>
-      <PageHead eyebrow="Documents map" title="How the instructions fit together"
-        right={<Button onClick={() => setOpen({})} disabled={!map}><Maximize2 className="h-4 w-4" /> Open the full map</Button>} />
-      <RunPicker id="map" runs={withMap.map((r) => ({ name: r.name, label: runLabel(r.name) }))} value={run} onChange={setRun} />
+      <PageHead eyebrow="Documents map" title="Documents timeline" />
+      <RunPicker id="map" runs={withMap.map((r) => ({ name: r.name, label: runLabel(r.name) }))} value={run} onChange={setChosen} />
+      {run ? <RunTimeline key={run} run={run} hasMap={current.hasMap} system1={system1} /> :
+        <Empty icon={<Network className="h-6 w-6" />} title="No map yet" text="It appears here after a run has finished its cases." />}
+    </div>
+  )
+}
 
+function RunTimeline({ run, hasMap, system1 }: { run: string; hasMap: boolean; system1: string }) {
+  const [data, setData] = useState<Timeline | null>(null)
+  const [map, setMap] = useState<any>(null)
+  const [timelineError, setTimelineError] = useState(false)
+  const [mapError, setMapError] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const [open, setOpen] = useState<MapFocus | null>(null)
+  useEffect(() => {
+    let alive = true
+    const query = new URLSearchParams({ run })
+    get<Timeline>("timeline?" + query).then((d) => alive && setData(d)).catch(() => alive && setTimelineError(true))
+    return () => { alive = false }
+  }, [run, attempt])
+  useEffect(() => {
+    if (!open || map) return
+    let alive = true
+    get("map?" + new URLSearchParams({ run })).then((m) => alive && setMap(m)).catch(() => alive && setMapError(true))
+    return () => { alive = false }
+  }, [run, open, map])
+  const mcData = useMcRun(run)
+  const ix = useMemo(() => (mcData ? mcIndex(mcData) : null), [mcData])
+  const openMap = (focus: MapFocus) => { setMapError(false); setOpen(focus) }
+
+  return (
+    <>
       {ix && ix.bundles.length > 0 && (
         <div className="card mb-6 space-y-4 p-5">
           <McStrip ix={ix} />
           <AnimatePresence initial={false}>
             {ix.live.map((b) => (
               <motion.div key={b.gid} initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={spring}>
-                <NowCard b={b} client={nameOf(b.client)} onMap={() => setOpen({ gid: b.gid })} />
+                <NowCard b={b} client={data?.customers[b.client]} onMap={hasMap ? () => openMap({ gid: b.gid }) : undefined} />
               </motion.div>
             ))}
           </AnimatePresence>
         </div>
       )}
 
-      <div className="mb-6 flex flex-wrap items-center gap-x-5 gap-y-2">
-        {Object.entries(LINKS).map(([k, l]) => <span key={k} className="flex items-center gap-2 text-[13px] text-ink-2"><LinkSample s={k} />{l.label}</span>)}
-        <span className="h-4 w-px bg-line" />
-        {LEGEND.map((st) => <span key={st} className="flex items-center gap-1.5 text-[13px] text-ink-2"><LiveDot color={MC_LOOK[st].color} live={st === "reviewing"} />{MC_LOOK[st].label}</span>)}
-        <label className="ml-auto flex h-10 w-72 items-center gap-2 rounded-xl bg-white px-3 shadow-[var(--lift)] focus-within:ring-2 focus-within:ring-sky">
-          <Search className="h-4 w-4 text-ink-3" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setQ("")}
-            placeholder="Find a customer or account" className="w-full bg-transparent text-[14px] outline-none placeholder:text-ink-3" />
-        </label>
-      </div>
-      {!map ? (
-        <div className="grid grid-cols-3 gap-4">{[0, 1, 2].map((i) => <div key={i} className="shimmer h-44 rounded-3xl opacity-40" />)}</div>
-      ) : (
-        <div className="grid grid-cols-3 items-start gap-4">
-          {customers.map((c: any, i: number) => (
-            <CustomerCard key={c.client_number} customer={c} instructions={map.instructions} mc={ix} index={i}
-              onOpen={(f) => setOpen({ customer: c.client_number, ...f })} />
-          ))}
-        </div>
-      )}
-      {map && !customers.length && <p className="text-[14px] text-ink-3">No customer with more than one instruction{q ? " matches" : " in this run"}.</p>}
+      {hasMap && <div className="mb-3 flex items-center justify-end gap-3">
+        {mapError && <p role="status" className="text-sm text-fail">Could not load the full map.</p>}
+        <Button onClick={() => openMap({})} disabled={!!open && !map && !mapError}>
+          <Maximize2 className="h-4 w-4" /> {open && !map && !mapError ? "Opening map…" : "Open the full map"}
+        </Button>
+      </div>}
+      {data ? <DocumentsTimeline data={data} mc={ix} system1={system1} /> :
+        timelineError ? <div className="flex items-center gap-3">
+          <p role="status" className="text-sm text-fail">Could not load the documents timeline.</p>
+          <Button onClick={() => { setTimelineError(false); setAttempt(attempt + 1) }}>Try again</Button>
+        </div> :
+        <div role="status" className="shimmer h-44 rounded-3xl p-5 text-sm text-ink-2">Loading documents timeline…</div>}
       <AnimatePresence>
         {open && map && <MapExplorer map={map} run={run} focus={open} mc={ix} onClose={() => setOpen(null)} />}
       </AnimatePresence>
-    </div>
+    </>
   )
 }
