@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import codecs
 import csv
+import datetime
 import json
 import mimetypes
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -298,6 +300,12 @@ def mc_outbox(c, name: str) -> Path | None:
 RESULT_CACHE = {}
 
 
+def instruction_kind(status: str) -> str:
+    """One instruction's review status as the page's colour (the same rule as the result sheet)."""
+    s = str(status or "").strip().lower()
+    return "fail" if s in ("fail", "failed", "incorrect") else "pass" if s in ("pass", "passed", "correct", "", "?") else "review"
+
+
 def result_summary(MC, f: Path) -> dict | None:
     try:
         mtime = f.stat().st_mtime
@@ -312,13 +320,16 @@ def result_summary(MC, f: Path) -> dict | None:
         return None
     r.pop("run", None)                              # the run's raw details: big, never shown
     kind = MC.verdict_kind(r)
-    statuses = {}
+    statuses, each = {}, {}
     for i in (r.get("review") or {}).get("instructions") or []:
         if isinstance(i, dict):
             s = str(i.get("status", "?"))
             statuses[s] = statuses.get(s, 0) + 1
+            if i.get("instructionId"):
+                each[str(i["instructionId"])] = instruction_kind(s)
     s = {"kind": kind, "outcome": r.get("outcome"), "runId": r.get("runId", ""), "collectedAt": r.get("collectedAt", ""),
-         "fileWarning": r.get("fileWarning", ""), "error": (r.get("error") or "")[:300], "statuses": statuses}
+         "fileWarning": r.get("fileWarning", ""), "error": (r.get("error") or "")[:300], "statuses": statuses,
+         "byInstruction": each}
     RESULT_CACHE[f] = (mtime, s)
     return s
 
@@ -329,6 +340,17 @@ def csv_rows(path: Path) -> list:
             return list(csv.DictReader(fh))
     except OSError:
         return []
+
+
+def age(stamp) -> float:
+    """Seconds since an ISO time (P.now()); 0 when it cannot be read."""
+    try:
+        t = datetime.datetime.fromisoformat(str(stamp))
+    except ValueError:
+        return 0.0
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=datetime.timezone.utc)
+    return (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds()
 
 
 def mc_view(c, name: str) -> dict:
@@ -350,6 +372,8 @@ def mc_view(c, name: str) -> dict:
                  "reviewing" if MC.already_sent(sent) else "unsent")
         if state != "result" and gid in sending:
             state = "reviewing" if MC.already_sent(sent) else "queued"
+        elif state == "reviewing" and age(sent.get("sentAt")) > MC.RUN_WAIT + 300:
+            state = "unfinished"                    # nobody is reading it any more: never a clock counting forever
         rows.append({"gid": gid, "client": s.get("clientId", ""), "sub": s.get("subWorktype", ""), "mb": round(mb, 2),
                      "documents": s.get("documents"), "instructions": s.get("instructionIds") or [],
                      "big": mb * 4 / 3 > limit, "state": state, "sentAt": sent.get("sentAt", ""),
@@ -626,10 +650,22 @@ class Handler(BaseHTTPRequestHandler):
         self._api(api_post, route, body, raw, self.headers)
 
 
+class Server(ThreadingHTTPServer):
+    """One window per port.  The stdlib default (SO_REUSEADDR) lets a SECOND server bind a port on Windows that is
+    already in use - the browser then talks to whichever answers (an older window, an older run).  Exclusive here,
+    so a busy port is skipped and the next one is used."""
+    allow_reuse_address = False
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def serve(port: int | None = None, open_browser: bool = True):
     for p in ([port] if port else PORTS):
         try:
-            httpd = ThreadingHTTPServer(("127.0.0.1", p), Handler)
+            httpd = Server(("127.0.0.1", p), Handler)
             break
         except OSError:
             continue

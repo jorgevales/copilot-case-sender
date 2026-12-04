@@ -20,15 +20,25 @@ export async function post<T = any>(path: string, body?: unknown, file?: File): 
   return j
 }
 
-/** Polls `fn` every `ms` (paused while the tab is hidden); keeps the last good answer on a failed look. */
+/** Polls `fn` every `ms` (paused while the tab is hidden, looks again the moment it is shown); keeps the last good
+ *  answer on a failed look.  New `deps` (another run chosen) drop the old answer at once: never the wrong run's data. */
 export function usePoll<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
   const fnRef = useRef(fn)
   fnRef.current = fn
+  const first = useRef(true)
   useEffect(() => {
     let alive = true
     let timer: ReturnType<typeof setTimeout>
+    if (!first.current) setData(null)
+    first.current = false
+    const onShow = () => {
+      if (!document.hidden && alive) {
+        clearTimeout(timer)
+        tick()
+      }
+    }
     const tick = async () => {
       if (!document.hidden) {
         try {
@@ -41,12 +51,17 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = [
           if (alive) setError(e.message)
         }
       }
-      if (alive) timer = setTimeout(tick, ms)
+      if (alive) {
+        clearTimeout(timer)
+        timer = setTimeout(tick, ms)
+      }
     }
     tick()
+    document.addEventListener("visibilitychange", onShow)
     return () => {
       alive = false
       clearTimeout(timer)
+      document.removeEventListener("visibilitychange", onShow)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ms, ...deps])

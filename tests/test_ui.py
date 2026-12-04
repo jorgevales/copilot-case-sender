@@ -90,3 +90,35 @@ def test_the_server_refuses_another_host_name_and_a_post_without_its_header():
         assert status(urllib.request.Request(url, headers={"Host": "evil.example"})) == 403
     finally:
         httpd.shutdown()
+
+
+def test_a_bundle_sent_long_ago_without_a_result_is_not_finished_not_in_review(base):
+    """A clock never counts for ever: after Mission Control's 45 minutes (+5) nobody reads it any more."""
+    import datetime
+    MC = UI.mc()
+    c = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), mission_control_inline_mb=5)
+    out = MC.outbox(c, "20261203-091512-a1b2")
+    (out / MC.BUNDLES).mkdir(parents=True)
+    for gid in ("g-old", "g-new"):
+        (out / MC.BUNDLES / f"{gid}.json").write_text("{}")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    (out / MC.SENT_LOG).write_text("groupId,runId,httpStatus,sentAt\n"
+                                   f"g-old,r1,200,{(now - datetime.timedelta(hours=2)).isoformat()}\n"
+                                   f"g-new,r2,200,{(now - datetime.timedelta(minutes=3)).isoformat()}\n")
+    states = {b["gid"]: b["state"] for b in UI.mc_view(c, "20261203-091512-a1b2")["bundles"]}
+    assert states == {"g-old": "unfinished", "g-new": "reviewing"}
+    assert UI.age("not a time") == 0
+
+
+def test_each_instruction_gets_its_own_colour_from_the_result():
+    assert [UI.instruction_kind(s) for s in ("Pass", "", "Correct", "Fail", "INCORRECT", "Review", "Unclear")] == \
+        ["pass", "pass", "pass", "fail", "fail", "review", "review"]
+
+
+def test_a_second_window_never_shares_the_port_of_the_first():
+    first = UI.Server(("127.0.0.1", 0), UI.Handler)
+    try:
+        with pytest.raises(OSError):
+            UI.Server(("127.0.0.1", first.server_address[1]), UI.Handler)
+    finally:
+        first.server_close()

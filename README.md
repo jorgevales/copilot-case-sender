@@ -299,7 +299,8 @@ exception text are redacted. Real paths exist **only** in `RUNTIME_ROOT\state\` 
 ## The CCLA AI window (UI)
 
 `Run.cmd ui` opens **CCLA AI - Statics Daily Oversight** in the browser: the same runs as menu 1-4 (a step-by-step
-form), a live board while a run goes, Mission Control's bundles to tick and send (menu 5), the relationship map and
+form), a live board while a run goes, Mission Control's bundles to tick and send (menu 5), the documents map (the
+relationship map drawn per customer and Sub Worktype, each lane showing its bundle's Mission Control state live) and
 the daily report. Every question the pipeline asks appears as a card. No Node or install on the VDI; see
 [ui/README.md](ui/README.md).
 

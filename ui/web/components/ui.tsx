@@ -1,5 +1,5 @@
 "use client"
-import { animate, AnimatePresence, motion, useMotionValue, useSpring, useTransform } from "framer-motion"
+import { animate, AnimatePresence, motion, useIsPresent, useMotionValue, useSpring, useTransform } from "framer-motion"
 import { ReactNode, useEffect, useRef, useState } from "react"
 import { KIND, Kind, snappy, spring } from "@/lib/api"
 
@@ -153,11 +153,7 @@ export function Sheet({ open, onClose, children, title }: { open: boolean; onClo
     <AnimatePresence>
       {open && (
         <>
-          <motion.div
-            className="fixed inset-0 z-40 bg-ink/20 backdrop-blur-[2px]"
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={spring}
-            onClick={onClose}
-          />
+          <Scrim onClick={onClose} />
           <motion.div
             role="dialog" aria-modal
             className="fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[86vh] w-full max-w-4xl flex-col rounded-t-[28px] bg-white shadow-[0_-20px_60px_-20px_rgb(17_26_74/.35)]"
@@ -180,6 +176,18 @@ export function Sheet({ open, onClose, children, title }: { open: boolean; onClo
         </>
       )}
     </AnimatePresence>
+  )
+}
+
+/** The dimmed page behind a sheet; while it fades away, clicks already reach the page (no swallowed click). */
+function Scrim({ onClick }: { onClick: () => void }) {
+  const present = useIsPresent()
+  return (
+    <motion.div
+      className="fixed inset-0 z-40 bg-ink/20 backdrop-blur-[2px]" style={{ pointerEvents: present ? "auto" : "none" }}
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={spring}
+      onClick={onClick}
+    />
   )
 }
 

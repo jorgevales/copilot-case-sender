@@ -1,11 +1,12 @@
 "use client"
 import { AnimatePresence, motion } from "framer-motion"
-import { AlertTriangle, Check, Clock, FileWarning, Package, Send } from "lucide-react"
-import { useEffect, useState } from "react"
+import { AlertTriangle, Check, FileWarning, Network, Package, Send } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
 import { get, Kind, KIND, post, runLabel, spring, usePoll } from "@/lib/api"
-import { Button, Chip, cx, Empty, PageHead, RunPicker, Sheet, Spinner, Verdict } from "./ui"
+import { Button, cx, Empty, PageHead, RunPicker, Sheet, Spinner, Verdict } from "./ui"
 import { Console } from "./LiveRun"
-import { ResultsFile } from "./McProgress"
+import { bundleState, mcIndex, NowCard, ResultsFile, StatePill } from "./McProgress"
+import { MapExplorer, MapFocus } from "./MapExplorer"
 
 export function MissionControl({ names, job, focus }: { names: any; job: any; focus: string | null }) {
   const runs = usePoll(() => get("mc/runs"), 6000)
@@ -19,7 +20,17 @@ export function MissionControl({ names, job, focus }: { names: any; job: any; fo
   const [err, setErr] = useState("")
   const [sending, setSending] = useState(false)
   const [open, setOpen] = useState<any>(null)
+  const [map, setMap] = useState<any>(null)
+  const [onMap, setOnMap] = useState<MapFocus | null>(null)
   useEffect(() => setSel([]), [run])
+  useEffect(() => {                                     // the run's documents map: customer names + "show on map"
+    let alive = true
+    setMap(null)
+    if (run) get(`map?run=${run}`).then((m) => alive && setMap(m?.customers?.length ? m : null)).catch(() => {})
+    return () => { alive = false }
+  }, [run])
+  const ix = useMemo(() => (view.data ? mcIndex(view.data) : null), [view.data])
+  const nameOf = (cust: string) => (map?.customers || []).find((c: any) => c.client_number === cust)?.client_names?.[0]
 
   const bundles: any[] = view.data?.bundles || []
   const sendable = bundles.filter((b) => b.state === "unsent" || b.result?.outcome === "failed")
@@ -32,7 +43,8 @@ export function MissionControl({ names, job, focus }: { names: any; job: any; fo
     setSending(true)
     setErr("")
     try {
-      await post("send", { run, groups: sel })
+      // only what can still be sent (a bundle sent meanwhile from the console is never sent twice)
+      await post("send", { run, groups: sel.filter((g) => sendable.some((b) => b.gid === g)) })
       setSel([])
     } catch (e: any) {
       setErr(e.message)
@@ -60,26 +72,47 @@ export function MissionControl({ names, job, focus }: { names: any; job: any; fo
       <RunPicker id="mc" runs={(runs.data || []).map((r: any) => ({ name: r.name, label: runLabel(r.name), hint: `${r.sent}/${r.bundles}` }))} value={run} onChange={setRun} />
       {run && view.data && <div className="mb-4"><ResultsFile run={run} wb={view.data.workbook} /></div>}
 
+      <AnimatePresence initial={false}>
+        {ix?.live.map((b) => (
+          <motion.div key={b.gid} initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={spring} className="mb-4">
+            <NowCard b={b} client={nameOf(b.client)} onMap={map ? () => setOnMap({ gid: b.gid }) : undefined} />
+          </motion.div>
+        ))}
+      </AnimatePresence>
+
       <div className="card overflow-hidden">
-        <div className="grid grid-cols-[44px_1fr_90px_70px_70px_200px] items-center gap-3 border-b border-line px-5 py-3 text-[12px] font-medium text-ink-3">
+        <div className="grid grid-cols-[44px_1fr_90px_60px_60px_230px] items-center gap-3 border-b border-line px-5 py-3 text-[12px] font-medium text-ink-3">
           <SelectBox on={sendable.length > 0 && sendable.every((b) => sel.includes(b.gid))} some={sel.length > 0}
-            onClick={() => setSel(sel.length ? [] : sendable.map((b) => b.gid))} disabled={!sendable.length} />
+            onClick={() => setSel(sel.length ? [] : sendable.map((b) => b.gid))} disabled={!sendable.length || busy} label="Choose every bundle not sent yet" />
           <span>Customer · Sub Worktype</span><span className="text-right">Size</span><span className="text-right">Docs</span><span className="text-right">Cases</span><span>Status</span>
         </div>
         {!view.data && <div className="space-y-px p-2">{[0, 1, 2].map((i) => <div key={i} className="shimmer h-14 rounded-xl opacity-40" />)}</div>}
         {bundles.map((b, i) => {
           const can = b.state === "unsent" || b.result?.outcome === "failed"
           const on = sel.includes(b.gid)
+          const now = b.state === "reviewing"
+          const name = nameOf(b.client)
           return (
-            <motion.div key={b.gid} layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ ...spring, delay: Math.min(i, 15) * 0.025 }}
-              className={cx("grid grid-cols-[44px_1fr_90px_70px_70px_200px] items-center gap-3 px-5 py-3.5 transition-colors", on ? "bg-sky/[.06]" : "hover:bg-canvas/70", i && "border-t border-line")}>
-              <SelectBox on={on} disabled={!can || busy} onClick={() => setSel((s) => (s.includes(b.gid) ? s.filter((g) => g !== b.gid) : [...s, b.gid]))} />
-              <div className="min-w-0">
-                <div className="truncate text-[14px] font-medium">{b.client ? `${b.client} - ${b.sub}` : b.gid}</div>
-                <div className="mt-0.5 flex items-center gap-2 text-[12px] text-ink-3">
-                  {b.big && <span className="text-review">backup route (over {view.data.limit} MB)</span>}
-                  {b.route && <span>{b.route}{b.seconds ? ` · ${Math.round(+b.seconds / 60)} min` : ""}</span>}
+            <motion.div key={b.gid} layout="position" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ ...spring, delay: Math.min(i, 15) * 0.025 }}
+              className={cx("group relative grid grid-cols-[44px_1fr_90px_60px_60px_230px] items-center gap-3 px-5 py-3.5 transition-colors duration-300",
+                now ? "bg-sky/[.08]" : on ? "bg-sky/[.06]" : "hover:bg-canvas/70", i && "border-t border-line")}>
+              {now && <span className="shimmer absolute inset-y-0 left-0 w-[3px]" />}
+              <SelectBox on={on} disabled={!can || busy} onClick={() => setSel((s) => (s.includes(b.gid) ? s.filter((g) => g !== b.gid) : [...s, b.gid]))} label={`Choose ${name || b.client} - ${b.sub}`} />
+              <div className="flex min-w-0 items-center gap-2">
+                <div className="min-w-0">
+                  <div className="truncate text-[14px] font-medium">{b.client ? <>{name || b.client} <span className="text-ink-3">·</span> {b.sub}</> : b.gid}</div>
+                  <div className="mt-0.5 flex items-center gap-2 text-[12px] text-ink-3">
+                    {name && <span className="font-mono">{b.client}</span>}
+                    {b.big && <span className="text-review">backup route (over {view.data.limit} MB)</span>}
+                    {b.route && <span>{b.route}{b.seconds ? ` · ${Math.round(+b.seconds / 60)} min` : ""}</span>}
+                  </div>
                 </div>
+                {map && (
+                  <button onClick={() => setOnMap({ gid: b.gid })} aria-label="Show on the map" title="Show on the map"
+                    className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-ink-3 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-ink/5 hover:text-deep focus-visible:opacity-100">
+                    <Network className="h-4 w-4" />
+                  </button>
+                )}
               </div>
               <span className="tabular text-right text-[13.5px]">{b.mb.toFixed(2)} MB</span>
               <span className="tabular text-right text-[13.5px] text-ink-2">{b.documents ?? "?"}</span>
@@ -109,14 +142,17 @@ export function MissionControl({ names, job, focus }: { names: any; job: any; fo
         )}
       </AnimatePresence>
 
-      <ResultSheet run={run} b={open} onClose={() => setOpen(null)} />
+      <ResultSheet run={run} b={open} onClose={() => setOpen(null)} inst={map?.instructions} name={open ? nameOf(open.client) : undefined} />
+      <AnimatePresence>
+        {onMap && map && <MapExplorer map={map} run={run} focus={onMap} mc={ix} onClose={() => setOnMap(null)} />}
+      </AnimatePresence>
     </div>
   )
 }
 
-function SelectBox({ on, some, disabled, onClick }: { on: boolean; some?: boolean; disabled?: boolean; onClick: () => void }) {
+function SelectBox({ on, some, disabled, onClick, label }: { on: boolean; some?: boolean; disabled?: boolean; onClick: () => void; label: string }) {
   return (
-    <button onClick={onClick} disabled={disabled} aria-pressed={on}
+    <button onClick={onClick} disabled={disabled} aria-pressed={on} aria-label={label}
       className={cx("grid h-[22px] w-[22px] place-items-center rounded-[7px] transition-colors duration-150", on ? "bg-deep" : "bg-white shadow-[inset_0_0_0_1.5px_rgb(17_26_74/.2)]", disabled && "opacity-30")}>
       <AnimatePresence>
         {(on || some) && (
@@ -133,31 +169,16 @@ function Status({ b, onOpen }: { b: any; onOpen: () => void }) {
   if (b.state === "result" && b.result) {
     const counts = Object.entries(b.result.statuses || {}).map(([k, v]) => `${v} ${k}`).join(", ")
     return (
-      <button onClick={onOpen} className="flex items-center gap-2 text-left">
+      <button onClick={onOpen} className="flex min-w-0 items-center gap-2 rounded-full text-left transition-opacity hover:opacity-80" title="See the result">
         <Verdict kind={b.result.kind} />
         <span className="truncate text-[12px] text-ink-3">{b.result.outcome === "reviewed" ? counts : "failed"}</span>
       </button>
     )
   }
-  if (b.state === "reviewing") return <span className="flex items-center gap-2 text-[13px] font-medium text-deep"><Spinner /> Reviewing <Elapsed since={b.sentAt} /></span>
-  if (b.state === "queued") return <span className="flex items-center gap-2 text-[13px] text-ink-2"><Clock className="h-4 w-4" /> Queued</span>
-  if (b.state === "uncertain") return <Chip tone="review">Uncertain - check MC</Chip>
-  return <span className="text-[13px] text-ink-3">Not sent</span>
+  return <StatePill s={bundleState(b)} since={b.sentAt} />
 }
 
-function Elapsed({ since }: { since: string }) {
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [])
-  const t = Date.parse(since)
-  if (!t) return null
-  const s = Math.max(0, Math.round((now - t) / 1000))
-  return <span className="tabular text-ink-3">{Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}</span>
-}
-
-function ResultSheet({ run, b, onClose }: { run: string | null; b: any; onClose: () => void }) {
+function ResultSheet({ run, b, onClose, inst, name }: { run: string | null; b: any; onClose: () => void; inst?: Record<string, any>; name?: string }) {
   const [r, setR] = useState<any>(null)
   useEffect(() => {
     setR(null)
@@ -169,7 +190,7 @@ function ResultSheet({ run, b, onClose }: { run: string | null; b: any; onClose:
       <div className="flex items-start justify-between gap-6">
         <div>
           <div className="eyebrow text-deep">Mission Control result</div>
-          <div className="title mt-1 text-[24px] font-medium">{b.client ? `${b.client} - ${b.sub}` : b.gid}</div>
+          <div className="title mt-1 text-[24px] font-medium">{b.client ? `${name || b.client} · ${b.sub}` : b.gid}</div>
           <div className="mt-1 text-[13px] text-ink-3">{b.instructions.length} instruction{b.instructions.length === 1 ? "" : "s"} · {b.documents ?? "?"} documents · {b.mb.toFixed(2)} MB{b.route ? ` · ${b.route}` : ""}</div>
         </div>
         {b.result && <Verdict kind={b.result.kind} />}
@@ -188,7 +209,7 @@ function ResultSheet({ run, b, onClose }: { run: string | null; b: any; onClose:
             return (
               <motion.div key={instructionId || i} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ ...spring, delay: i * 0.05 }} className="rounded-3xl bg-canvas p-5">
                 <div className="flex items-center justify-between gap-4">
-                  <span className="truncate font-mono text-[13px]">{instructionId || `Instruction ${i + 1}`}</span>
+                  <span className="truncate font-mono text-[13px]">{inst?.[instructionId]?.client_account_number || instructionId || `Instruction ${i + 1}`}</span>
                   <Verdict kind={kind}>{String(status || KIND[kind].label)}</Verdict>
                 </div>
                 <div className="mt-3 space-y-3"><Fields obj={rest} /></div>

@@ -5,11 +5,11 @@ this computer only: `127.0.0.1:8765`) and opens it in the browser. Keep that con
 
 | Screen | What it does | Same as |
 |---|---|---|
-| Overview | Live diagram of the connected systems + the latest run's instruction mapping | - |
+| Overview | Live diagram of the connected systems + the latest run's documents map (customers Mission Control is working on first) | - |
 | New run | BAM Report (newest in the folder, a list, or drag and drop) -> what to run -> which cases (the 10 run choices) -> done before -> Start; full run: "send to Mission Control when ready" | menu 1-4 |
 | Live run | Flow with counters, case cards (in progress / complete / held + why), activity, console, hold-to-stop | the run's console |
 | Mission Control | A prepared run's bundles biggest first; tick and send (one run at a time); results red / yellow / green with a details sheet | menu 5 |
-| Relationship map | Per customer: instructions linked strong / likely / possible, with the reasons | `relationship_map.json` |
+| Documents map | Per customer, one lane per Sub Worktype (= one Mission Control bundle) coloured by its state; instructions linked "Same document" / "Related", with the reasons; instructions that arrived together sit closer | `relationship_map.json` + the run's Mission Control files |
 | Daily report | "Needs you" first, then every BAM Report row and why | `daily-report-<run>.csv` |
 
 **How it drives the pipeline.** It starts `orchestrator/run_pipeline.py run --mode ... --report ... --scope ... --again
@@ -18,6 +18,15 @@ this computer only: `127.0.0.1:8765`) and opens it in the browser. Keep that con
 token ...) appears as a card whose answer goes to their stdin. Progress comes from the files described in
 `shared/pipeline.py`. Stop = the run's `control\stop.json` (the same safe stop as the parts use). One job at a time.
 Setup, Check and Clean stay in the console (menu 6-8).
+
+**Mission Control states, the same on every screen.** Not sent (grey) · Waiting (light blue) · In Mission Control
+(dark blue, a light running round its edge + a clock) · Pass / Review / Fail (green / amber / red; each instruction
+also gets its own colour from the result) · Not finished / Check in Mission Control (amber). A bundle sent more than
+50 minutes ago with no result, and no send running, shows "Not finished" (never a clock counting for ever). The state
+is read from the files, so a send started from menu 5 in the console shows too.
+
+**One window per port.** A second `Run.cmd ui` takes the next free port (8766 ...) instead of sharing 8765 with the
+first (Windows allowed that by default, and the browser then talked to whichever answered).
 
 **Safety.** Loopback only; another host name is refused; every POST needs the `X-CCLA` header. Uploads: `.xlsx` only,
 into the BAM Reports folder, never over an existing file.

@@ -1,21 +1,22 @@
 "use client"
-import { AnimatePresence, motion } from "framer-motion"
+import { AnimatePresence, LayoutGroup, motion } from "framer-motion"
 import { ArrowRight, CheckCircle2, FileSpreadsheet, FolderInput, Layers, ScanSearch, Send } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { get, runLabel, spring } from "@/lib/api"
 import { Button, cx, Dot, Eyebrow } from "./ui"
 import { CustomerCard } from "./MapView"
-import { MapExplorer } from "./MapExplorer"
+import { laneState, MapExplorer, MapFocus } from "./MapExplorer"
+import { mcIndex, NowCard, useMcRun } from "./McProgress"
 
 type State = "idle" | "work" | "wait" | "done" | "off"
 
 /** Where each system is right now, from the job and its run's control files. */
-function states(live: any, overview: any): Record<string, State> {
+function states(live: any, overview: any, mcBusy = false): Record<string, State> {
   const job = live?.job
   const rv = live?.runView
   const running = job && job.code === null
   const s: Record<string, State> = { bam: "idle", s1: "idle", s2: "idle", hand: "idle", mc: overview?.mc?.combined ? "idle" : "off", out: "idle" }
-  if (running && job.kind === "send") Object.assign(s, { mc: "work", out: "work" })
+  if ((running && job.kind === "send") || mcBusy) Object.assign(s, { mc: "work", out: "work" })   // also when menu 5 sends from the console
   if (running && job.kind === "run") {
     s.bam = "done"
     if (rv) {
@@ -49,8 +50,8 @@ function path(a: any, b: any) {
   return `M${ax},${ay} C${mx},${ay} ${mx},${by} ${bx},${by}`
 }
 
-export function SystemsDiagram({ live, overview }: { live: any; overview: any }) {
-  const st = states(live, overview)
+export function SystemsDiagram({ live, overview, mcBusy }: { live: any; overview: any; mcBusy?: boolean }) {
+  const st = states(live, overview, mcBusy)
   const names = overview?.names
   const [reduced, setReduced] = useState(false)
   useEffect(() => setReduced(matchMedia("(prefers-reduced-motion: reduce)").matches), [])
@@ -122,11 +123,23 @@ export function SystemsDiagram({ live, overview }: { live: any; overview: any })
 export function Home({ overview, live, go }: { overview: any; live: any; go: (v: any, run?: string | null) => void }) {
   const mapRun = (overview?.runs || []).find((r: any) => r.hasMap)
   const [map, setMap] = useState<any>(null)
-  const [open, setOpen] = useState<{ customer?: string; id?: string } | null>(null)
+  const [open, setOpen] = useState<MapFocus | null>(null)
   useEffect(() => {
-    if (mapRun) get(`map?run=${mapRun.name}`).then(setMap).catch(() => setMap(null))
+    let alive = true
+    if (mapRun) get(`map?run=${mapRun.name}`).then((m) => alive && setMap(m)).catch(() => alive && setMap(null))
+    return () => { alive = false }
   }, [mapRun?.name])
-  const customers = (map?.customers || []).filter((c: any) => c.instructions > 1).slice(0, 6)
+  const mcData = useMcRun(mapRun?.name)
+  const ix = useMemo(() => (mcData ? mcIndex(mcData) : null), [mcData])
+  // the customers Mission Control is working on come first, then the biggest
+  const customers = useMemo(() => {
+    const busy = (c: any) => (c.sub_worktypes || []).some((t: any) => laneState((t.time_clusters || []).flatMap((k: any) => k.instructions || []), ix, map?.instructions || {}).state === "reviewing")
+    return (map?.customers || []).filter((c: any) => c.instructions > 1)
+      .map((c: any) => ({ c, busy: busy(c) }))
+      .sort((a: any, b: any) => (b.busy ? 1 : 0) - (a.busy ? 1 : 0) || b.c.instructions - a.c.instructions)
+      .slice(0, 6).map((e: any) => e.c)
+  }, [map, ix])
+  const nameOf = (cust: string) => (map?.customers || []).find((c: any) => c.client_number === cust)?.client_names?.[0]
   const running = live?.job && live.job.code === null
 
   return (
@@ -149,28 +162,37 @@ export function Home({ overview, live, go }: { overview: any; live: any; go: (v:
           </div>
         </div>
         <div className="relative mt-6 -mx-2">
-          <SystemsDiagram live={live} overview={overview} />
+          <SystemsDiagram live={live} overview={overview} mcBusy={!!ix?.live.length} />
         </div>
       </section>
 
       <section className="mt-10">
         <div className="mb-5 flex items-end justify-between">
           <div>
-            <Eyebrow>Instruction mapping</Eyebrow>
+            <Eyebrow>Documents map</Eyebrow>
             <h2 className="title mt-2 text-[24px] font-medium">
-              Instructions that belong together
+              How the instructions fit together
               {mapRun && <span className="text-ink-3"> · {runLabel(mapRun.name)}</span>}
             </h2>
           </div>
-          {mapRun && <Button kind="ghost" onClick={() => go("map", mapRun.name)}>Open the relationship map <ArrowRight className="h-4 w-4" /></Button>}
+          {mapRun && <Button kind="ghost" onClick={() => go("map", mapRun.name)}>Open the documents map <ArrowRight className="h-4 w-4" /></Button>}
         </div>
+        <AnimatePresence initial={false}>
+          {ix?.live.map((b) => (
+            <motion.div key={b.gid} initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={spring} className="mb-4">
+              <NowCard b={b} client={nameOf(b.client)} onMap={map ? () => setOpen({ gid: b.gid }) : undefined} />
+            </motion.div>
+          ))}
+        </AnimatePresence>
         {customers.length ? (
-          <div className="grid grid-cols-3 gap-4">
-            {customers.map((c: any, i: number) => (
-              <CustomerCard key={c.client_number} customer={c} instructions={map.instructions} index={i} compact
-                onOpen={(id) => setOpen({ customer: c.client_number, id })} />
-            ))}
-          </div>
+          <LayoutGroup id="home-map">
+            <div className="grid grid-cols-3 items-start gap-4">
+              {customers.map((c: any, i: number) => (
+                <CustomerCard key={c.client_number} customer={c} instructions={map.instructions} mc={ix} index={i}
+                  onOpen={(f) => setOpen({ customer: c.client_number, ...f })} />
+              ))}
+            </div>
+          </LayoutGroup>
         ) : (
           <div className="card px-8 py-10 text-[15px] text-ink-2">
             {mapRun ? "The latest run has no customer with more than one instruction." :
@@ -179,7 +201,7 @@ export function Home({ overview, live, go }: { overview: any; live: any; go: (v:
         )}
       </section>
       <AnimatePresence>
-        {open && map && <MapExplorer map={map} run={mapRun?.name} focus={open} onClose={() => setOpen(null)} />}
+        {open && map && <MapExplorer map={map} run={mapRun?.name} focus={open} mc={ix} onClose={() => setOpen(null)} />}
       </AnimatePresence>
     </div>
   )

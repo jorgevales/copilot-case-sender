@@ -19,7 +19,7 @@ const NAV: { id: View; label: string; icon: any }[] = [
   { id: "run", label: "New run", icon: Play },
   { id: "live", label: "Live run", icon: Activity },
   { id: "mc", label: "Mission Control", icon: Send },
-  { id: "map", label: "Relationship map", icon: Network },
+  { id: "map", label: "Documents map", icon: Network },
   { id: "report", label: "Daily report", icon: FileText },
 ]
 
