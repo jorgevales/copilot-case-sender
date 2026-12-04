@@ -7,7 +7,10 @@ a time-stamped copy beside it.  Holds customer data: it stays on the approved st
   Review    one row per instruction: Status (Pass green / Review amber / Fail red / MC failed red / Not finished
             amber / Still running grey), case, client, work type, accounts, dates, SLA, processor, authoriser, comment, findings, challenger note,
             file check (a warning is amber: someone must read that file by hand), bundle
-  Findings  one row per finding: case, status, finding, expected value, register value
+  Findings  one row per finding: case, status, finding, expected value, register value, client, account, work type.
+            Table style Dark 9, no banded rows: instead each instruction's rows share one fill, alternating
+            grey (#F2F2F2, 'White, Background 1, Darker 5%') / pale blue (#E9F2FB) per instruction (user, 2026-12-04);
+            the Status column keeps its own colours.
 """
 from __future__ import annotations
 
@@ -22,7 +25,9 @@ from xml.sax.saxutils import escape
 
 FONT = '<sz val="11"/>{color}<name val="Aptos"/><family val="2"/>'
 # (font colour, bold, fill) per look; xf index = position + 1 (0 is Excel's default)
-LOOKS = ["text", "wrap", "date", "head", "Pass", "Review", "Fail", "MC failed", "Still running", "Not finished", "late", "warning"]
+LOOKS = ["text", "wrap", "date", "head", "Pass", "Review", "Fail", "MC failed", "Still running", "Not finished", "late", "warning",
+         "text1", "wrap1", "text2", "wrap2"]
+BANDS = {"1": "F2F2F2", "2": "E9F2FB"}                # Findings: one fill per instruction, alternating
 STATUS = {"Pass": ("006100", "C6EFCE"), "Review": ("9C5700", "FFEB9C"), "Fail": ("9C0006", "FFC7CE"),
           "MC failed": ("9C0006", "FFC7CE"), "Still running": ("595959", "EDEDED"),
           "Not finished": ("9C5700", "FFEB9C")}
@@ -60,7 +65,13 @@ def styles_xml() -> str:
     top = '<alignment vertical="top"/>'
     for look in LOOKS:
         font, fill, fmt, align = 0, 0, 0, top
-        if look == "wrap":
+        if look[-1:] in BANDS:
+            fills.append(f'<fill><patternFill patternType="solid"><fgColor rgb="FF{BANDS[look[-1]]}"/>'
+                         '<bgColor indexed="64"/></patternFill></fill>')
+            fill = len(fills) - 1
+            if look.startswith("wrap"):
+                align = '<alignment vertical="top" wrapText="1"/>'
+        elif look == "wrap":
             align = '<alignment vertical="top" wrapText="1"/>'
         elif look == "date":
             fmt = 164
@@ -95,8 +106,9 @@ class Book:
     def __init__(self):
         self.sheets, self.strings, self.index = [], [], {}
 
-    def sheet(self, name: str, heads: list, widths: list, rows: list):
-        self.sheets.append((name, heads, widths, rows))
+    def sheet(self, name: str, heads: list, widths: list, rows: list, style: str = "TableStyleMedium2",
+              stripes: bool = True):
+        self.sheets.append((name, heads, widths, rows, style, stripes))
 
     def _s(self, text: str) -> int:
         if text not in self.index:
@@ -137,7 +149,7 @@ class Book:
 
     def bytes(self) -> bytes:
         bodies, tables = [], []
-        for n, (name, heads, widths, rows) in enumerate(self.sheets, 1):
+        for n, (name, heads, widths, rows, style, stripes) in enumerate(self.sheets, 1):
             body, last = self._sheet(n, heads, widths, rows)
             bodies.append(body)
             tables.append('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -145,8 +157,8 @@ class Book:
                           f'name="{name}" displayName="{name}" ref="A1:{last}" totalsRowShown="0">'
                           f'<autoFilter ref="A1:{last}"/><tableColumns count="{len(heads)}">'
                           + "".join(f'<tableColumn id="{i}" name="{escape(h)}"/>' for i, h in enumerate(heads, 1))
-                          + '</tableColumns><tableStyleInfo name="TableStyleMedium2" showFirstColumn="0" '
-                          'showLastColumn="0" showRowStripes="1" showColumnStripes="0"/></table>')
+                          + f'</tableColumns><tableStyleInfo name="{style}" showFirstColumn="0" '
+                          f'showLastColumn="0" showRowStripes="{int(stripes)}" showColumnStripes="0"/></table>')
         k = len(self.sheets)
         ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
         pkg = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -195,7 +207,7 @@ REVIEW = [("Status", 14), ("Case", 38), ("Client", 14), ("Work type", 24), ("Acc
           ("Completed", 17), ("Within SLA", 12), ("Processor", 18), ("Authoriser", 18), ("Comment", 60),
           ("Findings", 11), ("Challenger note", 50), ("File check", 30), ("Date checked", 17), ("Bundle", 40)]
 FINDINGS = [("Case", 38), ("Status", 14), ("Finding", 34), ("Expected value", 40), ("Register value", 40),
-            ("Client", 14), ("Work type", 24)]
+            ("Client", 14), ("Account", 14), ("Work type", 24)]
 
 
 def _text(value) -> str:
@@ -214,8 +226,8 @@ def _sla(value):
 
 
 def build(entries: list) -> bytes:
-    """entries: one per bundle {groupId, clientId, subWorktype, instructionIds, outcome (reviewed / failed / not finished / running),
-    fileWarning, review, error}, in the order to show."""
+    """entries: one per bundle {groupId, clientId, subWorktype, instructionIds, accounts ({instructionId: account
+    number}), outcome (reviewed / failed / not finished / running), fileWarning, review, error}, in the order to show."""
     review, findings = [], []
     for e in entries:
         client, work, gid = e.get("clientId", ""), e.get("subWorktype", ""), e.get("groupId", "")
@@ -234,6 +246,8 @@ def build(entries: list) -> bytes:
             status = _text(i.get("status")).strip().title()
             look = status if status in STATUS else "text"
             found = [f for f in i.get("findings") or [] if isinstance(f, dict)]
+            iid = _text(i.get("instructionId") or i.get("caseId"))
+            account = (e.get("accounts") or {}).get(iid) or _text(i.get("accounts"))
             dated = [(when(i.get(k)), "date") if isinstance(when(i.get(k)), float) else (_text(i.get(k)), "text")
                      for k in ("receivedDate", "completedDate", "dateChecked")]
             review.append([(status, look), (_text(i.get("caseId")), "text"), (client, "text"),
@@ -245,13 +259,27 @@ def build(entries: list) -> bytes:
             for f in found:
                 findings.append([(_text(i.get("caseId")), "text"), (status, look), (_text(f.get("label")), "wrap"),
                                  (_text(f.get("expectedValue")), "wrap"), (_text(f.get("registerValue")), "wrap"),
-                                 (client, "text"), (_text(i.get("workType")) or work, "text")])
+                                 (client, "text"), (account, "text"), (_text(i.get("workType")) or work, "text"),
+                                 iid])
     review.sort(key=lambda r: RANK.get(r[0][0], len(RANK)))         # what needs a person first; stable otherwise
-    findings.sort(key=lambda r: RANK.get(r[1][0], len(RANK)))
+    findings.sort(key=lambda r: RANK.get(r[1][0], len(RANK)))   # stable: an instruction's rows stay together
     book = Book()
     book.sheet("Review", [h for h, _ in REVIEW], [w for _, w in REVIEW], review)
-    book.sheet("Findings", [h for h, _ in FINDINGS], [w for _, w in FINDINGS], findings)
+    book.sheet("Findings", [h for h, _ in FINDINGS], [w for _, w in FINDINGS], banded(findings), "TableStyleDark9",
+               stripes=False)
     return book.bytes()
+
+
+def banded(rows: list) -> list:
+    """Findings rows (each ending with its instruction ID) -> the same rows, every cell but Status filled with its
+    instruction's band: 1st instruction grey, 2nd pale blue, 3rd grey ..."""
+    out, band, last = [], "2", object()
+    for *cells, iid in rows:
+        if iid != last:
+            band, last = "1" if band == "2" else "2", iid
+        out.append([c if n == 1 else (c[0], (c[1] if c[1] in ("text", "wrap") else "text") + band)
+                    for n, c in enumerate(cells)])
+    return out
 
 
 def save(folder, run: str, entries: list):

@@ -8,6 +8,7 @@ import base64
 import csv
 import io
 import json
+import re
 import urllib.error
 import zipfile
 from xml.dom import minidom
@@ -376,6 +377,33 @@ def test_a_run_is_waited_for_a_fresh_token_asked_and_a_run_over_45_minutes_label
         MC.finish(cfg, out, "G3", "R-3", {"v": "T"}, lambda _: "",
                   lambda req, timeout: (_ for _ in ()).throw(urllib.error.HTTPError("u", 403, "x", {}, None)),
                   sleep, lambda: 0, {"G3": "R-3"}, {}, 0)
+
+
+def test_findings_have_each_rows_account_and_one_fill_per_instruction_alternating_dark_9_without_stripes():
+    f = lambda label: {"label": label, "expectedValue": "x", "registerValue": "y"}
+    review = {"instructions": [
+        {"instructionId": "i1", "caseId": "C-1", "status": "Fail", "findings": [f("a"), f("b")]},
+        {"instructionId": "i2", "caseId": "C-2", "status": "Fail", "findings": [f("c")]},
+        {"instructionId": "i3", "caseId": "C-3", "status": "Review", "accounts": "ZZ9", "findings": [f("d")]}]}
+    entries = [{"groupId": "G1", "clientId": "C1", "subWorktype": "Change of Address", "instructionIds": ["i1", "i2", "i3"],
+                "accounts": {"i1": "AB1", "i2": "AB2", "i3": ""}, "outcome": "reviewed", "review": review}]
+    z = zipfile.ZipFile(io.BytesIO(MC.RW.build(entries)))
+    table = z.read("xl/tables/table2.xml").decode()
+    assert 'name="TableStyleDark9"' in table and 'showRowStripes="0"' in table
+    assert 'name="TableStyleMedium2"' in z.read("xl/tables/table1.xml").decode()       # Review: unchanged
+    heads = [h for h, _ in MC.RW.FINDINGS]
+    assert heads[heads.index("Client") + 1] == "Account"
+    sheet, strings = z.read("xl/worksheets/sheet2.xml").decode(), z.read("xl/sharedStrings.xml").decode()
+    words = re.findall(r"<t xml:space=\"preserve\">(.*?)</t>", strings)
+    rows = [[(int(s), words[int(v)] if t else "") for s, t, v in re.findall(r'<c r="[A-Z]+\d+" s="(\d+)"( t="s")?>?(?:<v>(\d+)</v>)?', r)]
+            for r in re.findall(r'<row r="(?:[2-9]|\d\d+)">(.*?)</row>', sheet)]
+    assert [r[6][1] for r in rows] == ["AB1", "AB1", "AB2", "ZZ9"]                    # Account: plan, else the review's
+    style = lambda look: MC.RW.LOOKS.index(look) + 1
+    assert [r[1][0] for r in rows] == [style("Fail")] * 3 + [style("Review")]         # Status keeps its colours
+    assert [r[0][0] for r in rows] == [style("text1"), style("text1"), style("text2"), style("text1")]
+    assert {r[2][0] for r in rows[:2]} == {style("wrap1")} and rows[2][2][0] == style("wrap2")
+    css = z.read("xl/styles.xml").decode()
+    assert 'rgb="FFF2F2F2"' in css and 'rgb="FFE9F2FB"' in css
 
 
 def test_the_final_output_is_counted_for_failed_conversions_and_blank_pages():

@@ -143,7 +143,7 @@ export function MissionControl({ names, job, focus }: { names: any; job: any; fo
         {sel.length > 0 && (
           <motion.div initial={{ y: 90, opacity: 0, filter: "blur(8px)" }} animate={{ y: 0, opacity: 1, filter: "blur(0px)" }} exit={{ y: 90, opacity: 0, filter: "blur(8px)" }}
             transition={{ type: "spring", bounce: 0, duration: 0.42 }}
-            className="glass fixed bottom-8 left-[calc(50%+136px)] z-30 flex -translate-x-1/2 items-center gap-6 rounded-[22px] py-3 pr-3 pl-6 shadow-[var(--float)]">
+            className="glass fixed bottom-8 left-[calc(50%+var(--side-half,136px))] z-30 flex -translate-x-1/2 items-center gap-6 rounded-[22px] py-3 pr-3 pl-6 shadow-[var(--float)]">
             <div className="text-[14px]"><span className="font-semibold">{sel.length}</span> bundle{sel.length === 1 ? "" : "s"} · <span className="tabular">{mb.toFixed(2)} MB</span></div>
             {err && <span className="max-w-xs text-[13px] text-fail">{err}</span>}
             <Button onClick={send} disabled={sending || busy}>{sending ? <Spinner /> : <Send className="h-4 w-4" />} Send to Mission Control</Button>

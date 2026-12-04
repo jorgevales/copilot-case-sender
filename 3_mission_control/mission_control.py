@@ -1765,6 +1765,8 @@ def result_entries(out: Path, pending: dict) -> list:
     logged, results, entries = sent_log(out), load_results(out), []
     files = sorted(bundle_files(out))
     index = bundle_index(out, files)                    # the summaries: no bundle file opened again
+    plan = P.read_json(out.parent.parent / "pipeline" / "runs" / out.name / "plan.json") or {}
+    accounts = {c.get("iid"): c.get("account", "") for c in plan.get("cases") or [] if isinstance(c, dict)}
     for f in files:
         gid, run_id = f.stem, (logged.get(f.stem) or {}).get("runId")
         r = results.get(gid) if (results.get(gid) or {}).get("runId") == run_id else None
@@ -1773,6 +1775,7 @@ def result_entries(out: Path, pending: dict) -> list:
         b = index.get(gid) or {}
         entries.append({"groupId": gid, "clientId": b.get("clientId", ""), "subWorktype": b.get("subWorktype", ""),
                         "instructionIds": list(b.get("instructionIds") or []),
+                        "accounts": {i: accounts.get(i, "") for i in b.get("instructionIds") or []},
                         **(r or {"outcome": "running", "error": "still running in Mission Control"})})
     return entries
 

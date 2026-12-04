@@ -39,6 +39,9 @@ Mission Control gives no percentage, so a running call's bar fills with time use
 limit: 15 min a file, 45 min a review) and is only full when it has finished. A send of several bundles adds a strip
 on the Mission Control screen: "Bundle 3 of 8 in this send", a segment per bundle in sending order, and "Up next".
 
+**Side bar.** The button beside the logos compresses it to its icons (names on hover, live dots kept); the choice is
+remembered on this computer.
+
 **One window per port.** A second `Run.cmd ui` takes the next free port (8766 ...) instead of sharing 8765 with the
 first (Windows allowed that by default, and the browser then talked to whichever answered).
 

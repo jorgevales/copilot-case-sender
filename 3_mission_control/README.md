@@ -147,7 +147,9 @@ every 4 s. Menu 5 runs inside the menu's own Python (no second start from S:). A
        Still running, Pass): status coloured, case, client, work type, accounts, received / completed, within SLA (No in red),
        processor, authoriser, comment, number of findings, challenger note, file check (a warning in amber: someone
        must read that file by hand), date checked, bundle.
-     - **Findings**: one row per finding: case, status, finding, expected value, register value, client, work type.
+     - **Findings**: one row per finding: case, status, finding, expected value, register value, client, account
+       (from the run's plan, else the review's accounts), work type. Table style Dark 9 without banded rows: each
+       instruction's rows share one fill, alternating #F2F2F2 / #E9F2FB per instruction; Status keeps its colours.
    - Customer data: it stays on the approved storage; never committed or uploaded. The already-done log still only
      says "sent".
 
