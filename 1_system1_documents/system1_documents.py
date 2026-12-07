@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
-"""PART 1 - System 1 documents (the bulk instruction documents + Audit Trail crawler, in the daily pipeline).
+"""Collect the System 1 documents needed for the daily statics review.
 
-For each case of the run (CSV order), in the ONE System 1 tab of the systems Edge (port systems_cdp_port):
-search the instruction ID -> open it -> verify the exact ID and the account on Overview (the account must be the CSV's)
--> download every Received Document + the Audit Trail into CASES_ROOT\\.work\\<id> - <ACCOUNT> -> back to My Inbox.
-A finished case is announced in RUNTIME_ROOT\\pipeline\\downloads\\<id>.json; the coordinator adds the System 2 snapshot
-and moves the folder into CASES_ROOT, where Mission Control (Part 3) packs it while this part goes on.
-Documents table (2026-11-26): the Received Documents table (the one with a "Document ID" column) is read by its headers;
-each file is saved as '<Document ID>_<Document Name>'; a document this run already saved for an earlier instruction is
-copied from that folder instead of fetched again; the case's table goes into its folder as '_Documents Table.json'
-and into downloads\\<id>.json (`documents_table`), from which the coordinator builds the run's document map.
+The coordinator starts this part of the review using the cases selected from
+the BAM Excel report. It works one case at a time in the signed-in System 1
+session in Edge.
 
-Started by orchestrator/run_pipeline.py with --run-dir; never asks anything on the console (its output goes to the run
-folder's logs\\part1.log, progress lines to the one console through events\\part1.jsonl).  Rules kept from the
-original script: the UI steps, selectors, waits and download routes are unchanged.  Changed for the pipeline: the
-host/brand come from the shared config, Edge is joined (never launched here), the work happens only in tabs on System 1's
-host (your System 2 tab is never touched), Playwright starts the fast way (Part 3's driver start: drive letter, driver
-env, no system-drive writes), and the sign-in check / go / stop signals of shared/pipeline.py are honoured.
+1. Find the case in My Inbox and check its instruction ID and account number
+   on the Overview page against the report. Download files only once both
+   match, and report any case that could not be verified.
+2. Save the files listed under Received Documents, then save the Audit Trail
+   (the case's history). Keep a list of the documents alongside the files. If
+   the same document was already saved for another case in this run, try to
+   reuse a copy. Return to My Inbox for the next case.
+3. Tell the coordinator when the System 1 files are ready. The coordinator
+   adds the System 2 snapshot (a saved record of the account) and moves the
+   completed case out of the temporary work folder. Mission Control can then
+   include it in a bundle for review.
 """
 from __future__ import annotations
 
