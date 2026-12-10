@@ -144,7 +144,7 @@ export function MissionControl({ names, job, focus }: { names: any; job: any; fo
         {sel.length > 0 && (
           <motion.div initial={{ y: 90, opacity: 0, filter: "blur(8px)" }} animate={{ y: 0, opacity: 1, filter: "blur(0px)" }} exit={{ y: 90, opacity: 0, filter: "blur(8px)" }}
             transition={{ type: "spring", bounce: 0, duration: 0.42 }}
-            className="glass fixed bottom-8 left-[calc(50%+var(--side-half,136px))] z-30 flex -translate-x-1/2 items-center gap-6 rounded-[22px] py-3 pr-3 pl-6 shadow-[var(--float)]">
+            className="glass fixed bottom-8 left-1/2 z-30 flex -translate-x-1/2 items-center gap-6 rounded-[22px] py-3 pr-3 pl-6 shadow-[var(--float)]">
             <div className="text-[14px]"><span className="font-semibold">{sel.length}</span> bundle{sel.length === 1 ? "" : "s"} · <span className="tabular">{mb.toFixed(2)} MB</span></div>
             {err && <span className="max-w-xs text-[13px] text-fail">{err}</span>}
             <Button onClick={send} disabled={sending || busy}>{sending ? <Spinner /> : <Send className="h-4 w-4" />} Send to Mission Control</Button>
@@ -163,7 +163,7 @@ export function MissionControl({ names, job, focus }: { names: any; job: any; fo
 function SelectBox({ on, some, disabled, onClick, label }: { on: boolean; some?: boolean; disabled?: boolean; onClick: () => void; label: string }) {
   return (
     <button onClick={onClick} disabled={disabled} aria-pressed={on} aria-label={label}
-      className={cx("grid h-[22px] w-[22px] place-items-center rounded-[7px] transition-colors duration-150", on ? "bg-deep" : "bg-white shadow-[inset_0_0_0_1.5px_rgb(17_26_74/.2)]", disabled && "opacity-30")}>
+      className={cx("grid h-[22px] w-[22px] place-items-center rounded-[7px] transition-colors duration-150", on ? "bg-deep" : "bg-surface shadow-[inset_0_0_0_1.5px_rgb(255_255_255/.2)]", disabled && "opacity-30")}>
       <AnimatePresence>
         {(on || some) && (
           <motion.span initial={{ scale: 0.4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.4, opacity: 0 }} transition={{ type: "spring", bounce: 0.35, duration: 0.3 }}>
@@ -243,7 +243,7 @@ function Fields({ obj }: { obj: any }) {
     return (
       <ul className="space-y-2">
         {obj.map((x, i) => (
-          <li key={i} className="rounded-2xl bg-white p-3.5 text-[14px] shadow-[var(--lift)]">
+          <li key={i} className="rounded-2xl bg-surface p-3.5 text-[14px] shadow-[var(--lift)]">
             {typeof x === "object" ? <div className="space-y-1.5"><Fields obj={x} /></div> : String(x)}
           </li>
         ))}

@@ -209,13 +209,26 @@ def test_a_checkout_of_the_live_branch_is_live_and_serves_only_the_approved_modu
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     api = f"http://127.0.0.1:{httpd.server_address[1]}/api/"
     try:
-        assert json.loads(urllib.request.urlopen(api + "env", timeout=5).read()) == {"env": "live"}
+        env = json.loads(urllib.request.urlopen(api + "env", timeout=5).read())
+        assert env["env"] == "live" and set(env["names"]) >= {"system1", "system2"}     # live shows the names too
         for req in (api + "overview", urllib.request.Request(api + "start", data=b"{}", method="POST", headers={"X-CCLA": "1"})):
             with pytest.raises(urllib.error.HTTPError) as refused:
                 urllib.request.urlopen(req, timeout=5)
             assert refused.value.code == 404
     finally:
         httpd.shutdown()
+
+
+def test_setup_in_the_live_folder_asks_only_the_two_system_names(tmp_path, monkeypatch):
+    cfgfile = tmp_path / "sender_config.json"
+    cfgfile.write_text(json.dumps({"system1_name": "Old"}))
+    monkeypatch.setenv("SENDER_CONFIG", str(cfgfile))
+    monkeypatch.setattr(UI.sender, "environment", lambda *a: "live")
+    answers = iter(["Studio", ""])                                   # Enter keeps "System 2"
+    monkeypatch.setattr("builtins.input", lambda *_: next(answers))
+    assert UI.sender.main(["setup"]) == 0
+    saved = json.loads(cfgfile.read_text())
+    assert saved["system1_name"] == "Studio" and saved["system2_name"] == "System 2"
 
 
 def test_explore_page_logic_self_check():

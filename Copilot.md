@@ -70,10 +70,15 @@ them; a stash `azure-reviewer-wip` is parked). The shared core moved from `3_cop
   in committed files; no Co-Authored-By lines (local `commit-msg` hook removes them).
 
 - **Modules + test/live** (2026-12-10, user): the site is modular - **AI Statics Review** (Systems 1+2+3) and
-  **Population** (`ui/web/components/explore/`, "Explore the BAM report", no setup needed). Branch `main` = TEST (all
+  **Population** (`ui/web/components/explore/`, "Explore {System 1} queues", no setup needed). Branch `main` = TEST (all
   modules, amber badge); branch `live` = LIVE = what the user approved (S:\...\Live, a clone of `live`; now only
   Population). Live is detected from `.git\HEAD`; `LIVE` (page.tsx) + `LIVE_ROUTES` (server.py) list approved modules.
   Move `live` (`git push origin main:live`) ONLY when the user says to approve; never publish from inside the VDI.
+- **Site redesign** (2026-12-10, user): black/grey + the template's cream type (no navy/purple/pink), CCLA × FNZ logo
+  intro on every open (`Intro.tsx`), landing page (`Landing.tsx`, plain internal wording) -> "Open the tools" -> one
+  card per module -> slim top bar with the module's screens as tabs (no side menu). Art in `ui/web/public/art/`.
+  `/api/env` also returns the system names (every module, test and live); `Run.cmd setup` in the Live folder asks
+  only the two names (`core.names_setup_command`).
 
 Real runs happen on the work VDI, everything on `S:`. The repo is PUBLIC: every page address, host and brand pattern
 of System 1/2 lives only in the git-ignored config (pasted once in setup) - never put one in the code.

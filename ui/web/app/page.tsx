@@ -1,11 +1,13 @@
 "use client"
-import { AnimatePresence, LayoutGroup, motion, MotionConfig, useScroll, useTransform } from "framer-motion"
-import { Activity, FileText, LayoutGrid, Network, PanelLeftClose, PanelLeftOpen, Play, Send, Telescope, Trash2 } from "lucide-react"
-import { Fragment, useCallback, useEffect, useRef, useState } from "react"
+import { AnimatePresence, LayoutGroup, motion, MotionConfig } from "framer-motion"
+import { Activity, FileText, LayoutGrid, Network, Play, Send, Telescope, Trash2 } from "lucide-react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { get, spring, usePoll } from "@/lib/api"
-import { cx, Dot, Logo } from "@/components/ui"
+import { cx, Dot } from "@/components/ui"
 import { Pointer } from "@/components/Pointer"
 import { QuestionCard } from "@/components/QuestionCard"
+import { Intro } from "@/components/Intro"
+import { Brand, Landing, TestBadge, Tools } from "@/components/Landing"
 import { Home } from "@/components/Home"
 import { NewRun } from "@/components/NewRun"
 import { LiveRun } from "@/components/LiveRun"
@@ -15,156 +17,148 @@ import { Report } from "@/components/Report"
 import { ClearAll } from "@/components/ClearAll"
 import { BamExplorer } from "@/components/explore/BamExplorer"
 
-export type View = "home" | "run" | "live" | "mc" | "map" | "report" | "clean" | "explore"
+export type View = "landing" | "tools" | "home" | "run" | "live" | "mc" | "map" | "report" | "clean" | "explore"
+type Names = { system1: string; system2: string }
 
-const WIDE = 272, NARROW = 76                       // the sidebar open / compressed to its icons
-
-// Each module is a headed group in the side bar; a new module adds its screens with its own group name.
-const NAV: { id: View; label: string; icon: any; group: string }[] = [
-  { id: "home", label: "Overview", icon: LayoutGrid, group: "AI Statics Review" },
-  { id: "run", label: "New run", icon: Play, group: "AI Statics Review" },
-  { id: "live", label: "Live run", icon: Activity, group: "AI Statics Review" },
-  { id: "mc", label: "Mission Control", icon: Send, group: "AI Statics Review" },
-  { id: "map", label: "Documents map", icon: Network, group: "AI Statics Review" },
-  { id: "report", label: "Daily report", icon: FileText, group: "AI Statics Review" },
-  { id: "clean", label: "Clear all", icon: Trash2, group: "AI Statics Review" },
-  { id: "explore", label: "Explore the BAM report", icon: Telescope, group: "Population" },
+// Each module is a card on the tools page; its screens become the tabs of the top bar once it is open.
+// A new module adds its own entry here (group = the name LIVE and the server's LIVE_ROUTES know it by).
+const MODULES: { group: string; title: (n: Names) => string; text: (n: Names) => string; art: string
+  screens: { id: View; label: string; icon: any }[] }[] = [
+  {
+    group: "AI Statics Review", title: () => "AI Statics Review", art: "/art/step-report.webp",
+    text: (n) => `Checks each day's static changes end to end: ${n.system1} documents, ${n.system2} snapshots and the Mission Control review.`,
+    screens: [
+      { id: "home", label: "Overview", icon: LayoutGrid },
+      { id: "run", label: "New run", icon: Play },
+      { id: "live", label: "Live run", icon: Activity },
+      { id: "mc", label: "Mission Control", icon: Send },
+      { id: "map", label: "Documents map", icon: Network },
+      { id: "report", label: "Daily report", icon: FileText },
+      { id: "clean", label: "Clear all", icon: Trash2 },
+    ],
+  },
+  {
+    group: "Population", title: (n) => `Explore ${n.system1} queues`, art: "/art/step-gather.webp",
+    text: (n) => `Drop the BAM report or paste the ${n.system1} reports to see every dealing case whose client also has a static case.`,
+    screens: [{ id: "explore", label: "Explore queues", icon: Telescope }],
+  },
 ]
 // The modules approved for live (the S:\...\Live checkout of the 'live' branch); test shows them all.
 // Keep in step with LIVE_ROUTES in ui/server.py.
 const LIVE = ["Population"]
+const PLAIN: Names = { system1: "System 1", system2: "System 2" }
 
 // Keep track of the open screen and share the current job across the app.
 export default function Page() {
-  const [view, setView] = useState<View>("home")
+  const [view, setView] = useState<View>("landing")
+  const [ready, setReady] = useState(false)                 // the intro's curtain has lifted
+  const reveal = useCallback(() => setReady(true), [])
   const [focusRun, setFocusRun] = useState<string | null>(null)
-  const envPoll = usePoll(() => get<{ env: "test" | "live" }>("env"), 5000)
+  const envPoll = usePoll(() => get<{ env: "test" | "live"; names?: Names }>("env"), 5000)
   const env = envPoll.data?.env
   const test = env === "test"
-  const nav = env === "live" ? NAV.filter((n) => LIVE.includes(n.group)) : env ? NAV : []    // nothing until the server says which
-  useEffect(() => { if (env === "live") setView(nav[0].id) }, [env])   // eslint-disable-line react-hooks/exhaustive-deps
+  const modules = env === "live" ? MODULES.filter((m) => LIVE.includes(m.group)) : env ? MODULES : []   // nothing until the server says which
   const overview = usePoll(() => (test ? get("overview") : Promise.resolve(null)), 5000, [test])
   const live = usePoll(() => (test ? get("live?since=0") : Promise.resolve(null)), 1000, [test])
   const job = live.data?.job
   const running = job && job.code === null
-  const names = overview.data?.names
-  const [narrow, setNarrow] = useState(false)          // remembered on this computer
-  useEffect(() => setNarrow(localStorage.getItem("ccla-sidebar") === "narrow"), [])
-  // Remember whether the user prefers the navigation panel folded away.
-  const fold = () => setNarrow((n) => {
-    localStorage.setItem("ccla-sidebar", n ? "wide" : "narrow")
-    return !n
-  })
+  const names: Names = overview.data?.names || envPoll.data?.names || PLAIN
   // Open a screen and carry over a selected run if the user arrived from another screen.
   const go = useCallback((v: View, run?: string | null) => {
     if (run !== undefined) setFocusRun(run)
     setView(v)
   }, [])
-  // The large title collapses into a small glass bar once it scrolls away (wayfinding on long screens).
   const mainRef = useRef<HTMLElement>(null)
-  const { scrollY } = useScroll({ container: mainRef })
-  const barOpacity = useTransform(scrollY, [70, 110], [0, 1])
-  const barY = useTransform(scrollY, [70, 110], [-8, 0])
-  const barEvents = useTransform(barOpacity, (o) => (o > 0.5 ? "auto" : "none"))
-  const here = NAV.find((n) => n.id === view)!
+  const mod = modules.find((m) => m.screens.some((s) => s.id === view))
+  const screen = view === "landing" || view === "tools" || mod                // a tool screen only if its module is allowed here
 
-  // Show the navigation and the section selected in it.
   return (
     <MotionConfig reducedMotion="user" transition={spring}>
       <div className="aura" />
       <div className="grain" />
-      <div className="relative flex h-screen overflow-hidden" style={{ ["--side-half" as any]: `${(narrow ? NARROW : WIDE) / 2}px` }}>
-        <motion.aside initial={false} animate={{ width: narrow ? NARROW : WIDE }} transition={{ type: "spring", bounce: 0, duration: 0.35 }}
-          className="glass relative z-20 flex shrink-0 flex-col overflow-hidden border-r border-line">
-          <div className={cx("relative pt-7 pb-6", narrow ? "px-0" : "px-6")}>
-            {narrow ? (
-              <div className="flex justify-center"><img src="/brand/icon.svg" alt="CCLA AI" className="h-[30px] w-[30px]" /></div>
-            ) : (
-              <div className="w-[224px]">
-                <div className="flex items-center gap-3 text-ink">
-                  <Logo src="/brand/ccla.svg" label="CCLA" className="h-[26px] w-[69px]" />
-                  <span className="text-[13px] font-light text-ink-3">×</span>
-                  <Logo src="/brand/fnz.svg" label="FNZ" className="h-[19px] w-[56px]" />
-                </div>
-                <div className="mt-4 leading-tight">
-                  <div className="text-[15px] font-semibold tracking-[-0.01em]">CCLA AI</div>
-                  <div className="text-[13px] text-ink-3">Statics Daily Oversight</div>
-                </div>
-                {test && <div className="mt-3 inline-flex h-6 items-center gap-1.5 rounded-full bg-review/12 px-2.5 text-[12px] font-semibold text-review">
-                  <span className="h-1.5 w-1.5 rounded-full bg-review" /> Test environment</div>}
-              </div>
-            )}
-            {narrow && test && <div className="mx-auto mt-3 w-fit rounded-full bg-review/12 px-2 py-0.5 text-[10px] font-bold text-review" title="Test environment">TEST</div>}
-            <button onClick={fold} aria-label={narrow ? "Open the side bar" : "Compress the side bar"} title={narrow ? "Open the side bar" : "Compress the side bar"}
-              aria-expanded={!narrow}
-              className={cx("grid h-8 w-8 place-items-center rounded-lg text-ink-3 transition-colors hover:bg-ink/5 hover:text-deep",
-                narrow ? "mx-auto mt-4" : "absolute top-6 right-3")}>
-              {narrow ? <PanelLeftOpen className="h-[18px] w-[18px]" strokeWidth={1.8} /> : <PanelLeftClose className="h-[18px] w-[18px]" strokeWidth={1.8} />}
-            </button>
-          </div>
-          <LayoutGroup id="nav">
-            <nav className="flex flex-col gap-0.5 px-3">
-              {nav.map(({ id, label, icon: Icon, group }, i) => {
-                const on = view === id
-                const heading = group !== nav[i - 1]?.group && (narrow ? <div className={cx("mx-auto my-2 h-px w-8 bg-line", !i && "hidden")} />
-                  : <div className={cx("eyebrow px-3 pb-1.5 text-ink-3", i ? "pt-5" : "pt-1")}>{group}</div>)
-                return <Fragment key={id}>{heading}
-                  <motion.button onClick={() => go(id)} whileTap={{ scale: 0.98 }} title={narrow ? label : undefined} aria-label={label}
-                    className={cx("relative flex h-10 items-center gap-3 rounded-xl text-left text-[14px] transition-colors", narrow ? "justify-center px-0" : "px-3",
-                      on ? "text-ink" : "text-ink-2 hover:text-ink")}>
-                    {on && <motion.span layoutId="nav-pill" className="absolute inset-0 rounded-xl bg-white shadow-[var(--lift)]" />}
-                    <Icon className={cx("relative h-[18px] w-[18px] shrink-0", on ? "text-deep" : "text-ink-3")} strokeWidth={1.8} />
-                    {!narrow && <span className="relative flex-1 whitespace-nowrap font-medium">{label}</span>}
-                    {((id === "live" && job?.kind === "run") || (id === "mc" && job?.kind === "send")) && running &&
-                      <span className={cx(narrow ? "absolute top-2 right-2" : "relative")}><Dot tone="work" pulse /></span>}
-                  </motion.button></Fragment>
-              })}
-            </nav>
-          </LayoutGroup>
-          {envPoll.error && <div className={cx("mt-auto pb-6", narrow ? "px-0" : "px-6")}>
-            {narrow ? <p className="text-center text-[16px] text-fail" title="The CCLA AI window lost its server. Is Run.cmd still open?">!</p>
-              : <p className="text-[12px] text-fail">The CCLA AI window lost its server. Is Run.cmd still open?</p>}
-          </div>}
-        </motion.aside>
-
-        <main ref={mainRef} className="scroll-thin relative z-10 flex-1 overflow-y-auto">
-          <div className="sticky top-0 z-30 h-0">
-            <motion.div style={{ opacity: barOpacity, y: barY, pointerEvents: barEvents as any }}
-              className="glass flex h-14 items-center gap-3 border-b border-line px-10 shadow-[0_8px_24px_-18px_rgb(17_26_74/.35)]">
-              <here.icon className="h-4 w-4 text-deep" strokeWidth={1.9} />
-              <span className="text-[14px] font-semibold tracking-[-0.01em]">{here.label}</span>
-              <span className="flex-1" />
-              {running && view !== (job?.kind === "send" ? "mc" : "live") && (
-                <button onClick={() => go(job?.kind === "send" ? "mc" : "live")}
-                  className="flex h-8 items-center gap-2 rounded-full bg-sky/12 px-3 text-[12.5px] font-medium text-deep transition-colors hover:bg-sky/20">
-                  <Dot tone="work" pulse /> {job?.kind === "send" ? "Sending to Mission Control" : "Run in progress"}
-                </button>
-              )}
-              <button onClick={() => mainRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
-                className="h-8 rounded-full px-3 text-[12.5px] font-medium text-ink-3 transition-colors hover:text-ink">Back to top</button>
-            </motion.div>
-          </div>
-          <div className="mx-auto max-w-[1280px] px-10 py-10">
-            <AnimatePresence mode="wait" initial={false} onExitComplete={() => mainRef.current?.scrollTo({ top: 0 })}>
-              {nav.some((n) => n.id === view) && <motion.div key={view}
-                initial={{ opacity: 0, y: 12, filter: "blur(4px)" }}
-                animate={{ opacity: 1, y: 0, filter: "blur(0px)", transitionEnd: { filter: "none", transform: "none" } }}
-                exit={{ opacity: 0, y: -4, filter: "blur(2px)", transition: { duration: 0.12 } }}>
-                {view === "home" && <Home overview={overview.data} live={live.data} go={go} />}
-                {view === "run" && <NewRun overview={overview.data} busy={!!running} onStarted={() => go("live")} />}
-                {view === "live" && <LiveRun live={live.data} overview={overview.data} go={go} />}
-                {view === "mc" && <MissionControl names={names} job={job} focus={focusRun} />}
-                {view === "map" && <MapView runs={overview.data?.runs || []} focus={focusRun} system1={names?.system1 || "System 1"} />}
-                {view === "report" && <Report />}
-                {view === "clean" && <ClearAll job={job} onNewRun={() => go("run")} />}
-                {view === "explore" && <BamExplorer />}
-              </motion.div>}
-            </AnimatePresence>
-          </div>
-        </main>
-      </div>
+      <AnimatePresence mode="wait" initial={false}>
+        {view === "landing" ? (
+          <motion.div key="landing" className="relative" exit={{ opacity: 0, transition: { duration: 0.25 } }}>
+            <Landing ready={ready} test={test} lost={!!envPoll.error} onTools={() => go("tools")} />
+          </motion.div>
+        ) : (
+          <motion.div key="app" className="relative flex h-screen flex-col" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <TopBar module={mod} view={view} go={go} test={test} job={job} running={!!running} lost={!!envPoll.error} />
+            <main ref={mainRef} className="relative z-10 flex-1 overflow-y-auto">
+              <AnimatePresence mode="wait" initial={false} onExitComplete={() => mainRef.current?.scrollTo({ top: 0 })}>
+                {screen && <motion.div key={view}
+                  initial={{ opacity: 0, y: 12, filter: "blur(4px)" }}
+                  animate={{ opacity: 1, y: 0, filter: "blur(0px)", transitionEnd: { filter: "none", transform: "none" } }}
+                  exit={{ opacity: 0, y: -4, filter: "blur(2px)", transition: { duration: 0.12 } }}>
+                  {view === "tools" ? (
+                    <Tools tools={modules.map((m) => ({
+                      id: m.group, title: m.title(names), text: m.text(names), art: m.art,
+                      screens: m.screens.map((s) => s.label), open: () => go(m.screens[0].id),
+                    }))} />
+                  ) : (
+                    <div className="mx-auto max-w-[1280px] px-10 py-10">
+                      {view === "home" && <Home overview={overview.data} live={live.data} go={go} />}
+                      {view === "run" && <NewRun overview={overview.data} busy={!!running} onStarted={() => go("live")} />}
+                      {view === "live" && <LiveRun live={live.data} overview={overview.data} go={go} />}
+                      {view === "mc" && <MissionControl names={overview.data?.names} job={job} focus={focusRun} />}
+                      {view === "map" && <MapView runs={overview.data?.runs || []} focus={focusRun} system1={names.system1} />}
+                      {view === "report" && <Report />}
+                      {view === "clean" && <ClearAll job={job} onNewRun={() => go("run")} />}
+                      {view === "explore" && <BamExplorer system1={names.system1} />}
+                    </div>
+                  )}
+                </motion.div>}
+              </AnimatePresence>
+            </main>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <Intro onReveal={reveal} />
       <QuestionCard job={job} />
       <Pointer />
     </MotionConfig>
+  )
+}
+
+/** The slim bar over every tool screen: logos (home), Tools, the open module's screens as tabs, run status, test badge. */
+function TopBar({ module: mod, view, go, test, job, running, lost }: {
+  module?: (typeof MODULES)[number]; view: View; go: (v: View) => void; test: boolean; job: any; running: boolean; lost: boolean
+}) {
+  const busyOn = job?.kind === "send" ? "mc" : "live"
+  return (
+    <header className="glass relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-line px-6">
+      <button onClick={() => go("landing")} aria-label="Back to the start page" className="mr-2 rounded-lg px-1 py-1"><Brand small /></button>
+      <span className="h-5 w-px bg-line" />
+      <button onClick={() => go("tools")}
+        className={cx("h-8 rounded-full px-3 text-[13px] font-medium transition-colors", view === "tools" ? "bg-white/[.08] text-ink" : "text-ink-2 hover:text-ink")}>Tools</button>
+      {mod && <>
+        <span className="text-[13px] text-ink-3">/</span>
+        <LayoutGroup id="tabs">
+          <nav className="scroll-thin flex min-w-0 items-center gap-0.5 overflow-x-auto">
+            {mod.screens.map(({ id, label, icon: Icon }) => {
+              const on = view === id
+              return (
+                <motion.button key={id} onClick={() => go(id)} whileTap={{ scale: 0.97 }} aria-current={on ? "page" : undefined}
+                  className={cx("relative flex h-8 shrink-0 items-center gap-2 rounded-full px-3 text-[13px] font-medium transition-colors", on ? "text-ink" : "text-ink-2 hover:text-ink")}>
+                  {on && <motion.span layoutId="tab-pill" className="absolute inset-0 rounded-full bg-white/[.09] shadow-[inset_0_0_0_1px_rgb(255_255_255/.08)]" />}
+                  <Icon className={cx("relative h-[15px] w-[15px]", on ? "text-sky" : "text-ink-3")} strokeWidth={1.8} />
+                  <span className="relative whitespace-nowrap">{label}</span>
+                  {((id === "live" && job?.kind === "run") || (id === "mc" && job?.kind === "send")) && running && <span className="relative"><Dot tone="work" pulse /></span>}
+                </motion.button>
+              )
+            })}
+          </nav>
+        </LayoutGroup>
+      </>}
+      <span className="flex-1" />
+      {running && view !== busyOn && (
+        <button onClick={() => go(busyOn)}
+          className="flex h-8 shrink-0 items-center gap-2 rounded-full bg-sky/12 px-3 text-[12.5px] font-medium text-sky transition-colors hover:bg-sky/20">
+          <Dot tone="work" pulse /> {job?.kind === "send" ? "Sending to Mission Control" : "Run in progress"}
+        </button>
+      )}
+      {lost && <span className="shrink-0 text-[12px] text-fail" title="The CCLA AI window lost its server. Is Run.cmd still open?">Server lost: is Run.cmd still open?</span>}
+      {test && <span className="shrink-0"><TestBadge /></span>}
+    </header>
   )
 }

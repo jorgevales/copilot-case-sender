@@ -10,8 +10,8 @@ import { instructionState, LEGEND, LiveDot, MC_LOOK, McIndex, McState, StatePill
 /** The two links a reviewer needs; "same customer only" is left out (every card in a group already shares it). */
 // Give each kind of relationship a consistent name and line style.
 export const LINKS: Record<string, { label: string; stroke: string; width: number; dash?: string }> = {
-  strong: { label: "Same document", stroke: "#00517f", width: 3 },
-  likely: { label: "Related", stroke: "#52aee3", width: 2, dash: "7 6" },
+  strong: { label: "Same document", stroke: "#8a8780", width: 3 },
+  likely: { label: "Related", stroke: "#d6d3cc", width: 2, dash: "7 6" },
 }
 
 /** The map's reasons in a few plain words each. */
@@ -291,7 +291,7 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => (drag.current = null)}>
         <motion.div className="absolute top-0 left-0 origin-top-left" style={{ transform, width: L.width, height: L.height }}>
           {L.clusters.map((cl: any) => (
-            <div key={cl.c.client_number} className="absolute rounded-[30px] bg-white/75 shadow-[0_0_0_1px_rgb(17_26_74/.07),0_10px_40px_-24px_rgb(17_26_74/.25)]" style={{ left: cl.x, top: cl.y, width: cl.w, height: cl.h }}>
+            <div key={cl.c.client_number} className="absolute rounded-[30px] bg-surface/75 shadow-[0_0_0_1px_rgb(255_255_255/.07),0_10px_40px_-24px_rgb(0_0_0/.25)]" style={{ left: cl.x, top: cl.y, width: cl.w, height: cl.h }}>
               <div className="px-[24px] pt-[18px]">
                 <div className="truncate text-[19px] font-semibold tracking-[-0.018em]">{cl.c.client_names?.[0] || `Client ${cl.c.client_number}`}</div>
                 <div className="font-mono text-[11px] text-ink-3">{cl.c.client_number}</div>
@@ -326,9 +326,9 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
             const verdict = st === "pass" || st === "review" || st === "fail"
             return (
               <div key={c.id} data-card={c.id} onPointerEnter={() => !drag.current && setHover(c.id)} onPointerLeave={() => setHover((h) => (h === c.id ? null : h))}
-                className={cx("absolute flex cursor-pointer items-center gap-3 rounded-2xl bg-white px-3.5 transition-[opacity,box-shadow] duration-200",
-                  sel === c.id ? "shadow-[0_0_0_2.5px_#52aee3,0_12px_30px_-10px_rgb(0_81_127/.45)]" : "shadow-[0_1px_2px_rgb(17_26_74/.06),0_0_0_1px_rgb(17_26_74/.1)] hover:shadow-[0_0_0_1.5px_rgb(82_174_227/.7),0_8px_20px_-8px_rgb(0_81_127/.3)]",
-                  st === "held" && "bg-white/60 shadow-[0_0_0_1px_rgb(17_26_74/.12)]",
+                className={cx("absolute flex cursor-pointer items-center gap-3 rounded-2xl bg-surface px-3.5 transition-[opacity,box-shadow] duration-200",
+                  sel === c.id ? "shadow-[0_0_0_2.5px_#d6d3cc,0_12px_30px_-10px_rgb(214_211_204/.45)]" : "shadow-[0_1px_2px_rgb(0_0_0/.06),0_0_0_1px_rgb(255_255_255/.1)] hover:shadow-[0_0_0_1.5px_rgb(214_211_204/.7),0_8px_20px_-8px_rgb(214_211_204/.3)]",
+                  st === "held" && "bg-surface/60 shadow-[0_0_0_1px_rgb(255_255_255/.12)]",
                   dim && "opacity-30")}
                 style={{ left: c.x, top: c.y, width: CW, height: CH }}>
                 <div className="min-w-0 flex-1">
@@ -343,7 +343,7 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
       </div>
 
       {/* top bar */}
-      <div data-ui className="glass absolute top-5 left-5 right-5 flex h-14 bg-white/[.88] items-center gap-5 rounded-2xl px-5 shadow-[var(--float)]">
+      <div data-ui className="glass absolute top-5 left-5 right-5 flex h-14 bg-surface/[.88] items-center gap-5 rounded-2xl px-5 shadow-[var(--float)]">
         <div className="min-w-0 shrink-0">
           <span className="text-[15px] font-semibold">Documents map</span>
           {run && <span className="ml-2 text-[13px] text-ink-3">{runLabel(run)}</span>}
@@ -360,7 +360,7 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
           </motion.button>
         )}
         <div className="relative ml-auto w-72 shrink-0">
-          <label className="flex h-9 items-center gap-2 rounded-xl bg-white/80 px-3 ring-1 ring-line focus-within:ring-2 focus-within:ring-sky">
+          <label className="flex h-9 items-center gap-2 rounded-xl bg-surface/80 px-3 ring-1 ring-line focus-within:ring-2 focus-within:ring-sky">
             <Search className="h-4 w-4 text-ink-3" />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a customer or account" className="w-full bg-transparent text-[13px] outline-none"
               onKeyDown={(e) => {
@@ -371,7 +371,7 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
           <AnimatePresence>
             {results.length > 0 && (
               <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.15 }}
-                className="absolute top-11 right-0 left-0 overflow-hidden rounded-xl bg-white p-1 shadow-[var(--float)]">
+                className="absolute top-11 right-0 left-0 overflow-hidden rounded-xl bg-surface p-1 shadow-[var(--float)]">
                 {results.map((c) => (
                   <button key={c.client_number} onClick={() => goTo(c.client_number)}
                     className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-[13px] hover:bg-canvas">
@@ -383,7 +383,7 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
             )}
             {t && !results.length && (
               <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.15 }}
-                className="absolute top-11 right-0 left-0 rounded-xl bg-white px-4 py-3 text-[13px] text-ink-3 shadow-[var(--float)]">No match</motion.div>
+                className="absolute top-11 right-0 left-0 rounded-xl bg-surface px-4 py-3 text-[13px] text-ink-3 shadow-[var(--float)]">No match</motion.div>
             )}
           </AnimatePresence>
         </div>
@@ -420,7 +420,7 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
       <AnimatePresence>
         {s && sel && (
           <motion.aside data-ui key="panel" initial={{ x: 420 }} animate={{ x: 0 }} exit={{ x: 420 }} transition={{ type: "spring", bounce: 0, duration: 0.4 }}
-            className="absolute top-24 right-5 bottom-5 flex w-[372px] flex-col overflow-hidden rounded-3xl bg-white shadow-[var(--float)]">
+            className="absolute top-24 right-5 bottom-5 flex w-[372px] flex-col overflow-hidden rounded-3xl bg-surface shadow-[var(--float)]">
             <div className="border-b border-line p-6">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -451,7 +451,7 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
                         </span>
                       </div>
                       <div className="mt-2 flex flex-wrap gap-1.5">
-                        {plainReasons(r.reasons).map((p) => <span key={p} className="rounded-full bg-white px-2.5 py-0.5 text-[12px] text-ink-2">{p}</span>)}
+                        {plainReasons(r.reasons).map((p) => <span key={p} className="rounded-full bg-surface px-2.5 py-0.5 text-[12px] text-ink-2">{p}</span>)}
                       </div>
                     </button>
                   )

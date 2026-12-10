@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 
 /* The app's own cursor (iPadOS-style, translated for a mouse).  It replaces the system arrow:
- *  - a navy DOT is the pointer itself: moved on every mouse event, never on a spring (no lag, ever)
+ *  - a cream DOT is the pointer itself: moved on every mouse event, never on a spring (no lag, ever)
  *  - a soft RING trails it on a critically damped spring (Apple: damping 1.0, response 0.15 s)
  *  - over anything clickable the ring grows a little (response 0.28 s); it never fills or covers the control
  *  - small controls lean towards the mouse by a few pixels and settle back when it leaves (interruptible)

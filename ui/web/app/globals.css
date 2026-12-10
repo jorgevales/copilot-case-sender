@@ -2,29 +2,32 @@
 
 /* Give the app common names for its colours, fonts and other appearance choices. */
 @theme inline {
-  --font-sans: var(--font-figtree), "Figtree", system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono), "Geist Mono", ui-monospace, monospace;
-  --color-ink: #111a4a;
-  --color-ink-2: rgb(17 26 74 / 0.62);
-  --color-ink-3: rgb(17 26 74 / 0.42);
-  --color-line: rgb(17 26 74 / 0.08);
-  --color-canvas: #f6f7f9;
-  --color-deep: #00517f;
-  --color-sky: #52aee3;
-  --color-mist: #9ed2fc;
-  --color-teal: #167e6c;
-  --color-pass: #13895f;
-  --color-review: #b7791f;
-  --color-fail: #cf3d3d;
+  --font-sans: var(--font-plex), "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), "IBM Plex Mono", ui-monospace, monospace;
+  /* Black and grey theme (template colours): ink is the (light) text colour, night the page, surface the cards, canvas the inset fields */
+  --color-night: #0a0a0a;
+  --color-surface: #161616;
+  --color-ink: #f5f4f0;                              /* the template's cream, for type */
+  --color-ink-2: rgb(245 244 240 / 0.68);
+  --color-ink-3: rgb(245 244 240 / 0.46);
+  --color-line: rgb(255 255 255 / 0.08);
+  --color-canvas: #111111;
+  --color-deep: #8a8780;
+  --color-sky: #d6d3cc;
+  --color-mist: #e7e5df;
+  --color-teal: #a8a6a0;
+  --color-pass: #3ccf91;
+  --color-review: #e8a93a;
+  --color-fail: #f26b6b;
 }
 
 /* Set the main colours and visual defaults shared by all screens. */
 :root {
   --spring: cubic-bezier(0.22, 1, 0.36, 1);
-  --ring: 0 0 0 1px rgb(17 26 74 / 0.07);
-  --lift: 0 1px 2px rgb(17 26 74 / 0.04), 0 0 0 1px rgb(17 26 74 / 0.06);
-  --float: 0 12px 40px -12px rgb(17 26 74 / 0.18), 0 0 0 1px rgb(17 26 74 / 0.06);
-  color-scheme: light;
+  --ring: 0 0 0 1px rgb(255 255 255 / 0.08);
+  --lift: 0 1px 2px rgb(0 0 0 / 0.3), 0 0 0 1px rgb(255 255 255 / 0.07), inset 0 1px 0 rgb(255 255 255 / 0.04);
+  --float: 0 16px 44px -14px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.09);
+  color-scheme: dark;
 }
 
 html,
@@ -33,10 +36,10 @@ body {
 }
 
 body {
-  background: var(--color-canvas);
+  background: var(--color-night);
   color: var(--color-ink);
-  font-family: var(--font-sans);
-  font-feature-settings: "ss01", "cv11";
+  font-family: var(--font-plex), "IBM Plex Sans", system-ui, sans-serif;   /* @theme inline emits no --font-sans variable */
+  font-feature-settings: "ss02";
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -51,7 +54,7 @@ body {
   line-height: 1.15;
 }
 .eyebrow {
-  font-family: var(--font-mono);
+  font-family: var(--font-plex-mono), "IBM Plex Mono", ui-monospace, monospace;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   font-size: 11px;
@@ -64,15 +67,15 @@ body {
 /* Gather styles reused by controls, cards and other visible pieces. */
 @layer components {
   .card {
-    background: white;
+    background-color: var(--color-surface);
     border-radius: 24px;
     box-shadow: var(--lift);
   }
 
   .glass {
-    background: rgb(255 255 255 / 0.72);
-    backdrop-filter: blur(24px) saturate(180%);
-    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    background-color: rgb(18 18 18 / 0.72);
+    backdrop-filter: blur(24px) saturate(160%);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
   }
 
   /* Light that follows the mouse across a card (Pointer.tsx sets --mx / --my / --spot); after .card and .glass so
@@ -80,7 +83,7 @@ body {
   .card,
   .spot {
     background-image: radial-gradient(520px circle at var(--mx, 50%) var(--my, 50%),
-        rgb(82 174 227 / calc(0.09 * var(--spot))), rgb(82 174 227 / calc(0.025 * var(--spot))) 40%, transparent 62%);
+        rgb(255 255 255 / calc(0.05 * var(--spot))), rgb(255 255 255 / calc(0.015 * var(--spot))) 40%, transparent 62%);
     transition: --spot 0.5s var(--spring);
   }
 
@@ -95,13 +98,13 @@ body {
     transition: box-shadow 0.18s, background-color 0.18s;
   }
   .field:hover {
-    box-shadow: inset 0 0 0 1px rgb(17 26 74 / 0.16);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18);
   }
   .field:focus,
   .field:focus-visible {
     outline: none;
-    background-color: white;
-    box-shadow: inset 0 0 0 2px var(--color-sky), 0 0 0 4px rgb(82 174 227 / 0.14);
+    background-color: var(--color-surface);
+    box-shadow: inset 0 0 0 2px var(--color-sky), 0 0 0 4px rgb(214 211 204 / 0.16);
   }
   .field:disabled {
     opacity: 0.5;
@@ -126,11 +129,15 @@ body {
   initial-value: 50%;
 }
 
-/* The app's own cursor (Pointer.tsx): a navy dot (the pointer) inside a trailing ring.  The system arrow is hidden
+/* The app's own cursor (Pointer.tsx): a cream dot (the pointer) inside a trailing ring.  The system arrow is hidden
    only while the layer runs (html.own-cursor is set by its script). */
 html.own-cursor,
 html.own-cursor * {
   cursor: none !important;
+  scrollbar-width: none;                              /* a native scrollbar always draws the system arrow */
+}
+html.own-cursor ::-webkit-scrollbar {
+  display: none;
 }
 .own-cursor-layer {
   position: fixed;
@@ -150,18 +157,18 @@ html.own-cursor * {
 /* No blend mode: blending a moving layer made the browser repaint the page under it on every frame */
 .pointer-ring-body {
   border-radius: 50%;
-  border: 1.5px solid rgb(17 26 74 / 0.32);
+  border: 1.5px solid rgb(245 244 240 / 0.38);
   transition: border-color 0.25s;
 }
 /* Over something clickable: a slightly larger, slightly stronger ring - never a fill over the control */
 [data-mode="hover"] .pointer-ring-body {
-  border-color: rgb(17 26 74 / 0.45);
+  border-color: rgb(231 229 223 / 0.7);
 }
 [data-mode="away"] .pointer-ring,
 [data-mode="away"] .pointer-dot {
   opacity: 0;
 }
-/* The dot: navy with a thin white edge, so it stays visible on the navy buttons too */
+/* The dot: cream with a thin black edge, so it stays visible on the light buttons too */
 .pointer-dot > span {
   position: absolute;
   left: -4px;
@@ -170,7 +177,7 @@ html.own-cursor * {
   height: 8px;
   border-radius: 999px;
   background: var(--color-ink);
-  box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.95), 0 1px 3px rgb(17 26 74 / 0.35);
+  box-shadow: 0 0 0 1.5px rgb(10 10 10 / 0.9), 0 1px 4px rgb(0 0 0 / 0.5);
   transition: width 0.18s var(--spring), height 0.18s var(--spring), left 0.18s var(--spring), top 0.18s var(--spring),
     border-radius 0.18s var(--spring), transform 0.12s var(--spring);
 }
@@ -187,11 +194,11 @@ html.own-cursor-down .pointer-dot > span {
 }
 
 ::selection {
-  background: rgb(82 174 227 / 0.28);
+  background: rgb(214 211 204 / 0.28);
 }
 
 .gradient-text {
-  background: linear-gradient(90deg, #111a4a 0%, #00517f 45%, #52aee3 80%, #9ed2fc 100%);
+  background: linear-gradient(90deg, #f5f4f0 0%, #e7e5df 45%, #d6d3cc 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -213,8 +220,8 @@ html.own-cursor-down .pointer-dot > span {
   transition: transform 1.4s var(--spring);
   will-change: transform;
   background:
-    radial-gradient(60rem 30rem at 85% -10%, rgb(82 174 227 / 0.16), transparent 70%),
-    radial-gradient(40rem 26rem at 30% 110%, rgb(158 210 252 / 0.14), transparent 70%);
+    radial-gradient(60rem 30rem at 85% -10%, rgb(138 135 128 / 0.16), transparent 70%),
+    radial-gradient(40rem 26rem at 30% 110%, rgb(90 88 84 / 0.14), transparent 70%);
 }
 .grain {
   position: fixed;
@@ -230,7 +237,7 @@ html.own-cursor-down .pointer-dot > span {
 }
 
 .shimmer {
-  background: linear-gradient(90deg, rgb(82 174 227 / 0.15) 0%, rgb(82 174 227 / 0.45) 50%, rgb(82 174 227 / 0.15) 100%);
+  background: linear-gradient(90deg, rgb(214 211 204 / 0.15) 0%, rgb(214 211 204 / 0.45) 50%, rgb(214 211 204 / 0.15) 100%);
   background-size: 200% 100%;
   animation: shimmer 1.6s linear infinite;
 }
@@ -254,14 +261,14 @@ html.own-cursor-down .pointer-dot > span {
   border-radius: inherit;
   padding: 2px;
   pointer-events: none;
-  background: conic-gradient(from var(--mc-a), transparent 0 62%, rgb(82 174 227 / 0.25) 74%, #52aee3 90%, #00517f 97%, transparent 100%);
+  background: conic-gradient(from var(--mc-a), transparent 0 62%, rgb(214 211 204 / 0.25) 74%, #f5f4f0 90%, #8a8780 97%, transparent 100%);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   animation: mc-orbit 2.6s linear infinite;
 }
 .mc-live {
-  box-shadow: 0 0 0 1px rgb(82 174 227 / 0.35), 0 10px 30px -12px rgb(0 81 127 / 0.45);
+  box-shadow: 0 0 0 1px rgb(214 211 204 / 0.35), 0 10px 30px -12px rgb(0 81 127 / 0.45);
 }
 @keyframes mc-orbit {
   to {
@@ -298,16 +305,16 @@ html.own-cursor-down .pointer-dot > span {
 }
 @keyframes flash {
   0% {
-    box-shadow: 0 0 0 0 rgb(82 174 227 / 0.65);
+    box-shadow: 0 0 0 0 rgb(214 211 204 / 0.65);
   }
   100% {
-    box-shadow: 0 0 0 18px rgb(82 174 227 / 0);
+    box-shadow: 0 0 0 18px rgb(214 211 204 / 0);
   }
 }
 
 .scroll-thin {
   scrollbar-width: thin;
-  scrollbar-color: rgb(17 26 74 / 0.18) transparent;
+  scrollbar-color: rgb(255 255 255 / 0.18) transparent;
 }
 
 /* In the base layer, so Tailwind's utilities (text-white ...) still win */
@@ -325,7 +332,7 @@ html.own-cursor-down .pointer-dot > span {
     -webkit-tap-highlight-color: transparent;
   }
   :focus-visible {
-    outline: 2px solid #52aee3;
+    outline: 2px solid #d6d3cc;
     outline-offset: 2px;
     border-radius: 10px;
   }
@@ -344,7 +351,7 @@ html.own-cursor-down .pointer-dot > span {
   /* still clearly "live", just without movement: a steady blue edge */
   .mc-live::after {
     animation: none;
-    background: #52aee3;
+    background: #d6d3cc;
   }
   .mc-comet {
     animation: none;
@@ -354,7 +361,7 @@ html.own-cursor-down .pointer-dot > span {
 /* Use more solid surfaces when the computer asks for less transparency. */
 @media (prefers-reduced-transparency: reduce) {
   .glass {
-    background: white;
+    background: var(--color-surface);
     backdrop-filter: none;
   }
 }
@@ -362,7 +369,7 @@ html.own-cursor-down .pointer-dot > span {
 @media (prefers-contrast: more) {
   .card,
   .glass {
-    box-shadow: 0 0 0 1px rgb(17 26 74 / 0.5);
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.55);
   }
 }
 .timeline-workspace {
@@ -378,7 +385,7 @@ html.own-cursor-down .pointer-dot > span {
   overflow: auto;
   @apply border border-line;
   border-radius: 16px;
-  background: rgb(255 255 255 / .58);
+  background: rgb(22 22 22 / .58);
 }
 .timeline-stage { position: relative; }
 .timeline-column {
@@ -409,45 +416,46 @@ html.own-cursor-down .pointer-dot > span {
   overflow: hidden;
   border-radius: 999px;
   padding: 3px 8px;
-  background: var(--timeline-type-bg, #e7eff6);
-  color: var(--timeline-type-text, #00517f);
+  background: var(--timeline-type-bg, rgb(214 211 204 / .14));
+  color: var(--timeline-type-text, #e7e5df);
   font-size: 11px;
   font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
   vertical-align: middle;
 }
-.timeline-type[data-sub="Change of Address"] { --timeline-type-bg: #ddf3ec; --timeline-type-text: #0f6b5c; }
-.timeline-type[data-sub="Bank Details Update"] { --timeline-type-bg: #ebe6fb; --timeline-type-text: #5b3fb0; }
-.timeline-type[data-sub="Name Change"] { --timeline-type-bg: #fbefd9; --timeline-type-text: #9a5a06; }
-.timeline-type[data-sub="Withdrawal"] { --timeline-type-bg: #e3ecfd; --timeline-type-text: #1d4ed8; }
-.timeline-type[data-sub="Transfer In"] { --timeline-type-bg: #fbe5ef; --timeline-type-text: #a3255f; }
-.timeline-type[data-sub="Power of Attorney"] { --timeline-type-bg: #eef3d6; --timeline-type-text: #5f6b0f; }
+/* One hue per common Sub Worktype - blues, teals, ambers and greens only (no violet or pink) */
+.timeline-type[data-sub="Change of Address"] { --timeline-type-bg: rgb(150 148 142 / .16); --timeline-type-text: #cfccc5; }
+.timeline-type[data-sub="Bank Details Update"] { --timeline-type-bg: rgb(138 135 128 / .2); --timeline-type-text: #d6d3cc; }
+.timeline-type[data-sub="Name Change"] { --timeline-type-bg: rgb(232 169 58 / .16); --timeline-type-text: #e6e3dc; }
+.timeline-type[data-sub="Withdrawal"] { --timeline-type-bg: rgb(160 158 152 / .18); --timeline-type-text: #c4c1ba; }
+.timeline-type[data-sub="Transfer In"] { --timeline-type-bg: rgb(185 183 177 / .16); --timeline-type-text: #dedbd4; }
+.timeline-type[data-sub="Power of Attorney"] { --timeline-type-bg: rgb(120 118 112 / .16); --timeline-type-text: #b8b5ae; }
 button.timeline-type:hover, button.timeline-type[aria-pressed="true"] { box-shadow: inset 0 0 0 1px currentColor; }
-.timeline-voided .timeline-type { --timeline-type-bg: #e9eef3; --timeline-type-text: #52647b; }
+.timeline-voided .timeline-type { --timeline-type-bg: rgb(255 255 255 / .06); --timeline-type-text: #8f8d87; }
 .timeline-card-type { min-width: 0; flex-shrink: 1; }
 .timeline-state { max-width: 124px; padding-inline: 6px; font-size: 10px; line-height: 1.05; white-space: normal; }
 .timeline-wires { position: absolute; inset: 0; pointer-events: none; }
-.timeline-wires path { fill: none; stroke: #8495aa; stroke-width: 1.6; opacity: .7; }
+.timeline-wires path { fill: none; stroke: #5c5c5c; stroke-width: 1.6; opacity: .8; }
 .timeline-node {
   position: absolute;
   @apply border border-line;
   border-radius: 12px;
-  background: white;
-  box-shadow: 0 1px 2px rgb(15 23 42 / .08);
+  background: var(--color-surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / .3);
   padding: 7px 10px;
   text-align: left;
   font-size: 13px;
   transition: opacity 140ms, box-shadow 140ms, border-color 140ms;
 }
 .timeline-node:focus-visible, .timeline-type:focus-visible, .timeline-scroll:focus-visible {
-  outline: 2px solid #00517f;
+  outline: 2px solid #d6d3cc;
   outline-offset: -2px;
 }
-.timeline-node:hover { box-shadow: 0 4px 12px rgb(15 23 42 / .12); }
+.timeline-node:hover { box-shadow: 0 4px 14px rgb(0 0 0 / .4); }
 .timeline-instruction > strong { margin: 4px 0; }
 .timeline-meta { @apply text-ink-3; font-size: 11px; font-variant-numeric: tabular-nums; }
-.timeline-voided { @apply text-ink-2; border-style: dashed; background: #f8fafc; }
+.timeline-voided { @apply text-ink-2; border-style: dashed; background: var(--color-canvas); }
 .timeline-doc { display: flex; align-items: center; gap: 9px; }
 .timeline-file-icon {
   display: grid;
@@ -456,17 +464,17 @@ button.timeline-type:hover, button.timeline-type[aria-pressed="true"] { box-shad
   height: 28px;
   flex: none;
   border-radius: 8px;
-  background: #e7eff6;
-  color: #00517f;
+  background: rgb(214 211 204 / .14);
+  color: #e7e5df;
 }
-.timeline-file-icon[data-kind="pdf"] { background: #fdeceb; color: #b42318; }
-.timeline-file-icon[data-kind="image"] { background: #ddf3ec; color: #0f6b5c; }
+.timeline-file-icon[data-kind="pdf"] { background: rgb(242 107 107 / .14); color: #f7a3a3; }
+.timeline-file-icon[data-kind="image"] { background: rgb(150 148 142 / .16); color: #cfccc5; }
 .timeline-dim .timeline-node:not(.timeline-lit):not(.timeline-selected) { opacity: .4; }
 .timeline-dim .timeline-wires path { opacity: .12; }
-.timeline-dim .timeline-wires .timeline-lit { stroke: #00517f; stroke-width: 2.6; opacity: 1; }
+.timeline-dim .timeline-wires .timeline-lit { stroke: #d6d3cc; stroke-width: 2.6; opacity: 1; }
 .timeline-node.timeline-lit, .timeline-node.timeline-selected {
-  border-color: #00517f;
-  box-shadow: 0 0 0 2px rgb(0 81 127 / .14);
+  border-color: #d6d3cc;
+  box-shadow: 0 0 0 2px rgb(214 211 204 / .2);
 }
 .timeline-check {
   position: absolute;
@@ -477,7 +485,7 @@ button.timeline-type:hover, button.timeline-type[aria-pressed="true"] { box-shad
   width: 19px;
   height: 19px;
   border-radius: 50%;
-  background: #00517f;
+  background: #8a8780;
   color: white;
 }
 .timeline-preview {
@@ -487,7 +495,7 @@ button.timeline-type:hover, button.timeline-type[aria-pressed="true"] { box-shad
   overflow: auto;
   @apply border border-line;
   border-radius: 16px;
-  background: white;
+  background: var(--color-surface);
   padding: 14px;
 }
 .timeline-explorer .timeline-scroll, .timeline-explorer .timeline-preview {

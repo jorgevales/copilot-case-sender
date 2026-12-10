@@ -188,7 +188,7 @@ function CaseCard({ c, mc }: { c: any; mc?: any }) {
     <motion.div layout layoutId={c.iid}
       initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }}
       transition={{ type: "spring", bounce: 0.12, duration: 0.5 }}
-      className={cx("card relative rounded-[18px] p-3.5 transition-shadow duration-500", c.stage === "complete" && "shadow-[0_0_0_1px_rgb(19_137_95/.25)]",
+      className={cx("card relative rounded-[18px] p-3.5 transition-shadow duration-500", c.stage === "complete" && "shadow-[0_0_0_1px_rgb(60_207_145/.25)]",
         mc?.state === "reviewing" && "mc-live")}>
       <div className="flex items-center justify-between gap-2">
         <span className="truncate font-mono text-[12.5px] font-medium">{c.account}</span>
@@ -216,7 +216,7 @@ function Pip({ on, working, label }: { on: boolean; working: boolean; label: str
     <div className="relative h-6 overflow-hidden rounded-lg bg-ink/[.05]">
       <motion.div className={cx("absolute inset-y-0 left-0", working ? "shimmer" : "bg-gradient-to-r from-deep to-sky")}
         initial={false} animate={{ width: on ? "100%" : working ? "100%" : "0%", opacity: on || working ? 1 : 0 }} transition={spring} />
-      <span className={cx("relative flex h-full items-center px-2 text-[11px] font-medium", on ? "text-white" : "text-ink-3")}>{label}</span>
+      <span className={cx("relative flex h-full items-center px-2 text-[11px] font-medium", on ? "text-night" : "text-ink-3")}>{label}</span>
     </div>
   )
 }
@@ -277,7 +277,7 @@ export function Console({ lines }: { lines: string[] }) {
         {open && (
           <motion.div initial={{ height: 0 }} animate={{ height: 320 }} exit={{ height: 0 }} transition={spring} className="overflow-hidden">
             <div ref={box} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24 }}
-              className="scroll-thin h-[320px] overflow-y-auto bg-[#0e1430] px-5 py-4 font-mono text-[11.5px] leading-relaxed text-[#cfe4f7]">
+              className="scroll-thin h-[320px] overflow-y-auto bg-[#050505] px-5 py-4 font-mono text-[11.5px] leading-relaxed text-[#cfe4f7]">
               {lines.map((l, i) => <div key={i} className="whitespace-pre-wrap">{l || " "}</div>)}
             </div>
           </motion.div>

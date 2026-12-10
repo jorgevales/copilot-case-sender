@@ -1,15 +1,15 @@
 import type { Metadata } from "next"
-import { Figtree, Geist_Mono } from "next/font/google"
+import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google"
 import "./globals.css"
 
 // next/font copies the fonts into the build: the VDI never needs the internet for them
-const figtree = Figtree({ subsets: ["latin"], variable: "--font-figtree", weight: ["400", "500", "600", "700"] })
-const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono", weight: ["400", "500"] })
+const plex = IBM_Plex_Sans({ subsets: ["latin"], variable: "--font-plex", weight: ["300", "400", "500", "600"] })
+const mono = IBM_Plex_Mono({ subsets: ["latin"], variable: "--font-plex-mono", weight: ["400", "500"] })
 
 // Set the title and description the browser uses for this app.
 export const metadata: Metadata = {
-  title: "CCLA AI - Statics Daily Oversight",
-  description: "Daily statics review: System 1 documents, System 2 snapshots and Mission Control, in one view.",
+  title: "CCLA AI - Operations tools",
+  description: "Daily operations tools for CCLA × FNZ.",
   icons: { icon: "/brand/icon.svg" },
 }
 
@@ -17,7 +17,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body className={`${figtree.variable} ${mono.variable} font-sans`}>{children}</body>
+      <body className={`${plex.variable} ${mono.variable} font-sans`}>{children}</body>
     </html>
   )
 }

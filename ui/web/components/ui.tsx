@@ -41,10 +41,10 @@ export function Button({
   className?: string; type?: "button" | "submit"; size?: "sm" | "md" | "lg"
 }) {
   const look = {
-    primary: "bg-ink bg-[linear-gradient(180deg,rgb(255_255_255/.09),transparent_55%)] text-white shadow-[0_1px_2px_rgb(17_26_74/.2),inset_0_1px_0_rgb(255_255_255/.14)] hover:bg-[#1a2560] hover:shadow-[0_8px_22px_-10px_rgb(17_26_74/.55),inset_0_1px_0_rgb(255_255_255/.16)]",
-    ghost: "bg-white/70 text-ink shadow-[0_0_0_1px_rgb(17_26_74/.1)] hover:bg-white hover:shadow-[0_4px_14px_-8px_rgb(17_26_74/.25),0_0_0_1px_rgb(17_26_74/.16)] backdrop-blur",
-    soft: "bg-deep/8 text-deep hover:bg-deep/12",
-    danger: "bg-fail text-white shadow-[0_1px_2px_rgb(207_61_61/.3),inset_0_1px_0_rgb(255_255_255/.16)] hover:bg-[#b93333] hover:shadow-[0_8px_22px_-10px_rgb(207_61_61/.6)]",
+    primary: "bg-ink text-night shadow-[0_1px_2px_rgb(0_0_0/.3),inset_0_1px_0_rgb(255_255_255/.6)] hover:bg-[#fbfaf7] hover:shadow-[0_8px_26px_-10px_rgb(214_211_204/.55),inset_0_1px_0_rgb(255_255_255/.6)]",
+    ghost: "bg-surface/70 text-ink shadow-[0_0_0_1px_rgb(255_255_255/.1)] hover:bg-surface hover:shadow-[0_4px_14px_-8px_rgb(0_0_0/.5),0_0_0_1px_rgb(255_255_255/.18)] backdrop-blur",
+    soft: "bg-sky/10 text-sky hover:bg-sky/15",
+    danger: "bg-fail text-night shadow-[0_1px_2px_rgb(242_107_107/.3),inset_0_1px_0_rgb(255_255_255/.2)] hover:bg-[#ff8080] hover:shadow-[0_8px_22px_-10px_rgb(242_107_107/.6)]",
   }[kind]
   const sizes = { sm: "h-8 px-3 text-[13px] rounded-[10px]", md: "h-10 px-4 text-[14px] rounded-xl", lg: "h-12 px-6 text-[15px] rounded-2xl" }[size]
   return (
@@ -188,7 +188,7 @@ export function Sheet({ open, onClose, children, title }: { open: boolean; onClo
           <Scrim onClick={onClose} />
           <motion.div
             role="dialog" aria-modal
-            className="fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[86vh] w-full max-w-4xl flex-col rounded-t-[28px] bg-white shadow-[0_-20px_60px_-20px_rgb(17_26_74/.35)]"
+            className="fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[86vh] w-full max-w-4xl flex-col rounded-t-[28px] bg-surface shadow-[0_-20px_60px_-20px_rgb(0_0_0/.35)]"
             initial={{ y: "100%" }} animate={{ y: 0 }} exit={{ y: "100%" }}
             transition={{ type: "spring", bounce: 0, duration: 0.42 }}
             drag="y" dragConstraints={{ top: 0, bottom: 0 }} dragElastic={{ top: 0.04, bottom: 0.9 }}
@@ -216,7 +216,7 @@ function Scrim({ onClick }: { onClick: () => void }) {
   const present = useIsPresent()
   return (
     <motion.div
-      className="fixed inset-0 z-40 bg-ink/20 backdrop-blur-[2px]" style={{ pointerEvents: present ? "auto" : "none" }}
+      className="fixed inset-0 z-40 bg-night/60 backdrop-blur-[3px]" style={{ pointerEvents: present ? "auto" : "none" }}
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={spring}
       onClick={onClick}
     />
@@ -228,7 +228,7 @@ export function Empty({ icon, title, text, action }: { icon: ReactNode; title: s
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={spring}
       className="card flex flex-col items-center px-10 py-16 text-center">
-      <div className="mb-5 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-deep via-sky to-mist text-white shadow-[0_8px_24px_-8px_rgb(0_81_127/.6)]">{icon}</div>
+      <div className="mb-5 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-[#5a5854] to-[#262624] text-white shadow-[0_8px_24px_-8px_rgb(0_0_0/.6)]">{icon}</div>
       <div className="title text-[20px] font-semibold">{title}</div>
       <p className="mt-2 max-w-md text-[15px] text-ink-2">{text}</p>
       {action && <div className="mt-6">{action}</div>}
@@ -282,7 +282,7 @@ export function RunPicker({ runs, value, onChange, id }: { runs: { name: string;
       {runs.map((r) => (
         <button key={r.name} onClick={() => onChange(r.name)}
           className={cx("relative h-9 shrink-0 rounded-xl px-3.5 text-[13px] font-medium transition-colors", value === r.name ? "text-ink" : "text-ink-3 hover:text-ink-2")}>
-          {value === r.name && <motion.span layoutId={`pick-${id}`} transition={spring} className="absolute inset-0 rounded-xl bg-white shadow-[var(--lift)]" />}
+          {value === r.name && <motion.span layoutId={`pick-${id}`} transition={spring} className="absolute inset-0 rounded-xl bg-surface shadow-[var(--lift)]" />}
           <span className="relative">{r.label}{r.hint && <span className="ml-1.5 text-ink-3">{r.hint}</span>}</span>
         </button>
       ))}

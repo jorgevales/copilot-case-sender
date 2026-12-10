@@ -15,7 +15,7 @@ let kept: Source = { statics: "", dealing: NONE }        // survives switching s
 const SHOWN = ["Instruction ID", "RequestId", "Type", "Worktype", "Sub WorkType", "Account Number", "Client Account Number",
   "Amount", "Fund Name", "Fund", "Stage", "Process Status", "Assigned_to", "Received Date", "Due Date"]
 
-export function BamExplorer() {
+export function BamExplorer({ system1 }: { system1: string }) {
   const [src, setSrc] = useState<Source>(kept)
   const set = (s: Source) => { kept = s; setSrc(s) }
   const [tab, setTab] = useState<"list" | "map">("list")
@@ -31,9 +31,9 @@ export function BamExplorer() {
 
   return (
     <div>
-      <PageHead eyebrow="Population" title="Explore the BAM report"
-        sub="Drop the BAM report, or paste the FrontEnd reports, to see every dealing case whose client also has a static case." />
-      <Sources src={src} set={set} />
+      <PageHead eyebrow="Population" title={`Explore ${system1} queues`}
+        sub={`Drop the BAM report, or paste the ${system1} reports, to see every dealing case whose client also has a static case.`} />
+      <Sources src={src} set={set} system1={system1} />
       {error && <p role="alert" className="mt-4 text-[14px] text-fail">{error}</p>}
       {p && <>
         <div className="mt-8 flex flex-wrap items-end justify-between gap-4">
@@ -43,7 +43,7 @@ export function BamExplorer() {
         <div className="mt-6 mb-5 flex gap-1">
           {([["list", "Dealing related to statics"], ["map", "Link map"]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setTab(k)} className={cx("relative h-9 rounded-xl px-4 text-[13.5px] font-medium transition-colors", tab === k ? "text-ink" : "text-ink-3 hover:text-ink-2")}>
-              {tab === k && <motion.span layoutId="explore-tab" transition={spring} className="absolute inset-0 rounded-xl bg-white shadow-[var(--lift)]" />}
+              {tab === k && <motion.span layoutId="explore-tab" transition={spring} className="absolute inset-0 rounded-xl bg-surface shadow-[var(--lift)]" />}
               <span className="relative">{label}</span>
             </button>
           ))}
@@ -60,8 +60,8 @@ export function BamExplorer() {
   )
 }
 
-/** Either the BAM report (.xlsx, dropped or chosen) or the two FrontEnd reports pasted from the clipboard. */
-function Sources({ src, set }: { src: Source; set: (s: Source) => void }) {
+/** Either the BAM report (.xlsx, dropped or chosen) or the System 1 reports pasted from the clipboard. */
+function Sources({ src, set, system1 }: { src: Source; set: (s: Source) => void; system1: string }) {
   const [drag, setDrag] = useState(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState("")
@@ -83,7 +83,7 @@ function Sources({ src, set }: { src: Source; set: (s: Source) => void }) {
       <label onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
         onDrop={(e) => { e.preventDefault(); setDrag(false); load(e.dataTransfer.files?.[0]) }}
         className={cx("card flex min-h-44 flex-col items-center justify-center p-6 text-center transition-shadow",
-          drag && "shadow-[0_0_0_2px_#52aee3]", src.bam && "shadow-[0_0_0_1.5px_rgb(19_137_95/.5)]")}>
+          drag && "shadow-[0_0_0_2px_#d6d3cc]", src.bam && "shadow-[0_0_0_1.5px_rgb(60_207_145/.5)]")}>
         <input ref={file} type="file" accept=".xlsx" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; load(f) }} />
         {busy ? <Spinner className="h-6 w-6 text-deep" /> : src.bam ? <Check className="h-7 w-7 text-pass" strokeWidth={2} /> :
           <UploadCloud className={cx("h-7 w-7", drag ? "text-deep" : "text-ink-3")} strokeWidth={1.5} />}
@@ -93,7 +93,7 @@ function Sources({ src, set }: { src: Source; set: (s: Source) => void }) {
       </label>
       <div className="card p-5">
         <div className="mb-3 flex text-[13px] text-ink-2">
-          <span className="w-1/4">Or paste the FrontEnd reports (click a box, then Ctrl+V)</span>
+          <span className="w-1/4">Or paste the {system1} reports (click a box, then Ctrl+V)</span>
           <span className="flex-1 pl-3 text-ink-3">QC Dealing - paste the ones you have</span>
         </div>
         <div className="grid grid-cols-4 gap-3">
@@ -256,7 +256,7 @@ function LinkMap({ p, groups }: { p: Population; groups: Group[] }) {
     <button key={key} onClick={() => choose(c, key)} title={label}
       style={{ left: COLS[c].x, top: m.y[c].get(key)! - NODE / 2, width: COLS[c].w, height: NODE }}
       className={cx("absolute flex items-center gap-2 rounded-[10px] px-3 text-left text-[12.5px] transition-[opacity,box-shadow,background-color] duration-200",
-        pick?.col === c && pick.key === key ? "bg-ink text-white shadow-[0_6px_18px_-8px_rgb(17_26_74/.6)]" : "bg-white shadow-[var(--lift)] hover:shadow-[0_0_0_1px_rgb(0_81_127/.35)]",
+        pick?.col === c && pick.key === key ? "bg-ink text-night shadow-[0_6px_18px_-8px_rgb(0_0_0/.6)]" : "bg-surface shadow-[var(--lift)] hover:shadow-[0_0_0_1px_rgb(214_211_204/.35)]",
         !lit && "opacity-30")}>
       <span className="min-w-0 flex-1 truncate font-medium">{label}{sub && <span className="font-normal opacity-60"> · {sub}</span>}</span>
       <span className="tabular text-[11.5px] opacity-70">{n}</span>
@@ -267,7 +267,7 @@ function LinkMap({ p, groups }: { p: Population; groups: Group[] }) {
       const hot = lit(e)
       return <path key={from + e.a + "|" + e.b} d={curve(COLS[from].x + COLS[from].w, m.y[from].get(e.a)!, COLS[from + 1].x, m.y[from + 1].get(e.b)!)}
         fill="none" strokeLinecap="round" strokeWidth={Math.min(1.5 + e.n, 7)} className="transition-[stroke,opacity] duration-200"
-        stroke={pick && hot ? "#00517f" : "#52aee3"} opacity={!pick ? 0.35 : hot ? 0.75 : 0.06} />
+        stroke={pick && hot ? "#8a8780" : "#d6d3cc"} opacity={!pick ? 0.35 : hot ? 0.75 : 0.06} />
     })
 
   return (

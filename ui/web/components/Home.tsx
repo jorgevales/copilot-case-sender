@@ -64,12 +64,12 @@ export function SystemsDiagram({ live, overview, mcBusy }: { live: any; overview
       <svg viewBox={`0 0 ${W} ${H}`} className="absolute inset-0 h-full w-full overflow-visible">
         <defs>
           <linearGradient id="wire" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={W} y2="0">
-            <stop offset="0" stopColor="#00517f" stopOpacity=".35" />
-            <stop offset="1" stopColor="#52aee3" stopOpacity=".35" />
+            <stop offset="0" stopColor="#8a8780" stopOpacity=".35" />
+            <stop offset="1" stopColor="#d6d3cc" stopOpacity=".35" />
           </linearGradient>
           <radialGradient id="pulse">
-            <stop offset="0" stopColor="#52aee3" stopOpacity="1" />
-            <stop offset="1" stopColor="#52aee3" stopOpacity="0" />
+            <stop offset="0" stopColor="#d6d3cc" stopOpacity="1" />
+            <stop offset="1" stopColor="#d6d3cc" stopOpacity="0" />
           </radialGradient>
         </defs>
         {EDGES.map(([a, b], i) => {
@@ -102,11 +102,11 @@ export function SystemsDiagram({ live, overview, mcBusy }: { live: any; overview
             initial={{ opacity: 0, scale: 0.92, filter: "blur(6px)" }} animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
             transition={{ ...spring, delay: 0.05 + i * 0.07 }}
             className="absolute w-[148px] -translate-x-1/2 -translate-y-1/2" style={{ left: `${n.x}%`, top: `${n.y}%` }}>
-            <div className={cx("glass spot rounded-[20px] p-3.5 shadow-[var(--float)] transition-[box-shadow,translate] duration-500 ease-[cubic-bezier(.22,1,.36,1)] hover:-translate-y-0.5 hover:shadow-[0_18px_44px_-14px_rgb(17_26_74/.28),0_0_0_1px_rgb(17_26_74/.06)]",
-              s === "work" && "shadow-[0_0_0_1.5px_rgb(82_174_227/.7),0_16px_40px_-14px_rgb(0_81_127/.45)]")}>
+            <div className={cx("glass spot rounded-[20px] p-3.5 shadow-[var(--float)] transition-[box-shadow,translate] duration-500 ease-[cubic-bezier(.22,1,.36,1)] hover:-translate-y-0.5 hover:shadow-[0_18px_44px_-14px_rgb(0_0_0/.28),0_0_0_1px_rgb(255_255_255/.06)]",
+              s === "work" && "shadow-[0_0_0_1.5px_rgb(214_211_204/.7),0_16px_40px_-14px_rgb(214_211_204/.45)]")}>
               <div className="flex items-center justify-between">
                 <div className={cx("grid h-9 w-9 place-items-center rounded-xl text-white",
-                  s === "off" ? "bg-ink/20" : "bg-gradient-to-br from-deep via-[#1d7fb8] to-sky")}>
+                  s === "off" ? "bg-ink/20" : "bg-gradient-to-br from-[#5a5854] to-[#262624]")}>
                   <Icon className="h-[18px] w-[18px]" strokeWidth={1.9} />
                 </div>
                 <Dot tone={s === "work" ? "work" : s === "done" ? "ok" : s === "wait" ? "warn" : s === "off" ? "off" : "idle"} pulse={s === "work" || s === "wait"} />
@@ -148,8 +148,8 @@ export function Home({ overview, live, go }: { overview: any; live: any; go: (v:
 
   return (
     <div>
-      <section className="spot relative overflow-hidden rounded-[36px] bg-white px-12 pt-12 pb-8 shadow-[var(--lift)]">
-        <div className="pointer-events-none absolute -top-40 -right-24 h-[420px] w-[620px] rounded-full bg-[radial-gradient(closest-side,rgb(82_174_227/.22),transparent)]" />
+      <section className="spot relative overflow-hidden rounded-[36px] bg-surface px-12 pt-12 pb-8 shadow-[var(--lift)]">
+        <div className="pointer-events-none absolute -top-40 -right-24 h-[420px] w-[620px] rounded-full bg-[radial-gradient(closest-side,rgb(255_255_255/.05),transparent)]" />
         <div className="relative flex items-start justify-between gap-10">
           <div className="max-w-[620px]">
             <Eyebrow caret>Statics daily oversight</Eyebrow>

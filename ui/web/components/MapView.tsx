@@ -65,8 +65,8 @@ export function CustomerCard({ customer, instructions, mc, index = 0, onOpen }: 
                 <path d={d} fill={MC_LOOK[l.state as McState].tint} />
                 {l.state === "reviewing" && (
                   <>
-                    <path d={d} fill="none" stroke="#52aee3" strokeOpacity={0.35} strokeWidth={1.5} />
-                    <path d={d} fill="none" stroke="#00517f" strokeWidth={2} strokeLinecap="round" pathLength={100} className="mc-comet" />
+                    <path d={d} fill="none" stroke="#d6d3cc" strokeOpacity={0.35} strokeWidth={1.5} />
+                    <path d={d} fill="none" stroke="#8a8780" strokeWidth={2} strokeLinecap="round" pathLength={100} className="mc-comet" />
                   </>
                 )}
               </g>
@@ -113,7 +113,7 @@ export function CustomerCard({ customer, instructions, mc, index = 0, onOpen }: 
         <AnimatePresence>
           {hover && pos[hover] && (
             <motion.div key={hover} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}
-              className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-lg bg-ink px-2 py-1 font-mono text-[11px] whitespace-nowrap text-white shadow-[var(--float)]"
+              className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-lg bg-ink px-2 py-1 font-mono text-[11px] whitespace-nowrap text-night shadow-[var(--float)]"
               style={{ left: `${(pos[hover].x / W) * 100}%`, top: `calc(${(pos[hover].y / H) * 100}% - 14px)` }}>
               {instructions?.[hover]?.client_account_number || hover.slice(0, 8)}
             </motion.div>

@@ -12,15 +12,15 @@ export type McState = "held" | "unsent" | "queued" | "reviewing" | "uncertain" |
 /** Plain words + one colour per state.  Same everywhere: map, Mission Control list, live run. */
 // Keep the words and colours for review states consistent across the screens.
 export const MC_LOOK: Record<McState, { label: string; color: string; tint: string }> = {
-  held: { label: "Held", color: "#a3a9bd", tint: "rgb(17 26 74 / .035)" },
-  unsent: { label: "Not sent", color: "#a3a9bd", tint: "rgb(17 26 74 / .035)" },
-  queued: { label: "Waiting", color: "#52aee3", tint: "rgb(82 174 227 / .08)" },
-  reviewing: { label: "In Mission Control", color: "#00517f", tint: "rgb(82 174 227 / .13)" },
-  uncertain: { label: "Check in Mission Control", color: "#b7791f", tint: "rgb(183 121 31 / .09)" },
-  unfinished: { label: "Not finished", color: "#b7791f", tint: "rgb(183 121 31 / .09)" },
-  pass: { label: "Pass", color: "#13895f", tint: "rgb(19 137 95 / .08)" },
-  review: { label: "Review", color: "#b7791f", tint: "rgb(183 121 31 / .1)" },
-  fail: { label: "Fail", color: "#cf3d3d", tint: "rgb(207 61 61 / .08)" },
+  held: { label: "Held", color: "#8f8d87", tint: "rgb(17 26 74 / .035)" },
+  unsent: { label: "Not sent", color: "#8f8d87", tint: "rgb(17 26 74 / .035)" },
+  queued: { label: "Waiting", color: "#d6d3cc", tint: "rgb(214 211 204 / .08)" },
+  reviewing: { label: "In Mission Control", color: "#8a8780", tint: "rgb(214 211 204 / .13)" },
+  uncertain: { label: "Check in Mission Control", color: "#e8a93a", tint: "rgb(232 169 58 / .09)" },
+  unfinished: { label: "Not finished", color: "#e8a93a", tint: "rgb(232 169 58 / .09)" },
+  pass: { label: "Pass", color: "#3ccf91", tint: "rgb(60 207 145 / .08)" },
+  review: { label: "Review", color: "#e8a93a", tint: "rgb(232 169 58 / .1)" },
+  fail: { label: "Fail", color: "#f26b6b", tint: "rgb(242 107 107 / .08)" },
 }
 export const LEGEND: McState[] = ["queued", "reviewing", "pass", "review", "fail", "unsent"]
 
@@ -145,7 +145,7 @@ export function ResultsFile({ run, wb, compact }: { run?: string; wb?: WorkbookI
       </div>
       <Button size="sm" onClick={open} disabled={opening}>{opening ? <Spinner className="h-3.5 w-3.5" /> : <ExternalLink className="h-3.5 w-3.5" />} Open in Excel</Button>
       <a href={"/api/mc/workbook?" + new URLSearchParams(selector)} download
-        className="inline-flex h-8 items-center gap-2 rounded-[10px] bg-white px-3 text-[13px] font-medium shadow-[0_0_0_1px_rgb(17_26_74/.1)] hover:shadow-[0_0_0_1px_rgb(17_26_74/.2)]">
+        className="inline-flex h-8 items-center gap-2 rounded-[10px] bg-surface px-3 text-[13px] font-medium shadow-[0_0_0_1px_rgb(255_255_255/.1)] hover:shadow-[0_0_0_1px_rgb(255_255_255/.2)]">
         <Download className="h-3.5 w-3.5" /> Download
       </a>
     </motion.div>
@@ -215,14 +215,14 @@ export function NowCard({ b, client, onMap, account }: { b: any; client?: string
   return (
     <div className="mc-live relative rounded-2xl bg-sky/[.08] px-4 py-3.5">
       <div className="flex items-center gap-4">
-        <span className="relative grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white text-deep shadow-[var(--lift)]">
+        <span className="relative grid h-10 w-10 shrink-0 place-items-center rounded-full bg-surface text-deep shadow-[var(--lift)]">
           <Spinner className="h-[18px] w-[18px]" />
         </span>
         <div className="min-w-0 flex-1">
           <div className="eyebrow text-deep">In Mission Control now</div>
           <div className="mt-0.5 flex min-w-0 items-center gap-2">
             <span className="truncate text-[15px] font-semibold">{client || b.client} · {b.sub}</span>
-            {b.live?.route && <span className="shrink-0 rounded-full bg-white/70 px-2 py-0.5 text-[11px] font-medium text-ink-2">{ROUTE[b.live.route] || b.live.route}</span>}
+            {b.live?.route && <span className="shrink-0 rounded-full bg-surface/70 px-2 py-0.5 text-[11px] font-medium text-ink-2">{ROUTE[b.live.route] || b.live.route}</span>}
           </div>
           {!steps.length && (
             <div className="mt-2 flex items-center gap-3">
@@ -272,7 +272,7 @@ function Steps({ steps, instructions, account }: { steps: Step[]; instructions: 
     : now?.kind === "review" ? (files.length ? `All ${files.length} files handled · review running` : "Review running")
     : at === steps.length ? "Every call answered" : "Getting ready"
   return (
-    <div className="mt-3 rounded-xl bg-white/75 p-3 shadow-[var(--lift)]">
+    <div className="mt-3 rounded-xl bg-surface/75 p-3 shadow-[var(--lift)]">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
         <span className="font-semibold text-deep">{line}</span>
         <span className="text-ink-3">step {Math.max(1, at)} of {steps.length}</span>
@@ -282,7 +282,7 @@ function Steps({ steps, instructions, account }: { steps: Step[]; instructions: 
           <span className="ml-auto inline-flex rounded-lg bg-ink/[.05] p-0.5" role="tablist">
             {(["calls", "instructions"] as const).map((v) => (
               <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}
-                className={cx("h-6 rounded-md px-2 text-[11.5px] font-medium transition-colors", view === v ? "bg-white text-ink shadow-[var(--lift)]" : "text-ink-3 hover:text-ink-2")}>
+                className={cx("h-6 rounded-md px-2 text-[11.5px] font-medium transition-colors", view === v ? "bg-surface text-ink shadow-[var(--lift)]" : "text-ink-3 hover:text-ink-2")}>
                 {v === "calls" ? `Calls (${steps.length})` : `Instructions (${instructions.length})`}
               </button>
             ))}
@@ -460,7 +460,7 @@ export function SendQueue({ mc, nameOf }: { mc: any; nameOf?: (client: string) =
           const st = bundleState(b)
           return <span key={b.gid} title={`${label(b)} - ${MC_LOOK[st].label}`}
             className={cx("min-w-[2px] flex-1 rounded-full transition-colors duration-500", st === "reviewing" && "shimmer")}
-            style={st === "reviewing" ? undefined : { background: st === "queued" ? "rgb(82 174 227 / .25)" : MC_LOOK[st].color }} />
+            style={st === "reviewing" ? undefined : { background: st === "queued" ? "rgb(214 211 204 / .25)" : MC_LOOK[st].color }} />
         })}
       </div>
       {next.length > 0 && (

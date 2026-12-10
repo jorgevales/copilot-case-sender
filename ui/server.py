@@ -60,14 +60,7 @@ ASKS = re.compile(r"press enter|enter = |paste |type clean|your choice|which one
 RUN_MODES = ("full", "s1", "s2", "s12")
 
 
-# Test or live: a checkout of the 'live' branch (the approved version, S:\...\Live) is live; anything else is test.
-def environment(project: Path = PROJECT) -> str:
-    try:
-        return "live" if (project / ".git" / "HEAD").read_text("utf-8").strip() == "ref: refs/heads/live" else "test"
-    except OSError:
-        return "test"
-
-
+environment = sender.environment                    # test or live (shared with setup, which asks less in live)
 ENV = environment()
 LIVE_ROUTES = ("env", "explore/")                   # live serves only the approved modules (keep in step with page.tsx LIVE)
 mimetypes.add_type("font/woff2", ".woff2")
@@ -664,8 +657,8 @@ def doc_file(c, name: str, did: str, customer: str) -> Path:
 
 # Answer requests from the app for settings, run progress, maps and available files.
 def api_get(route: str, q: dict):
-    if route == "env":
-        return {"env": ENV}
+    if route == "env":                              # the system names too: every module, test and live, shows them
+        return {"env": ENV, "names": DL.default_names(sender.load_config(required=False))}
     c = cfg()
     arg = lambda k: (q.get(k) or [""])[0]
     if route == "overview":

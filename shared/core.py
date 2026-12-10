@@ -407,6 +407,26 @@ if str(PROJECT) not in sys.path:                # embedded Python does not add t
 from shared.pipeline import DETAIL_SECTIONS      # noqa: E402  Part 2's nine account-detail pages (asked in setup)
 
 
+# Test or live: a checkout of the 'live' branch (the approved version, S:\...\Live) is live; anything else is test.
+def environment(project: Path = PROJECT) -> str:
+    try:
+        return "live" if (project / ".git" / "HEAD").read_text("utf-8").strip() == "ref: refs/heads/live" else "test"
+    except OSError:
+        return "test"
+
+
+# The Live folder only opens the app, so its setup asks just the two names every tool shows.
+def names_setup_command() -> int:
+    cfg = load_config(required=False)
+    print("SETUP (live) - the names shown for the two systems in every tool\n"
+          "  Press Enter alone to keep the value in [brackets].\n")
+    for key, label in (("system1_name", "System 1"), ("system2_name", "System 2")):
+        setattr(cfg, key, ask_text(f"  Your name for {label}", getattr(cfg, key, "") or label).strip() or label)
+    save_config(cfg)
+    print("\nSaved. Restart Run.cmd to see the names in the app.")
+    return 0
+
+
 # Use the selected settings file or look for sender_config.json beside Run.cmd.
 def config_path() -> Path:
     return Path(os.environ.get("SENDER_CONFIG") or PROJECT / "sender_config.json")
@@ -1814,6 +1834,8 @@ def main(argv=None) -> int:
     sub.add_parser("check", help="validate everything without sending")
     args = p.parse_args(argv)
     try:
+        if args.command == "setup" and environment() == "live":
+            return names_setup_command()
         if args.command == "setup" or (args.command is None and not config_path().exists()):
             return setup_command()
         if args.command == "check":

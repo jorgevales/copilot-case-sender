@@ -128,10 +128,10 @@ export function NewRun({ overview, busy, onStarted }: { overview: any; busy: boo
         {STEPS.map((s, i) => (
           <button key={s} onClick={() => i < step && goStep(i)} disabled={i >= step}
             className={cx("group relative flex h-11 min-w-0 flex-1 items-center gap-2.5 rounded-2xl px-3.5 text-left transition-colors",
-              i === step ? "text-ink" : i < step ? "text-ink-2 hover:bg-white/70" : "text-ink-3")}>
-            {i === step && <motion.span layoutId="step-pill" transition={spring} className="absolute inset-0 rounded-2xl bg-white shadow-[var(--lift)]" />}
+              i === step ? "text-ink" : i < step ? "text-ink-2 hover:bg-surface/70" : "text-ink-3")}>
+            {i === step && <motion.span layoutId="step-pill" transition={spring} className="absolute inset-0 rounded-2xl bg-surface shadow-[var(--lift)]" />}
             <span className={cx("relative grid h-6 w-6 shrink-0 place-items-center rounded-full text-[12px] font-semibold transition-colors",
-              i < step ? "bg-deep text-white" : i === step ? "bg-ink text-white" : "bg-ink/8 text-ink-3")}>
+              i < step ? "bg-deep text-white" : i === step ? "bg-ink text-night" : "bg-ink/8 text-ink-3")}>
               {i < step ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : i + 1}
             </span>
             <span className="relative min-w-0">
@@ -271,14 +271,14 @@ function StepMode({ names, mode, setMode, sendToo, setSendToo, mcReady }: any) {
       <div className="mt-6 grid grid-cols-2 gap-3">
         {Object.entries(MODES).map(([k, m]) => (
           <button key={k} onClick={() => setMode(k)} className="relative rounded-3xl p-5 text-left">
-            <span className={cx("absolute inset-0 rounded-3xl transition-shadow duration-200", mode === k ? "shadow-[0_0_0_2px_#52aee3,0_10px_30px_-12px_rgb(0_81_127/.35)]" : "shadow-[0_0_0_1px_rgb(17_26_74/.08)] hover:shadow-[0_0_0_1px_rgb(17_26_74/.16)]")} />
+            <span className={cx("absolute inset-0 rounded-3xl transition-shadow duration-200", mode === k ? "shadow-[0_0_0_2px_#d6d3cc,0_10px_30px_-12px_rgb(214_211_204/.35)]" : "shadow-[0_0_0_1px_rgb(255_255_255/.08)] hover:shadow-[0_0_0_1px_rgb(255_255_255/.16)]")} />
             <div className="relative flex items-start justify-between">
               <div>
                 <div className="text-[16px] font-semibold tracking-[-0.01em]">{named(m.title, names)}</div>
                 <div className="mt-1 text-[13.5px] text-ink-2">{named(m.text, names)}</div>
               </div>
               <span className={cx("grid h-5 w-5 place-items-center rounded-full border-[1.5px] transition-colors", mode === k ? "border-sky bg-sky" : "border-ink/20")}>
-                {mode === k && <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", bounce: 0.4, duration: 0.35 }} className="h-2 w-2 rounded-full bg-white" />}
+                {mode === k && <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", bounce: 0.4, duration: 0.35 }} className="h-2 w-2 rounded-full bg-surface" />}
               </span>
             </div>
           </button>
@@ -306,7 +306,7 @@ export function Switch({ on }: { on: boolean }) {
   return (
     <span className={cx("relative h-[30px] w-[50px] shrink-0 rounded-full transition-colors duration-200", on ? "bg-pass" : "bg-ink/15")}>
       <motion.span layout transition={{ type: "spring", bounce: 0.25, duration: 0.35 }}
-        className={cx("absolute top-[3px] h-6 w-6 rounded-full bg-white shadow-[0_2px_6px_rgb(0_0_0/.2)]", on ? "right-[3px]" : "left-[3px]")} />
+        className={cx("absolute top-[3px] h-6 w-6 rounded-full bg-surface shadow-[0_2px_6px_rgb(0_0_0/.2)]", on ? "right-[3px]" : "left-[3px]")} />
     </span>
   )
 }
@@ -375,11 +375,11 @@ function StepCases({ info, choice, setChoice, first, setFirst, one, setOne, ids,
                   const on = vals.includes(e.value)
                   return (
                     <motion.button key={e.value} whileTap={{ scale: 0.96 }} onClick={() => setVals(on ? vals.filter((v: string) => v !== e.value) : [...vals, e.value])}
-                      className={cx("inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] transition-colors", on ? "bg-ink text-white" : "bg-canvas text-ink-2 hover:bg-ink/8")}>
+                      className={cx("inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] transition-colors", on ? "bg-ink text-night" : "bg-canvas text-ink-2 hover:bg-ink/8")}>
                       {on && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
                       <span className="font-medium">{e.value}</span>
-                      {e.label && <span className={on ? "text-white/60" : "text-ink-3"}>{e.label}</span>}
-                      <span className={cx("tabular", on ? "text-white/60" : "text-ink-3")}>{e.count}</span>
+                      {e.label && <span className={on ? "text-night/60" : "text-ink-3"}>{e.label}</span>}
+                      <span className={cx("tabular", on ? "text-night/60" : "text-ink-3")}>{e.count}</span>
                     </motion.button>
                   )
                 })}
@@ -441,7 +441,7 @@ function StepAgain({ scope, again, setAgain, deletePrevious, setDeletePrevious }
           { k: "skip", icon: SkipForward, t: "Skip them", d: "A case already sent skips its whole bundle, so a bundle is never split." },
         ].map(({ k, icon: Icon, t, d }) => (
           <button key={k} onClick={() => setAgain(k)} className="relative rounded-3xl p-5 text-left">
-            <span className={cx("absolute inset-0 rounded-3xl transition-shadow", again === k ? "shadow-[0_0_0_2px_#52aee3]" : "shadow-[0_0_0_1px_rgb(17_26_74/.08)]")} />
+            <span className={cx("absolute inset-0 rounded-3xl transition-shadow", again === k ? "shadow-[0_0_0_2px_#d6d3cc]" : "shadow-[0_0_0_1px_rgb(255_255_255/.08)]")} />
             <Icon className="relative h-5 w-5 text-deep" />
             <div className="relative mt-3 text-[16px] font-semibold">{t}</div>
             <div className="relative mt-1 text-[13px] text-ink-2">{d}</div>
@@ -476,7 +476,7 @@ function StepStart({ summary, scope, names, mode }: any) {
           ))}
         </div>
       </div>
-      <div className="rounded-3xl bg-gradient-to-br from-deep via-[#1777ad] to-sky p-6 text-white shadow-[0_20px_50px_-20px_rgb(0_81_127/.7)]">
+      <div className="rounded-3xl bg-gradient-to-br from-[#3a3936] via-[#262624] to-[#1a1a1a] p-6 text-white shadow-[0_20px_50px_-20px_rgb(0_0_0/.8),0_0_0_1px_rgb(255_255_255/.08)]">
         <div className="eyebrow text-white/70">What happens next</div>
         <ol className="mt-4 space-y-3 text-[14px] leading-snug">
           {mode !== "s3" && <li>1. The systems Edge opens. Sign in to {[mode !== "s2" && (names?.system1 || "System 1"), mode !== "s1" && (names?.system2 || "System 2")].filter(Boolean).join(" and ")} there.</li>}
