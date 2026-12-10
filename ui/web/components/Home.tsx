@@ -34,8 +34,8 @@ const NODES = [
   { id: "bam", x: 7, y: 50, title: "BAM Report", sub: "Cases with Process Status Ended" },
   { id: "s1", x: 29, y: 18, title: "{s1}", sub: "Documents + Audit Trail" },
   { id: "s2", x: 29, y: 82, title: "{s2}", sub: "Account snapshots" },
-  { id: "hand", x: 51, y: 50, title: "Complete cases", sub: "Handed over only when whole" },
-  { id: "mc", x: 73, y: 50, title: "Mission Control", sub: "Bundles, 2 runs at a time" },
+  { id: "hand", x: 51, y: 50, title: "Complete cases", sub: "Packed per customer ID" },
+  { id: "mc", x: 73, y: 50, title: "Mission Control", sub: "AI review" },
   { id: "out", x: 93, y: 50, title: "Results", sub: "Pass · Review · Fail" },
 ]
 const EDGES: [string, string][] = [["bam", "s1"], ["bam", "s2"], ["s1", "hand"], ["s2", "hand"], ["hand", "mc"], ["mc", "out"]]

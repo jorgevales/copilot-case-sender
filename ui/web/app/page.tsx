@@ -18,7 +18,10 @@ import { ClearAll } from "@/components/ClearAll"
 import { BamExplorer } from "@/components/explore/BamExplorer"
 import { Settings } from "@/components/Settings"
 
-export type View = "landing" | "tools" | "settings" | "home" | "run" | "live" | "mc" | "map" | "report" | "clean" | "explore"
+const VIEWS = ["landing", "tools", "settings", "home", "run", "live", "mc", "map", "report", "clean", "explore"] as const
+export type View = (typeof VIEWS)[number]
+// Each screen is a step in the browser's history (#mc, #run ...), so the browser's Back / Forward move between screens.
+const fromHash = (): View => (VIEWS as readonly string[]).includes(location.hash.slice(1)) ? location.hash.slice(1) as View : "landing"
 type Names = { system1: string; system2: string }
 
 // Each module is a card on the tools page; its screens become the tabs of the top bar once it is open.
@@ -68,11 +71,21 @@ export default function Page() {
   // Open a screen and carry over a selected run if the user arrived from another screen.
   const go = useCallback((v: View, run?: string | null) => {
     if (run !== undefined) setFocusRun(run)
+    if (v !== fromHash()) history.pushState(null, "", v === "landing" ? location.pathname + location.search : `#${v}`)
     setView(v)
+  }, [])
+  useEffect(() => {                                       // open the screen in the address, and follow Back / Forward
+    const follow = () => setView(fromHash())
+    follow()
+    addEventListener("popstate", follow)
+    return () => removeEventListener("popstate", follow)
   }, [])
   const mainRef = useRef<HTMLElement>(null)
   const mod = modules.find((m) => m.screens.some((s) => s.id === view))
   const screen = view === "landing" || view === "tools" || view === "settings" || mod                // a tool screen only if its module is allowed here
+  useEffect(() => {                                       // an address naming a screen this environment does not have
+    if (env && !screen) { history.replaceState(null, "", location.pathname + location.search); setView("landing") }
+  }, [env, screen])
 
   return (
     <MotionConfig reducedMotion="user" transition={spring}>
