@@ -79,6 +79,9 @@ them; a stash `azure-reviewer-wip` is parked). The shared core moved from `3_cop
   card per module -> slim top bar with the module's screens as tabs (no side menu). Art in `ui/web/public/art/`.
   `/api/env` also returns the system names (every module, test and live); `Run.cmd setup` in the Live folder asks
   only the two names (`core.names_setup_command`).
+  Settings page (gear in the top bar, "Settings" on the landing; test AND live, route `settings` in LIVE_ROUTES): drop
+  the sender_config.json -> preview (names + count, never values) -> Save replaces this folder's settings, keeping
+  only keys in DEFAULTS/REQUIRED (`server.save_settings`). Landing hero = live canvas (`HeroField.tsx`, calm waves).
 
 Real runs happen on the work VDI, everything on `S:`. The repo is PUBLIC: every page address, host and brand pattern
 of System 1/2 lives only in the git-ignored config (pasted once in setup) - never put one in the code.

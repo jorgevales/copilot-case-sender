@@ -26,6 +26,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -62,7 +63,7 @@ RUN_MODES = ("full", "s1", "s2", "s12")
 
 environment = sender.environment                    # test or live (shared with setup, which asks less in live)
 ENV = environment()
-LIVE_ROUTES = ("env", "explore/")                   # live serves only the approved modules (keep in step with page.tsx LIVE)
+LIVE_ROUTES = ("env", "settings", "explore/")       # live serves only the approved modules (keep in step with page.tsx LIVE)
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("image/svg+xml", ".svg")
@@ -655,10 +656,24 @@ def doc_file(c, name: str, did: str, customer: str) -> Path:
 
 # ---------------------------------------------------------------------------------------------- the API
 
+# The exact settings file in use elsewhere, dropped on the Settings page: only the settings this tool knows are kept
+# (git-ignored sender_config.json beside Run.cmd); nothing from it is sent back except the system names.
+def save_settings(body) -> dict:
+    if not isinstance(body, dict) or not body:
+        raise ValueError("that is not a settings file (a JSON object is expected)")
+    known = {k: v for k, v in body.items() if k in sender.DEFAULTS or k in sender.REQUIRED}
+    if not known:
+        raise ValueError("that file has none of the settings these tools use")
+    sender.save_config(types.SimpleNamespace(**known))
+    return {"saved": len(known), "ignored": len(body) - len(known),
+            "names": DL.default_names(sender.load_config(required=False))}
+
+
 # Answer requests from the app for settings, run progress, maps and available files.
 def api_get(route: str, q: dict):
     if route == "env":                              # the system names too: every module, test and live, shows them
-        return {"env": ENV, "names": DL.default_names(sender.load_config(required=False))}
+        return {"env": ENV, "names": DL.default_names(sender.load_config(required=False)),
+                "configured": sender.config_path().exists()}
     c = cfg()
     arg = lambda k: (q.get(k) or [""])[0]
     if route == "overview":
@@ -721,6 +736,8 @@ def api_post(route: str, body: dict, raw: bytes, headers):
         headers = [BAM.as_text(h) for h in rows[BAM.HEADER_ROW - 1]]
         return {"headers": headers, "rows": [[BAM.as_date_text(v) for v in r] for r in rows[BAM.HEADER_ROW:]
                                              if any(BAM.as_text(v) for v in r)]}
+    if route == "settings":                         # a dropped sender_config.json becomes this folder's settings (test or live)
+        return save_settings(body)
     c = cfg()
     if route == "upload":
         name = Path(unquote(headers.get("X-Name", ""))).name

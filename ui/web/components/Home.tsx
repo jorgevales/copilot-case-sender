@@ -105,8 +105,8 @@ export function SystemsDiagram({ live, overview, mcBusy }: { live: any; overview
             <div className={cx("glass spot rounded-xl p-3.5 shadow-[var(--float)] transition-[box-shadow,translate] duration-500 ease-[cubic-bezier(.22,1,.36,1)] hover:-translate-y-0.5 hover:shadow-[0_18px_44px_-14px_rgb(0_0_0/.28),0_0_0_1px_rgb(255_255_255/.06)]",
               s === "work" && "shadow-[0_0_0_1.5px_rgb(214_211_204/.7),0_16px_40px_-14px_rgb(214_211_204/.45)]")}>
               <div className="flex items-center justify-between">
-                <div className={cx("grid h-9 w-9 place-items-center rounded-lg text-white",
-                  s === "off" ? "bg-ink/20" : "bg-gradient-to-br from-[#5a5854] to-[#262624]")}>
+                <div className={cx("grid h-9 w-9 place-items-center rounded-lg text-ink-2",
+                  s === "off" ? "bg-ink/20" : "bg-white/[.04] text-mist shadow-[inset_0_0_0_1px_rgb(255_255_255/.1)]")}>
                   <Icon className="h-[18px] w-[18px]" strokeWidth={1.9} />
                 </div>
                 <Dot tone={s === "work" ? "work" : s === "done" ? "ok" : s === "wait" ? "warn" : s === "off" ? "off" : "idle"} pulse={s === "work" || s === "wait"} />

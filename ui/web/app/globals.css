@@ -46,10 +46,12 @@ body {
 
 /* Size-specific tracking: big type tighter, small labels a touch wider */
 .display {
+  font-weight: 300;                                  /* the template's light display type (beats font-* utilities) */
   letter-spacing: -0.028em;
   line-height: 1.04;
 }
 .title {
+  font-weight: 400;
   letter-spacing: -0.018em;
   line-height: 1.15;
 }

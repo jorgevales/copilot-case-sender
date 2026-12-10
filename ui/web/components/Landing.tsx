@@ -60,7 +60,7 @@ const STEPS = [
   { n: "04", title: "Report", art: "/art/step-report.webp", text: "A daily report shows what was checked, what passed and what needs a second look." },
 ]
 
-export function Landing({ ready, test, lost, onTools }: { ready: boolean; test: boolean; lost: boolean; onTools: () => void }) {
+export function Landing({ ready, test, lost, onTools, onSettings }: { ready: boolean; test: boolean; lost: boolean; onTools: () => void; onSettings: () => void }) {
   const scroller = useRef<HTMLDivElement>(null)
   const [scrolled, setScrolled] = useState(false)          // the bar gets its glass once content slides under it
   const to = (id: string) => scroller.current?.querySelector(`#${id}`)?.scrollIntoView({ behavior: "smooth" })
@@ -74,6 +74,7 @@ export function Landing({ ready, test, lost, onTools }: { ready: boolean; test: 
           {[["platform", "Platform"], ["how", "How it works"], ["automation", "Automation"], ["safety", "Safety"]].map(([id, label]) => (
             <button key={id} onClick={() => to(id)} className="h-9 rounded-full px-3.5 text-[13.5px] text-ink-2 transition-colors hover:text-ink">{label}</button>
           ))}
+          <button onClick={onSettings} className="h-9 rounded-full px-3.5 text-[13.5px] text-ink-2 transition-colors hover:text-ink">Settings</button>
         </nav>
         <button onClick={onTools} className="h-9 rounded-full bg-white/[.07] px-4 text-[13.5px] font-medium shadow-[inset_0_0_0_1px_rgb(255_255_255/.1)] backdrop-blur transition-colors hover:bg-[#fbfaf7]/[.12]">Tools</button>
       </motion.header>

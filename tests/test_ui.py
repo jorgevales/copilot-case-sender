@@ -231,6 +231,30 @@ def test_setup_in_the_live_folder_asks_only_the_two_system_names(tmp_path, monke
     assert saved["system1_name"] == "Studio" and saved["system2_name"] == "System 2"
 
 
+def test_a_dropped_settings_file_is_saved_in_live_too_and_only_known_settings_are_kept(tmp_path, monkeypatch):
+    cfgfile = tmp_path / "sender_config.json"
+    monkeypatch.setenv("SENDER_CONFIG", str(cfgfile))
+    monkeypatch.setattr(UI, "ENV", "live")
+    httpd = UI.ThreadingHTTPServer(("127.0.0.1", 0), UI.Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    api = f"http://127.0.0.1:{httpd.server_address[1]}/api/"
+    send = lambda body: urllib.request.urlopen(urllib.request.Request(api + "settings", data=json.dumps(body).encode(),
+                                               method="POST", headers={"X-CCLA": "1"}), timeout=5)
+    try:
+        reply = json.loads(send({"system1_name": "Studio", "system2_name": "Hub", "not_ours": 1}).read())
+        assert (reply["saved"], reply["ignored"]) == (2, 1)
+        assert (reply["names"]["system1"], reply["names"]["system2"]) == ("Studio", "Hub")
+        assert "not_ours" not in json.loads(cfgfile.read_text())
+        env = json.loads(urllib.request.urlopen(api + "env", timeout=5).read())
+        assert env["names"]["system1"] == "Studio" and env["configured"]
+        for bad in ([1, 2], {"unknown": 1}):
+            with pytest.raises(urllib.error.HTTPError) as refused:
+                send(bad)
+            assert refused.value.code == 400
+    finally:
+        httpd.shutdown()
+
+
 def test_explore_page_logic_self_check():
     import shutil
     import subprocess

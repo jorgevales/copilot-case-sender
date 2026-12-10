@@ -1,6 +1,6 @@
 "use client"
 import { AnimatePresence, LayoutGroup, motion, MotionConfig } from "framer-motion"
-import { Activity, FileText, LayoutGrid, Network, Play, Send, Telescope, Trash2 } from "lucide-react"
+import { Activity, FileText, LayoutGrid, Network, Play, Send, Settings2, Telescope, Trash2 } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { get, spring, usePoll } from "@/lib/api"
 import { cx, Dot } from "@/components/ui"
@@ -16,8 +16,9 @@ import { MapView } from "@/components/MapView"
 import { Report } from "@/components/Report"
 import { ClearAll } from "@/components/ClearAll"
 import { BamExplorer } from "@/components/explore/BamExplorer"
+import { Settings } from "@/components/Settings"
 
-export type View = "landing" | "tools" | "home" | "run" | "live" | "mc" | "map" | "report" | "clean" | "explore"
+export type View = "landing" | "tools" | "settings" | "home" | "run" | "live" | "mc" | "map" | "report" | "clean" | "explore"
 type Names = { system1: string; system2: string }
 
 // Each module is a card on the tools page; its screens become the tabs of the top bar once it is open.
@@ -54,7 +55,8 @@ export default function Page() {
   const [ready, setReady] = useState(false)                 // the intro's curtain has lifted
   const reveal = useCallback(() => setReady(true), [])
   const [focusRun, setFocusRun] = useState<string | null>(null)
-  const envPoll = usePoll(() => get<{ env: "test" | "live"; names?: Names }>("env"), 5000)
+  const envPoll = usePoll(() => get<{ env: "test" | "live"; names?: Names; configured?: boolean }>("env"), 5000)
+  const [saved, setSaved] = useState<Names | null>(null)    // names from a settings file just dropped, until the polls catch up
   const env = envPoll.data?.env
   const test = env === "test"
   const modules = env === "live" ? MODULES.filter((m) => LIVE.includes(m.group)) : env ? MODULES : []   // nothing until the server says which
@@ -62,7 +64,7 @@ export default function Page() {
   const live = usePoll(() => (test ? get("live?since=0") : Promise.resolve(null)), 1000, [test])
   const job = live.data?.job
   const running = job && job.code === null
-  const names: Names = overview.data?.names || envPoll.data?.names || PLAIN
+  const names: Names = saved || overview.data?.names || envPoll.data?.names || PLAIN
   // Open a screen and carry over a selected run if the user arrived from another screen.
   const go = useCallback((v: View, run?: string | null) => {
     if (run !== undefined) setFocusRun(run)
@@ -70,7 +72,7 @@ export default function Page() {
   }, [])
   const mainRef = useRef<HTMLElement>(null)
   const mod = modules.find((m) => m.screens.some((s) => s.id === view))
-  const screen = view === "landing" || view === "tools" || mod                // a tool screen only if its module is allowed here
+  const screen = view === "landing" || view === "tools" || view === "settings" || mod                // a tool screen only if its module is allowed here
 
   return (
     <MotionConfig reducedMotion="user" transition={spring}>
@@ -79,7 +81,7 @@ export default function Page() {
       <AnimatePresence mode="wait" initial={false}>
         {view === "landing" ? (
           <motion.div key="landing" className="relative" exit={{ opacity: 0, transition: { duration: 0.25 } }}>
-            <Landing ready={ready} test={test} lost={!!envPoll.error} onTools={() => go("tools")} />
+            <Landing ready={ready} test={test} lost={!!envPoll.error} onTools={() => go("tools")} onSettings={() => go("settings")} />
           </motion.div>
         ) : (
           <motion.div key="app" className="relative flex h-screen flex-col" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
@@ -105,6 +107,8 @@ export default function Page() {
                       {view === "report" && <Report />}
                       {view === "clean" && <ClearAll job={job} onNewRun={() => go("run")} />}
                       {view === "explore" && <BamExplorer system1={names.system1} />}
+                      {view === "settings" && <Settings names={names} configured={envPoll.data?.configured}
+                        onSaved={() => get<{ names: Names }>("env").then((e) => setSaved(e.names))} />}
                     </div>
                   )}
                 </motion.div>}
@@ -159,6 +163,10 @@ function TopBar({ module: mod, view, go, test, job, running, lost }: {
       )}
       {lost && <span className="shrink-0 text-[12px] text-fail" title="The CCLA AI window lost its server. Is Run.cmd still open?">Server lost: is Run.cmd still open?</span>}
       {test && <span className="shrink-0"><TestBadge /></span>}
+      <button onClick={() => go("settings")} aria-label="Settings" title="Settings"
+        className={cx("grid h-8 w-8 shrink-0 place-items-center rounded-full transition-colors", view === "settings" ? "bg-white/[.09] text-ink" : "text-ink-3 hover:text-ink")}>
+        <Settings2 className="h-[17px] w-[17px]" strokeWidth={1.8} />
+      </button>
     </header>
   )
 }

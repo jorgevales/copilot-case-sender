@@ -2,7 +2,7 @@
 import { useEffect, useRef } from "react"
 
 /* The landing hero's moving art (the "Clearing Light" glass slats, drawn live): a band of light travels slowly along
- * the queue of slats and leans towards the mouse; the slats breathe a little.  Cream light on black only.
+ * the queue of slats and leans towards the mouse; the slats rise and fall in travelling waves.  Cream light on black only.
  * Reduced motion: drawn once, still.  The loop pauses while the hero is off screen. */
 const N = 44
 const CREAM = "245,244,240"
@@ -33,8 +33,9 @@ export function HeroField({ className }: { className?: string }) {
       ctx.fillStyle = glow; ctx.fillRect(0, 0, w, h)
       for (let i = 0; i < N; i++) {
         const k = i / (N - 1), x = x0 + i * pitch
-        const breathe = calm ? 0 : 0.012 * Math.sin(t / 2600 + i * 0.45)
-        const hh = h * (0.25 + 0.085 * Math.sin(k * Math.PI * 1.15 + 0.35) + 0.03 * Math.sin(k * 9.1) + 0.006 * seed[i] + breathe)
+        // two waves travel across the queue (user: bars clearly growing up and down, wavey)
+        const wave = calm ? 0 : 0.045 * Math.sin(t / 1500 - k * 7.5) + 0.02 * Math.sin(t / 2400 + k * 12.5)   // user: wavy, but a calm range
+        const hh = h * Math.max(0.05, 0.22 + 0.08 * Math.sin(k * Math.PI * 1.15 + 0.35) + 0.006 * seed[i] + wave)
         const lit = Math.exp(-(((k - light) / 0.2) ** 2))
         const y0 = horizon - hh
         const body = ctx.createLinearGradient(0, y0, 0, horizon)

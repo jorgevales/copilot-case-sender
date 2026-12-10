@@ -11,7 +11,7 @@ export function cx(...c: (string | number | false | null | undefined)[]) {
 /** Mono label that types itself in once; its caret blinks twice and rests (no endless loop pulling the eye). */
 export function Eyebrow({ children, caret = false, className }: { children: ReactNode; caret?: boolean; className?: string }) {
   return (
-    <div className={cx("eyebrow inline-flex items-center gap-1 text-deep", className)}>
+    <div className={cx("eyebrow inline-flex h-7 items-center gap-1 rounded-full bg-white/[.05] px-3 text-ink-3 shadow-[inset_0_0_0_1px_rgb(255_255_255/.07)]", className)}>
       <motion.span
         initial={{ clipPath: "inset(0 100% 0 0)" }}
         animate={{ clipPath: "inset(0 0% 0 0)" }}
@@ -228,7 +228,7 @@ export function Empty({ icon, title, text, action }: { icon: ReactNode; title: s
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={spring}
       className="card flex flex-col items-center px-10 py-16 text-center">
-      <div className="mb-5 grid h-14 w-14 place-items-center rounded-xl bg-gradient-to-br from-[#5a5854] to-[#262624] text-white shadow-[0_8px_24px_-8px_rgb(0_0_0/.6)]">{icon}</div>
+      <div className="mb-5 grid h-14 w-14 place-items-center rounded-xl bg-white/[.04] text-mist shadow-[inset_0_0_0_1px_rgb(255_255_255/.1)]">{icon}</div>
       <div className="title text-[20px] font-semibold">{title}</div>
       <p className="mt-2 max-w-md text-[15px] text-ink-2">{text}</p>
       {action && <div className="mt-6">{action}</div>}
@@ -247,7 +247,7 @@ export function PageHead({ eyebrow, title, sub, right }: { eyebrow: string; titl
     <div className="mb-9 flex items-end justify-between gap-6">
       <div className="min-w-0">
         <Eyebrow caret>{eyebrow}</Eyebrow>
-        <motion.h1 {...rise(0.05)} className="display mt-3 text-[40px] font-medium">{title}</motion.h1>
+        <motion.h1 {...rise(0.05)} className="display mt-5 text-[clamp(36px,4vw,52px)]">{title}</motion.h1>
         {sub && <motion.p {...rise(0.12)} className="mt-2.5 max-w-2xl text-[16px] leading-relaxed text-ink-2">{sub}</motion.p>}
       </div>
       {right && <motion.div {...rise(0.16)} className="flex shrink-0 items-center gap-2">{right}</motion.div>}
