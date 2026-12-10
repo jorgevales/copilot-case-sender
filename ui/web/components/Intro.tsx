@@ -14,7 +14,7 @@ export function Intro({ onReveal }: { onReveal: () => void }) {
   const calm = useReducedMotion()
   const [phase, setPhase] = useState<"in" | "out" | "up" | "done">("in")
   useEffect(() => {
-    const k = calm ? 0.5 : 1
+    const k = 1                                       // full length always (the VDI reports reduced motion); calm = fade only
     const t = [
       setTimeout(() => setPhase("out"), INTRO.out * 1000 * k),
       setTimeout(() => setPhase("up"), INTRO.curtain * 1000 * k),
@@ -40,7 +40,7 @@ export function Intro({ onReveal }: { onReveal: () => void }) {
     <div className="fixed inset-0 z-[200]" aria-hidden="true">
       <motion.div className="absolute inset-0 bg-night" initial={false}
         animate={{ clipPath: phase === "up" ? "inset(0 0 100% 0)" : "inset(0 0 0% 0)" }}
-        transition={{ duration: calm ? 0.3 : 1.5, ease: CURTAIN }}>
+        transition={{ duration: 1.5, ease: CURTAIN }}>
         <div className="absolute inset-0 bg-[radial-gradient(60rem_34rem_at_50%_58%,rgb(90_88_84/.28),transparent_70%)]" />
       </motion.div>
       <div className="absolute inset-0 grid place-items-center">
