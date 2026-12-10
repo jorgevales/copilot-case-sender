@@ -100,11 +100,6 @@ export function Landing({ ready, test, lost, onTools, onSettings }: { ready: boo
               className="inline-flex h-12 items-center gap-2 rounded-full bg-ink px-6 text-[15px] font-medium text-night shadow-[0_10px_30px_-12px_rgb(214_211_204/.7)] transition-colors hover:bg-[#fbfaf7]">
               Open the tools <ArrowRight className="h-4 w-4" />
             </motion.button>
-            {["End-to-end checks", "People stay in control", "Built for daily turnover"].map((s, i) => (
-              <motion.div key={s} {...reveal(ready, 0.26 + i * 0.08, 12)} className="flex items-center gap-2.5 text-[14px] text-ink-2">
-                <span className="h-1.5 w-1.5 rounded-full bg-sky" /> {s}
-              </motion.div>
-            ))}
           </div>
           {lost && <p className="mt-6 text-[13px] text-fail">The CCLA AI window lost its server. Is Run.cmd still open?</p>}
         </div>

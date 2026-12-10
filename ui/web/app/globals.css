@@ -506,3 +506,85 @@ button.timeline-type:hover, button.timeline-type[aria-pressed="true"] { box-shad
 @media (prefers-reduced-motion: reduce) {
   .timeline-node { transition: none; }
 }
+
+/* The landing hero's "Orbit field" (HeroField.tsx): CSS keyframes only (transform / opacity), so it moves wherever the
+   page runs - also on the VDI, whose browser reports reduced motion and where a script-driven loop stayed still. */
+.orbit-field {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.orbit-grid {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgb(245 244 240 / 0.14) 1px, transparent 1.2px);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(60% 70% at 68% 45%, black, transparent 75%);
+}
+.orbit-lean {
+  position: absolute;
+  inset: -40px;
+  transform: translate3d(var(--px, 0), var(--py, 0), 0);
+  transition: transform 1.4s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.orbit-cloud {
+  position: absolute;
+  border-radius: 50%;
+  will-change: transform;
+  animation: orbit-drift 26s ease-in-out infinite alternate;
+}
+.orbit-cloud-a {
+  left: 48%; top: 8%; width: 62vmin; height: 62vmin;
+  background: radial-gradient(closest-side, rgb(245 244 240 / 0.16), transparent);
+}
+.orbit-cloud-b {
+  left: 64%; top: 34%; width: 74vmin; height: 74vmin;
+  background: radial-gradient(closest-side, rgb(150 147 140 / 0.18), transparent);
+  animation-duration: 34s;
+  animation-delay: -12s;
+}
+.orbit-cloud-c {
+  left: 34%; top: 46%; width: 48vmin; height: 48vmin;
+  background: radial-gradient(closest-side, rgb(245 244 240 / 0.09), transparent);
+  animation-duration: 22s;
+  animation-delay: -7s;
+}
+@keyframes orbit-drift {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(-6vmin, 4vmin, 0) scale(1.12); }
+  100% { transform: translate3d(5vmin, -5vmin, 0) scale(0.94); }
+}
+.orbit-rings {
+  position: absolute;
+  left: 68%;
+  top: 45%;
+  width: 124vmin;
+  height: 124vmin;
+  transform: translate(-50%, -50%) rotateX(58deg) rotateZ(-18deg);   /* tilted: orbits seen at an angle */
+  overflow: visible;
+}
+.orbit-spin {
+  transform-box: view-box;
+  transform-origin: 0 0;                              /* view-box origin = the viewBox's (0,0): the orbits' centre */
+  animation: orbit-turn 120s linear infinite;
+}
+@keyframes orbit-turn {
+  to { transform: rotate(360deg); }
+}
+.orbit-dot {
+  fill: #f5f4f0;
+  animation: orbit-glint 3.4s ease-in-out infinite alternate;
+}
+@keyframes orbit-glint {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+.orbit-core {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: orbit-breathe 4.8s ease-in-out infinite alternate;
+}
+@keyframes orbit-breathe {
+  from { opacity: 0.5; transform: scale(0.8); }
+  to { opacity: 1; transform: scale(1.5); }
+}
