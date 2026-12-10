@@ -50,6 +50,17 @@ keep the normal behaviour; "reduce motion" in Windows keeps the cursor but drops
 **Modules.** The side bar groups screens by module: **AI Statics Review** (the screens above) and **Population**,
 which works without running the review (and without its setup).
 
+**Test and live** (2026-12-10). Two folders on S:, side by side, both updated with `git pull` (nothing is ever
+published from inside the VDI; changes are made outside and pushed):
+- **Test** = this folder, branch `main`: every module, an amber "Test environment" label in the side bar.
+- **Live** = a folder named `Live` beside it, branch `live`: only the approved modules (now: Population), no label;
+  double-clicking its `Run.cmd` opens the app. Its server refuses every other module's requests.
+- The branch decides (`.git\HEAD` = `refs/heads/live` -> live), so there is no setting. Approving = moving `live`
+  forward outside the VDI (`git push origin main:live`); approving a new module also adds its side-bar group to `LIVE`
+  in `web/app/page.tsx` and its API routes to `LIVE_ROUTES` in `server.py`.
+- One-time, inside the VDI, in the folder that holds this one:
+  `git clone -b live https://github.com/jorgevales/copilot-case-sender.git Live` - then `git pull` in `Live` to update.
+
 **Explore the BAM report** (Population, 2026-12-10). Drop the BAM report (.xlsx; read in memory, never saved: every
 row, any Process Status; dealing = Worktype REPURCHASE / PURCHASE / TRANSFER, the rest static), or paste the two
 FrontEnd reports as comma-separated text: **All Statics** (gives the statics) and **QC Dealing** (gives the dealing,

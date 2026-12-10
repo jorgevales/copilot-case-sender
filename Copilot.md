@@ -69,6 +69,12 @@ them; a stash `azure-reviewer-wip` is parked). The shared core moved from `3_cop
   regenerated from it by the local `pre-commit` hook (the user's in-company Copilot reads it). Never name the original
   in committed files; no Co-Authored-By lines (local `commit-msg` hook removes them).
 
+- **Modules + test/live** (2026-12-10, user): the site is modular - **AI Statics Review** (Systems 1+2+3) and
+  **Population** (`ui/web/components/explore/`, "Explore the BAM report", no setup needed). Branch `main` = TEST (all
+  modules, amber badge); branch `live` = LIVE = what the user approved (S:\...\Live, a clone of `live`; now only
+  Population). Live is detected from `.git\HEAD`; `LIVE` (page.tsx) + `LIVE_ROUTES` (server.py) list approved modules.
+  Move `live` (`git push origin main:live`) ONLY when the user says to approve; never publish from inside the VDI.
+
 Real runs happen on the work VDI, everything on `S:`. The repo is PUBLIC: every page address, host and brand pattern
 of System 1/2 lives only in the git-ignored config (pasted once in setup) - never put one in the code.
 
