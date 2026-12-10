@@ -1,6 +1,7 @@
 "use client"
 import { motion, useMotionValue, useSpring, useTransform } from "framer-motion"
 import { useEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 
 /* The app's own cursor (iPadOS-style, translated for a mouse).  It replaces the system arrow:
  *  - a navy DOT is the pointer itself: moved on every mouse event, never on a spring (no lag, ever)
@@ -51,6 +52,7 @@ function Layer({ calm }: { calm: boolean }) {
   const ml = useTransform(sw, (v) => -v / 2), mt = useTransform(sh, (v) => -v / 2)
   const [mode, setMode] = useState<Mode>("away")
   const dot = useRef<HTMLDivElement>(null)
+  const last = useRef({ x: -100, y: -100 })
 
   useEffect(() => {
     let px = -1, py = -1, raf = 0, inside = false, first = true
@@ -141,6 +143,7 @@ function Layer({ calm }: { calm: boolean }) {
     const onMove = (e: PointerEvent) => {
       if (e.pointerType !== "mouse") return
       px = e.clientX; py = e.clientY
+      last.current = { x: px, y: py }                   // kept for a re-draw (moving into or out of a dialog)
       // the dot IS the pointer: moved right here, in the event, not a frame later
       if (dot.current) dot.current.style.transform = `translate3d(${px}px, ${py}px, 0)`
       if (!inside) { inside = true; first = true }
@@ -190,12 +193,24 @@ function Layer({ calm }: { calm: boolean }) {
     }
   }, [calm, cx, cy, w, h, r, press, x, y])
 
-  return (
+  // An open modal <dialog> (the full documents map) sits in the browser's top layer, above any z-index: the cursor is
+  // drawn inside the newest open dialog so it stays on top there too.
+  const [host, setHost] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    const pick = () => setHost([...document.querySelectorAll<HTMLElement>("dialog[open]")].pop() ?? document.body)
+    pick()
+    const watch = new MutationObserver(pick)
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] })
+    return () => watch.disconnect()
+  }, [])
+  if (!host) return null
+  return createPortal(
     <div aria-hidden className="own-cursor-layer" data-mode={mode}>
       <motion.div className="pointer-ring" style={{ x, y }}>
         <motion.div className="pointer-ring-body" style={{ width: sw, height: sh, borderRadius: sr, marginLeft: ml, marginTop: mt, scale: sp }} />
       </motion.div>
-      <div ref={dot} className="pointer-dot"><span /></div>
-    </div>
+      <div ref={dot} className="pointer-dot" style={{ transform: `translate3d(${last.current.x}px, ${last.current.y}px, 0)` }}><span /></div>
+    </div>,
+    host,
   )
 }

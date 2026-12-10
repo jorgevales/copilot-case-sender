@@ -1,7 +1,7 @@
 "use client"
 import { AnimatePresence, LayoutGroup, motion, MotionConfig, useScroll, useTransform } from "framer-motion"
-import { Activity, FileText, LayoutGrid, Network, PanelLeftClose, PanelLeftOpen, Play, Send, Trash2 } from "lucide-react"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { Activity, FileText, LayoutGrid, Network, PanelLeftClose, PanelLeftOpen, Play, Send, Telescope, Trash2 } from "lucide-react"
+import { Fragment, useCallback, useEffect, useRef, useState } from "react"
 import { get, spring, usePoll } from "@/lib/api"
 import { cx, Dot, Logo } from "@/components/ui"
 import { Pointer } from "@/components/Pointer"
@@ -13,19 +13,22 @@ import { MissionControl } from "@/components/MissionControl"
 import { MapView } from "@/components/MapView"
 import { Report } from "@/components/Report"
 import { ClearAll } from "@/components/ClearAll"
+import { BamExplorer } from "@/components/explore/BamExplorer"
 
-export type View = "home" | "run" | "live" | "mc" | "map" | "report" | "clean"
+export type View = "home" | "run" | "live" | "mc" | "map" | "report" | "clean" | "explore"
 
 const WIDE = 272, NARROW = 76                       // the sidebar open / compressed to its icons
 
-const NAV: { id: View; label: string; icon: any }[] = [
-  { id: "home", label: "Overview", icon: LayoutGrid },
-  { id: "run", label: "New run", icon: Play },
-  { id: "live", label: "Live run", icon: Activity },
-  { id: "mc", label: "Mission Control", icon: Send },
-  { id: "map", label: "Documents map", icon: Network },
-  { id: "report", label: "Daily report", icon: FileText },
-  { id: "clean", label: "Clear all", icon: Trash2 },
+// Each module is a headed group in the side bar; a new module adds its screens with its own group name.
+const NAV: { id: View; label: string; icon: any; group: string }[] = [
+  { id: "home", label: "Overview", icon: LayoutGrid, group: "AI Statics Review" },
+  { id: "run", label: "New run", icon: Play, group: "AI Statics Review" },
+  { id: "live", label: "Live run", icon: Activity, group: "AI Statics Review" },
+  { id: "mc", label: "Mission Control", icon: Send, group: "AI Statics Review" },
+  { id: "map", label: "Documents map", icon: Network, group: "AI Statics Review" },
+  { id: "report", label: "Daily report", icon: FileText, group: "AI Statics Review" },
+  { id: "clean", label: "Clear all", icon: Trash2, group: "AI Statics Review" },
+  { id: "explore", label: "Explore the BAM report", icon: Telescope, group: "Population" },
 ]
 
 // Keep track of the open screen and share the current job across the app.
@@ -90,10 +93,12 @@ export default function Page() {
           </div>
           <LayoutGroup id="nav">
             <nav className="flex flex-col gap-0.5 px-3">
-              {NAV.map(({ id, label, icon: Icon }) => {
+              {NAV.map(({ id, label, icon: Icon, group }, i) => {
                 const on = view === id
-                return (
-                  <motion.button key={id} onClick={() => go(id)} whileTap={{ scale: 0.98 }} title={narrow ? label : undefined} aria-label={label}
+                const heading = group !== NAV[i - 1]?.group && (narrow ? <div className={cx("mx-auto my-2 h-px w-8 bg-line", !i && "hidden")} />
+                  : <div className={cx("eyebrow px-3 pb-1.5 text-ink-3", i ? "pt-5" : "pt-1")}>{group}</div>)
+                return <Fragment key={id}>{heading}
+                  <motion.button onClick={() => go(id)} whileTap={{ scale: 0.98 }} title={narrow ? label : undefined} aria-label={label}
                     className={cx("relative flex h-10 items-center gap-3 rounded-xl text-left text-[14px] transition-colors", narrow ? "justify-center px-0" : "px-3",
                       on ? "text-ink" : "text-ink-2 hover:text-ink")}>
                     {on && <motion.span layoutId="nav-pill" className="absolute inset-0 rounded-xl bg-white shadow-[var(--lift)]" />}
@@ -101,8 +106,7 @@ export default function Page() {
                     {!narrow && <span className="relative flex-1 whitespace-nowrap font-medium">{label}</span>}
                     {((id === "live" && job?.kind === "run") || (id === "mc" && job?.kind === "send")) && running &&
                       <span className={cx(narrow ? "absolute top-2 right-2" : "relative")}><Dot tone="work" pulse /></span>}
-                  </motion.button>
-                )
+                  </motion.button></Fragment>
               })}
             </nav>
           </LayoutGroup>
@@ -147,6 +151,7 @@ export default function Page() {
                 {view === "map" && <MapView runs={overview.data?.runs || []} focus={focusRun} system1={names?.system1 || "System 1"} />}
                 {view === "report" && <Report />}
                 {view === "clean" && <ClearAll job={job} onNewRun={() => go("run")} />}
+                {view === "explore" && <BamExplorer />}
               </motion.div>
             </AnimatePresence>
           </div>

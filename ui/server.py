@@ -15,6 +15,7 @@ from __future__ import annotations
 import codecs
 import csv
 import datetime
+import io
 import json
 import mimetypes
 import ntpath
@@ -42,6 +43,8 @@ from shared import pipeline as P                   # noqa: E402
 from shared import run_scope as RS                 # noqa: E402
 from shared import done_log as DL                  # noqa: E402
 from shared import document_map as DM               # noqa: E402
+from shared import bam_report as BAM               # noqa: E402
+from shared import xlsx_writer as XW               # noqa: E402
 
 STATIC = HERE / "static"
 RUN_SCRIPT = PROJECT / "orchestrator" / "run_pipeline.py"
@@ -704,6 +707,13 @@ def api_get(route: str, q: dict):
 
 # Handle app actions such as starting a run, uploading a report or answering a question.
 def api_post(route: str, body: dict, raw: bytes, headers):
+    if route == "explore/bam":                      # Population module: read a dropped BAM report in memory, never saved
+        rows = BAM.read_sheet(io.BytesIO(raw))      # (before the settings: this module works without the review's setup)
+        if len(rows) < BAM.HEADER_ROW:
+            raise ValueError(f"the report's headers must be in row {BAM.HEADER_ROW}")
+        headers = [BAM.as_text(h) for h in rows[BAM.HEADER_ROW - 1]]
+        return {"headers": headers, "rows": [[BAM.as_date_text(v) for v in r] for r in rows[BAM.HEADER_ROW:]
+                                             if any(BAM.as_text(v) for v in r)]}
     c = cfg()
     if route == "upload":
         name = Path(unquote(headers.get("X-Name", ""))).name
@@ -820,7 +830,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, fn(*args))
         except KeyError:
             self._json(404, {"error": "not found"})
-        except (ValueError, RuntimeError, P.CsvError, RS.ScopeError, sender.SenderError) as exc:
+        except (ValueError, RuntimeError, P.CsvError, RS.ScopeError, sender.SenderError, BAM.ReportError) as exc:
             self._json(400, {"error": str(exc)})
         except Exception as exc:                    # noqa: BLE001 - shown on the page, never crashes the server
             self._json(500, {"error": f"{type(exc).__name__}: {exc}"})
@@ -894,11 +904,18 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(size) if size else b""
         route = urlsplit(self.path).path[5:]
         body = {}
-        if route != "upload" and raw:
+        if route not in ("upload", "explore/bam") and raw:
             try:
                 body = json.loads(raw.decode("utf-8"))
             except ValueError:
                 return self._json(400, {"error": "not JSON"})
+        if route == "explore/xlsx":                 # the page's table as a small .xlsx download
+            headers = [str(h) for h in body.get("headers") or []]
+            sheet = XW.Sheet("Sheet1", [18] * len(headers))
+            sheet.add(headers, bold=True)
+            for row in body.get("rows") or []:
+                sheet.add(row)
+            return self._send(200, XW.workbook_bytes([sheet]), EXCEL_WORKBOOK_TYPES[".xlsx"])
         self._api(api_post, route, body, raw, self.headers)
 
 

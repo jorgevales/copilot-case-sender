@@ -179,6 +179,34 @@ def test_the_server_refuses_another_host_name_and_a_post_without_its_header():
         httpd.shutdown()
 
 
+def test_explore_reads_a_dropped_bam_report_in_memory_and_returns_a_small_workbook(base, tmp_path):
+    import bam_helpers as BH
+    BH.write_bam(tmp_path / "BAM.xlsx", [BH.case("a" * 32, client="C7")])
+    table = UI.api_post("explore/bam", {}, (tmp_path / "BAM.xlsx").read_bytes(), {})
+    assert table["headers"] == BH.HEADERS and len(table["rows"]) == 1
+    assert table["rows"][0][BH.HEADERS.index("Client Number")] == "C7"
+    with pytest.raises(UI.BAM.ReportError):
+        UI.api_post("explore/bam", {}, b"not a workbook", {})
+    httpd = UI.ThreadingHTTPServer(("127.0.0.1", 0), UI.Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{httpd.server_address[1]}/api/explore/xlsx", method="POST",
+                                     data=json.dumps({"headers": ["A"], "rows": [["1"]]}).encode(), headers={"X-CCLA": "1"})
+        assert urllib.request.urlopen(req, timeout=5).read().startswith(b"PK")
+    finally:
+        httpd.shutdown()
+
+
+def test_explore_page_logic_self_check():
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed (laptop only)")
+    out = subprocess.run([node, str(TP.PROJECT / "ui" / "web" / "tests" / "explore.check.ts")], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+
+
 def test_a_bundle_sent_long_ago_without_a_result_is_not_finished_not_in_review(base):
     """A clock never counts for ever: after Mission Control's 45 minutes (+5) nobody reads it any more."""
     import datetime
