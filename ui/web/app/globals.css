@@ -108,11 +108,22 @@ body {
   }
 }
 
-/* --spot animates between 0 (mouse elsewhere) and 1 (mouse on it) */
+/* --spot animates between 0 (mouse elsewhere) and 1 (mouse on it); --mx / --my are not inherited, so moving the light
+   restyles the card only, never everything inside it */
 @property --spot {
   syntax: "<number>";
   inherits: false;
   initial-value: 0;
+}
+@property --mx {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 50%;
+}
+@property --my {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 50%;
 }
 
 /* The app's own cursor (Pointer.tsx): a navy dot (the pointer) inside a trailing ring.  The system arrow is hidden
@@ -134,13 +145,13 @@ html.own-cursor * {
   left: 0;
   pointer-events: none;
   transition: opacity 0.2s;
+  will-change: transform;                             /* moved every frame: its own layer, nothing else repaints */
 }
-/* Multiply keeps text under the ring fully legible: it reads as a tint behind content */
+/* No blend mode: blending a moving layer made the browser repaint the page under it on every frame */
 .pointer-ring-body {
-  mix-blend-mode: multiply;
+  border-radius: 50%;
   border: 1.5px solid rgb(17 26 74 / 0.32);
-  background-color: rgb(82 174 227 / 0);
-  transition: background-color 0.25s, border-color 0.25s;
+  transition: border-color 0.25s;
 }
 /* Over something clickable: a slightly larger, slightly stronger ring - never a fill over the control */
 [data-mode="hover"] .pointer-ring-body {
@@ -198,9 +209,9 @@ html.own-cursor-down .pointer-dot > span {
   position: fixed;
   inset: -40px;
   pointer-events: none;
-  /* drifts slowly against the mouse (Pointer.tsx sets --px / --py from -0.5 to 0.5): depth, never distraction */
-  transform: translate3d(calc(var(--px, 0) * -28px), calc(var(--py, 0) * -18px), 0);
+  /* drifts slowly against the mouse (Pointer.tsx moves it): depth, never distraction */
   transition: transform 1.4s var(--spring);
+  will-change: transform;
   background:
     radial-gradient(60rem 30rem at 85% -10%, rgb(82 174 227 / 0.16), transparent 70%),
     radial-gradient(40rem 26rem at 30% 110%, rgb(158 210 252 / 0.14), transparent 70%);

@@ -46,11 +46,11 @@ export function Pointer() {
 
 function Layer({ calm }: { calm: boolean }) {
   const cx = useMotionValue(-200), cy = useMotionValue(-200)
-  const w = useMotionValue(RING), h = useMotionValue(RING), r = useMotionValue(RING / 2), press = useMotionValue(1)
+  const size = useMotionValue(1), press = useMotionValue(1)
   const x = useSpring(cx, calm ? INSTANT : FOLLOW), y = useSpring(cy, calm ? INSTANT : FOLLOW)
-  const morph = calm ? INSTANT : MORPH
-  const sw = useSpring(w, morph), sh = useSpring(h, morph), sr = useSpring(r, morph), sp = useSpring(press, MORPH)
-  const ml = useTransform(sw, (v) => -v / 2), mt = useTransform(sh, (v) => -v / 2)
+  const ss = useSpring(size, calm ? INSTANT : MORPH), sp = useSpring(press, MORPH)
+  // the ring grows by scale only (transform: no layout, no repaint - smooth on every page)
+  const scale = useTransform([ss, sp], ([a, b]: number[]) => a * b)
   const [mode, setMode] = useState<Mode>("away")
   const dot = useRef<HTMLDivElement>(null)
   const last = useRef({ x: -100, y: -100 })
@@ -62,6 +62,7 @@ function Layer({ calm }: { calm: boolean }) {
     const letting: Lean[] = []                          // controls settling back after the mouse left them
     const free = new WeakMap<Element, boolean>()        // false = the element already uses CSS translate: never lean it
     const root = document.documentElement
+    const aura = calm ? null : document.querySelector<HTMLElement>(".aura")
     root.classList.add("own-cursor")
 
     const schedule = () => { if (!raf) raf = requestAnimationFrame(frame) }
@@ -79,9 +80,9 @@ function Layer({ calm }: { calm: boolean }) {
     const release = () => {
       if (lean) { lean.tx = lean.ty = 0; letting.push(lean); lean = null }
     }
-    const place = (nx: number, ny: number, nw: number, nh: number, nr: number) => {
+    const place = (nx: number, ny: number, grow: number) => {
       if (first) { x.jump(nx); y.jump(ny) }             // arriving from outside the window: appear in place, never fly in
-      cx.set(nx); cy.set(ny); w.set(nw); h.set(nh); r.set(nr)
+      cx.set(nx); cy.set(ny); size.set(grow)
     }
 
     function frame() {
@@ -97,18 +98,19 @@ function Layer({ calm }: { calm: boolean }) {
           card.style.setProperty("--mx", `${px - b.left}px`)
           card.style.setProperty("--my", `${py - b.top}px`)
         }
-        root.style.setProperty("--px", (px / innerWidth - 0.5).toFixed(3))
-        root.style.setProperty("--py", (py / innerHeight - 0.5).toFixed(3))
+        // the background glow drifts against the mouse: only its own layer moves (never a variable on the page root,
+        // which made the browser restyle the whole page on every move)
+        if (aura) aura.style.transform = `translate3d(${(0.5 - px / innerWidth) * 28}px, ${(0.5 - py / innerHeight) * 18}px, 0)`
         const target = el?.closest(HIT) as HTMLElement | null
         if (el?.closest(TEXT)) {
           setMode("text"); release()
-          place(px, py, RING, RING, RING / 2)
+          place(px, py, 1)
         } else if (target) {
           // Over something clickable the ring stays a circle round the dot and grows a little (no fill, never
           // covering the control: user, 2026-12-10); small controls still lean towards the mouse.
           const b = target.getBoundingClientRect()
           setMode("hover")
-          place(px, py, HOVER, HOVER, HOVER / 2)
+          place(px, py, HOVER / RING)
           if (b.width <= LEAN_MAX.w && b.height <= LEAN_MAX.h && canLean(target)) {
             const nx = (px - (b.left + b.width / 2)) / (b.width / 2), ny = (py - (b.top + b.height / 2)) / (b.height / 2)
             if (lean?.el !== target) {
@@ -121,7 +123,7 @@ function Layer({ calm }: { calm: boolean }) {
           } else release()
         } else {
           setMode("free"); release()
-          place(px, py, RING, RING, RING / 2)
+          place(px, py, 1)
         }
         first = false
       }
@@ -192,7 +194,7 @@ function Layer({ calm }: { calm: boolean }) {
       setSpot(null)
       for (const l of lean ? [lean, ...letting] : letting) l.el.style.translate = ""
     }
-  }, [calm, cx, cy, w, h, r, press, x, y])
+  }, [calm, cx, cy, size, press, x, y])
 
   // An open modal <dialog> (the full documents map) sits in the browser's top layer, above any z-index: the cursor is
   // drawn inside the newest open dialog so it stays on top there too.
@@ -208,7 +210,7 @@ function Layer({ calm }: { calm: boolean }) {
   return createPortal(
     <div aria-hidden className="own-cursor-layer" data-mode={mode}>
       <motion.div className="pointer-ring" style={{ x, y }}>
-        <motion.div className="pointer-ring-body" style={{ width: sw, height: sh, borderRadius: sr, marginLeft: ml, marginTop: mt, scale: sp }} />
+        <motion.div className="pointer-ring-body" style={{ width: RING, height: RING, marginLeft: -RING / 2, marginTop: -RING / 2, scale }} />
       </motion.div>
       <div ref={dot} className="pointer-dot" style={{ transform: `translate3d(${last.current.x}px, ${last.current.y}px, 0)` }}><span /></div>
     </div>,
