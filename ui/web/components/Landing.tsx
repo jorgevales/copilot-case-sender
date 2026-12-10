@@ -3,7 +3,6 @@ import { motion } from "framer-motion"
 import { ArrowRight, BarChart3, ClipboardCheck, FileText, Globe2, History, KeyRound, LayoutGrid, ShieldCheck, Timer, UserCheck, Workflow } from "lucide-react"
 import { ReactNode, useRef, useState } from "react"
 import { cx, Logo } from "./ui"
-import { HeroField } from "./HeroField"
 
 /* The landing page (a presentation of the whole site, no data) and the tools page it opens.  Plain, internal wording:
  * it is read by the processors and managers who use the tools, not sold to anyone. */
@@ -81,10 +80,10 @@ export function Landing({ ready, test, lost, onTools, onSettings }: { ready: boo
 
       {/* hero */}
       <section className="relative h-screen min-h-[640px] overflow-hidden">
-        <motion.div className="absolute inset-0 bg-[radial-gradient(70rem_40rem_at_66%_62%,#1a1a19,var(--color-night)_70%)]"
+        <motion.div className="absolute inset-0"
           initial={false} animate={{ scale: ready ? 1.04 : 0.9, opacity: ready ? 1 : 0.6 }}
           transition={{ duration: 2.2, ease: EASE }}>
-          <HeroField className="absolute inset-0 h-full w-full" />
+          <img src="/art/hero.webp" alt="" className="absolute inset-0 h-full w-full object-cover object-[60%_50%]" />
         </motion.div>
         <div className="absolute inset-x-0 bottom-0 h-[62%] bg-[linear-gradient(to_top,var(--color-night)_0%,var(--color-night)_16%,rgb(10_10_10/.82)_36%,rgb(10_10_10/.4)_62%,transparent_100%)]" />
         <div className="absolute inset-x-0 bottom-0 h-[22%] backdrop-blur-md [mask-image:linear-gradient(to_top,black,transparent)]" />
