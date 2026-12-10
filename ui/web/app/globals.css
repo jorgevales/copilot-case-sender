@@ -142,13 +142,9 @@ html.own-cursor * {
   background-color: rgb(82 174 227 / 0);
   transition: background-color 0.25s, border-color 0.25s;
 }
+/* Over something clickable: a slightly larger, slightly stronger ring - never a fill over the control */
 [data-mode="hover"] .pointer-ring-body {
-  border-color: rgb(17 26 74 / 0.22);
-  background-color: rgb(82 174 227 / 0.1);
-}
-[data-mode="snap"] .pointer-ring-body {
-  border-color: rgb(0 81 127 / 0.14);
-  background-color: rgb(82 174 227 / 0.16);
+  border-color: rgb(17 26 74 / 0.45);
 }
 [data-mode="text"] .pointer-ring,
 [data-mode="away"] .pointer-ring,

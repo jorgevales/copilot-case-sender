@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react"
 /* The app's own cursor (iPadOS-style, translated for a mouse).  It replaces the system arrow:
  *  - a navy DOT is the pointer itself: moved on every mouse event, never on a spring (no lag, ever)
  *  - a soft RING trails it on a critically damped spring (Apple: damping 1.0, response 0.15 s)
- *  - over a small control the ring wraps the control, taking its shape (response 0.28 s), drifting a little
+ *  - over anything clickable the ring grows a little (response 0.28 s); it never fills or covers the control
  *  - small controls lean towards the mouse by a few pixels and settle back when it leaves (interruptible)
  *  - over a text field the dot becomes a text bar, so you still see where you will type
  *  - cards and `.spot` surfaces light up from where the mouse is (CSS --mx / --my / --spot)
@@ -20,13 +20,12 @@ const HIT = 'button:not(:disabled), a[href], [role="button"], [role="tab"], summ
 const TEXT = 'input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not(:disabled), textarea:not(:disabled), [contenteditable="true"]'
 const SPOT = ".card, .spot"
 const RING = 28
-const PAD = 4
-const SNAP_MAX = { w: 420, h: 84 }                     // bigger clickable things (cards) get a larger ring, not a wrap
+const HOVER = 40                                       // the ring over something clickable
 const LEAN_MAX = { w: 220, h: 60 }                     // only small controls lean
 const LEAN = 2.5                                       // px at the control's edge
 
 type Lean = { el: HTMLElement; x: number; y: number; tx: number; ty: number }
-type Mode = "away" | "free" | "hover" | "snap" | "text"
+type Mode = "away" | "free" | "hover" | "text"
 
 export function Pointer() {
   const [fine, setFine] = useState(false)
@@ -58,16 +57,11 @@ function Layer({ calm }: { calm: boolean }) {
     let hot: HTMLElement | null = null
     let lean: Lean | null = null
     const letting: Lean[] = []                          // controls settling back after the mouse left them
-    const radius = new WeakMap<Element, number>()
     const free = new WeakMap<Element, boolean>()        // false = the element already uses CSS translate: never lean it
     const root = document.documentElement
     root.classList.add("own-cursor")
 
     const schedule = () => { if (!raf) raf = requestAnimationFrame(frame) }
-    const radiusOf = (el: Element, height: number) => {
-      if (!radius.has(el)) radius.set(el, parseFloat(getComputedStyle(el).borderTopLeftRadius) || 10)
-      return Math.min(radius.get(el)! + PAD, height / 2 + PAD)
-    }
     const canLean = (el: Element) => {
       if (calm) return false
       if (!free.has(el)) free.set(el, getComputedStyle(el).translate === "none")
@@ -107,26 +101,21 @@ function Layer({ calm }: { calm: boolean }) {
           setMode("text"); release()
           place(px, py, RING, RING, RING / 2)
         } else if (target) {
+          // Over something clickable the ring stays a circle round the dot and grows a little (no fill, never
+          // covering the control: user, 2026-12-10); small controls still lean towards the mouse.
           const b = target.getBoundingClientRect()
-          if (b.width <= SNAP_MAX.w && b.height <= SNAP_MAX.h) {
-            const mx = b.left + b.width / 2, my = b.top + b.height / 2
-            const nx = (px - mx) / (b.width / 2), ny = (py - my) / (b.height / 2)     // -1 .. 1 across the control
-            setMode("snap")
-            place(mx + nx * Math.min(6, b.width * 0.04), my + ny * Math.min(3, b.height * 0.06),
-              b.width + PAD * 2, b.height + PAD * 2, radiusOf(target, b.height))
-            if (b.width <= LEAN_MAX.w && b.height <= LEAN_MAX.h && canLean(target)) {
-              if (lean?.el !== target) {
-                release()
-                const back = letting.findIndex((l) => l.el === target)      // caught while settling: carry on from there
-                lean = back >= 0 ? letting.splice(back, 1)[0] : { el: target, x: 0, y: 0, tx: 0, ty: 0 }
-              }
-              lean.tx = Math.max(-1, Math.min(1, nx)) * LEAN
-              lean.ty = Math.max(-1, Math.min(1, ny)) * LEAN * 0.7
-            } else release()
-          } else {
-            setMode("hover"); release()
-            place(px, py, 44, 44, 22)
-          }
+          setMode("hover")
+          place(px, py, HOVER, HOVER, HOVER / 2)
+          if (b.width <= LEAN_MAX.w && b.height <= LEAN_MAX.h && canLean(target)) {
+            const nx = (px - (b.left + b.width / 2)) / (b.width / 2), ny = (py - (b.top + b.height / 2)) / (b.height / 2)
+            if (lean?.el !== target) {
+              release()
+              const back = letting.findIndex((l) => l.el === target)      // caught while settling: carry on from there
+              lean = back >= 0 ? letting.splice(back, 1)[0] : { el: target, x: 0, y: 0, tx: 0, ty: 0 }
+            }
+            lean.tx = Math.max(-1, Math.min(1, nx)) * LEAN
+            lean.ty = Math.max(-1, Math.min(1, ny)) * LEAN * 0.7
+          } else release()
         } else {
           setMode("free"); release()
           place(px, py, RING, RING, RING / 2)

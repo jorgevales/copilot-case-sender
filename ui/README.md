@@ -41,8 +41,8 @@ limit: 15 min a file, 45 min a review) and is only full when it has finished. A 
 on the Mission Control screen: "Bundle 3 of 8 in this send", a segment per bundle in sending order, and "Up next".
 
 **Cursor and motion** (2026-12-10). With a mouse, the app draws its own cursor instead of the arrow: a navy dot (the
-pointer itself, no delay) inside a ring that trails it on a spring. Over a button the ring wraps the button in its
-shape and small buttons lean a little towards the mouse; over a text field the dot becomes a text bar; cards light up
+pointer itself, no delay) inside a ring that trails it on a spring. Over a button the ring grows a little (it never
+fills or covers the button: user, 2026-12-10) and small buttons lean a little towards the mouse; over a text field the dot becomes a text bar; cards light up
 where the mouse is. A click keeps the ring measuring for a moment, so it follows a button that moved. Touch screens
 keep the normal behaviour; "reduce motion" in Windows keeps the cursor but drops the trailing and leaning
 (`components/Pointer.tsx`). Scrolling a long screen shows a small title bar with **Back to top**. *Locally verified*.
