@@ -8,12 +8,14 @@ import { cx } from "./ui"
 import { instructionState, LEGEND, LiveDot, MC_LOOK, McIndex, McState, StatePill } from "./McProgress"
 
 /** The two links a reviewer needs; "same customer only" is left out (every card in a group already shares it). */
+// Give each kind of relationship a consistent name and line style.
 export const LINKS: Record<string, { label: string; stroke: string; width: number; dash?: string }> = {
   strong: { label: "Same document", stroke: "#00517f", width: 3 },
   likely: { label: "Related", stroke: "#52aee3", width: 2, dash: "7 6" },
 }
 
 /** The map's reasons in a few plain words each. */
+// Translate the saved relationship clues into words readers can use.
 export function plainReasons(reasons: string[] = []): string[] {
   const out: string[] = []
   for (const r of reasons) {
@@ -36,6 +38,7 @@ export function LinkSample({ s, w = 28 }: { s: string; w?: number }) {
 const URGENCY: McState[] = ["reviewing", "queued", "uncertain", "unfinished", "fail", "review", "pass", "unsent", "held"]
 
 /** A lane (one customer's Sub Worktype = one Mission Control bundle): its state and the bundle it is. */
+// Summarise the review state of the cases shown in one lane.
 export function laneState(ids: string[], ix: McIndex | null, inst: Record<string, any>): { state: McState; b?: any } {
   let best: { state: McState; b?: any } = { state: "held" }
   for (const id of ids) {
@@ -60,6 +63,7 @@ export function when(text?: string) {
 const CW = 208, CH = 58, LP = 12, LW = CW + LP * 2, LHEAD = 62, GX = 56, GY = 10, GT = 30, PAD = 24, HEAD = 66, GAP = 96, MAXW = 2800
 const PANEL = 392                                           // the instruction panel's width + its margin
 
+// Work out where to place customers and instructions in the larger map.
 function layout(customers: any[]) {
   const clusters: any[] = [], cards: Record<string, any> = {}, lanes: any[] = []
   let x = 0, y = 0, rowH = 0, width = 0
@@ -101,6 +105,7 @@ function linkPath(a: any, b: any) {
 
 export type MapFocus = { customer?: string; id?: string; gid?: string }
 
+// Let the user explore the map with search, zoom and navigation to related items.
 export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: string | null; focus?: MapFocus | null; mc?: McIndex | null; onClose: () => void }) {
   const present = useIsPresent()                      // while it closes, clicks already reach the page under it
   const inst = map?.instructions || {}
@@ -461,6 +466,7 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
   )
 }
 
+// Provide a consistent control for changing how much of the map is visible.
 function ZoomBtn({ children, onClick, label }: { children: React.ReactNode; onClick: () => void; label: string }) {
   return (
     <motion.button whileTap={{ scale: 0.92 }} onClick={onClick} aria-label={label} title={label}

@@ -87,6 +87,7 @@ every 4 s. Menu 5 runs inside the menu's own Python (no second start from S:). A
 | `results_workbook.py` | `Mission Control results <run>.xlsx` from the results read back |
 | `ccla_prepare_documents.py` | Turns each case file into the entries the workflow expects (also usable on its own: `python ccla_prepare_documents.py <file> ...`) |
 
+<!-- Follow the work from preparing complete cases to submitting the chosen bundles. -->
 ## The two steps
 
 1. **Menu 1 (full run) prepares.** Nothing is sent. While System 1 is still downloading later cases, each finished
@@ -174,6 +175,7 @@ every 4 s. Menu 5 runs inside the menu's own Python (no second start from S:). A
    - Customer data: it stays on the approved storage; never committed or uploaded. The already-done log still only
      says "sent".
 
+<!-- Use the grouping rules here to understand why cases are reviewed together. -->
 ## Which instructions go together
 
 - **One bundle = one customer (Client Number) + one Sub Worktype** (System 1's value, compared loosely).
@@ -190,6 +192,7 @@ every 4 s. Menu 5 runs inside the menu's own Python (no second start from S:). A
   `groupMap.crossBundleLinks`. A document shared with **another customer** is listed in
   `documentMap.crossCustomerSharedDocuments`. Bundles are never merged.
 
+<!-- Use this list to see the information Mission Control receives for one group. -->
 ## What a bundle holds
 
 `groupId` (`<run>-<client number>-<sub-worktype>`), `clientId`, `subWorktype`, `groupingRules`, `reviewDate` (the
@@ -234,6 +237,7 @@ run's day), `documentMap`, `groupMap`, `instructions`, `documents`, `registerSna
 - `groupMap`: the customer's entry and each instruction's entry from the relationship map, plus `crossBundleLinks`.
 - A file in the case folder that is not in its documents table is **not** sent (noted on the console).
 
+<!-- These are the conditions a bundle must pass before the sender can submit it. -->
 ## Checks before a bundle may be sent
 
 Required fields present; `documents` is a list; every document belongs to an instruction of the bundle; every
@@ -241,6 +245,7 @@ Required fields present; `documents` is a list; every document belongs to an ins
 attachments `-ATT<n>` excepted); every instruction has the bundle's client and Sub Worktype. A failed check holds
 **that bundle only** (saved in `held\`); the others go.
 
+<!-- Follow what happens from selecting bundles to receiving review results. -->
 ## The send
 
 ```
@@ -260,6 +265,7 @@ The workflow is asynchronous: each run is read back by GET (step 3). `RUNTIME_RO
 | failed | refused (4xx) or unreachable after 3 tries; the next bundle goes |
 | refused | 401/403 and no fresh token given: sending stops (menu 5 again later) |
 
+<!-- This section explains the report produced alongside the collection work. -->
 ## Daily report (menu 1)
 
 | Outcome | Meaning |
@@ -269,6 +275,7 @@ The workflow is asynchronous: each run is read back by GET (step 3). `RUNTIME_RO
 | not for Mission Control (Sub Worktype not in scope) | downloaded, never sent |
 | NOT sent to Mission Control - failed | the maps could not be made, or its bundle failed a check |
 
+<!-- This section lists the extra tools this part needs for handling documents. -->
 ## Packages
 
 `pypdf` (Audit Trail text, locked-PDF check, long-PDF split, page-size check) and `Pillow` (images to PDF) are
@@ -278,6 +285,7 @@ system drive. `.msg` e-mails need `extract_msg`, which is not installed. Without
 
 `Run.cmd check` (menu 7) shows whether `pypdf` is available and whether the endpoint answers. Nothing is sent.
 
+<!-- This section records work the existing workflow does not cover. -->
 ## Not done yet
 
 - Approval to

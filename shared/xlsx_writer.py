@@ -24,6 +24,7 @@ def _text(value) -> str:
 
 # ---------------------------------------------------------------------------------------------- the sheets
 
+# Describe the rows, headings and layout for one sheet of a workbook.
 class Sheet:
     """Rows of (text, style key) cells; style key = (bold, fill, wrap, thick top border, link)."""
 
@@ -57,6 +58,7 @@ def column_letter(n: int) -> str:
     return out
 
 
+# Collect the appearance settings Excel uses when it displays the workbook.
 class Styles:
     """cellXfs made on demand: one per (bold, fill, wrap, thick top border, link) combination."""
 
@@ -110,6 +112,7 @@ def _last(sh: Sheet) -> str:
     return f"{column_letter(max([len(r) for r in sh.rows] + [len(sh.widths), 1]))}{max(len(sh.rows), 1)}"
 
 
+# Turn one sheet into the form that Excel can open.
 def sheet_xml(sh: Sheet, styles: Styles) -> str:
     xml = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
@@ -142,6 +145,7 @@ def sheet_xml(sh: Sheet, styles: Styles) -> str:
     return "".join(xml)
 
 
+# Pack the sheets and their settings into a finished Excel file.
 def workbook_bytes(sheets: list, active: int = 0) -> bytes:
     """Any list of Sheet objects as an .xlsx file; it opens on sheet number `active` (0 = the first)."""
     styles = Styles()

@@ -75,6 +75,7 @@ def make_run(base):
     return i, doc_map, rel_map, cases_root, prepared
 
 
+# Check the rules that decide which sample cases go together in a review bundle.
 def test_instructions_are_grouped_by_customer_and_sub_worktype_and_others_are_left_out(base):
     i, doc_map, *_ = make_run(base)
     doc_map["instructions"][i[3]]["bam_report"]["columns"]["Workstep"] = "Approve"
@@ -160,6 +161,7 @@ def entry_of(data, name):
     return CP.prepare_bytes(data, name, "D1", "I1", "2026-11-20T09:01:00", "unknown")
 
 
+# Check how different file types are prepared and how problems are reported.
 def test_files_are_typed_and_broken_ones_flagged_but_still_sent():
     ok = entry_of(b"%PDF-1.4 fine", "D1_a.pdf")[0]
     assert ok["fileType"] == CP.PDF and "fileIssue" not in ok and base64.b64decode(ok["contentBase64"]) == b"%PDF-1.4 fine"
@@ -268,6 +270,7 @@ def test_many_files_are_prepared_in_order_and_one_missing_file_stops_nothing(bas
     assert "could not be read" in out[1][0]["fileIssue"] and "fileIssue" not in out[2][0]
 
 
+# Check how the operator's selection becomes the list of bundles to send.
 def test_the_bundle_choice_reads_all_numbers_first_last_not_and_sizes():
     sizes = [9.0, 6.0, 4.0, 1.0, 0.5]                    # as shown: biggest first
     assert MC.pick("", sizes) == MC.pick("all", sizes) == [0, 1, 2, 3, 4]
@@ -324,6 +327,7 @@ def test_the_read_address_comes_from_the_trigger_address_and_never_trusts_the_ru
     assert MC.S.mission_control_problems(DU.mc_cfg()) == []
 
 
+# Check how returned review details and their outcomes are read.
 def test_the_review_is_found_in_the_variable_the_end_node_or_reported_as_a_failure():
     got = MC.result_of(run_with())
     assert got["outcome"] == "reviewed" and got["review"] == REVIEW and got["fileWarning"] == "none"
@@ -415,6 +419,7 @@ def test_the_final_output_is_counted_for_failed_conversions_and_blank_pages():
     assert MC.final_text({"status": "Failed"}) == ""
 
 
+# Check that the resulting workbook is usable and puts the items needing attention first.
 def test_the_results_workbook_is_a_clean_aptos_table_with_what_needs_a_person_first():
     entries = [{"groupId": "G1", "clientId": "C1", "subWorktype": "Change of Address", "instructionIds": ["i1", "i2"],
                 **MC.result_of(run_with())},
@@ -482,6 +487,7 @@ def most_at_once(log):
     return most
 
 
+# Check how parallel reviews and the conversion fallback behave with pretend Mission Control responses.
 def test_bundles_go_two_runs_at_most_and_without_a_conversion_flow_nothing_is_sent_twice(base):
     out, files = bundles_in(base, ["G1", "G2", "G3"])
     mc = FakeMC({"RUN-1": ("Failed", "System.OutOfMemoryException: page images"), "RUN-2": ("Failed", "agent crashed")})
@@ -793,6 +799,7 @@ def test_a_bundle_too_big_for_memory_is_listed_by_its_size_and_never_crashes_men
 
 
 
+# Check the accepted ways to provide sign-in information and how renewal is handled.
 def test_the_token_file_is_read_in_every_accepted_form(base):
     f = base / "t.txt"
     f.write_text("# my note\naccess_token=Bearer AAA.BBB.CCC\nrefresh_token = RRR\n", "utf-8")
@@ -940,6 +947,7 @@ def file_entry(text: bytes, name="D1.pdf", kind="application/pdf"):
     return {**entry("D1", "i1", name), "fileType": kind, "contentBase64": base64.b64encode(text).decode()}
 
 
+# Check when stored conversions can be reused and when the file needs fresh work.
 def test_a_conversion_is_reused_by_a_later_run_only_when_everything_is_verified_identical(base):
     cfg = DU.mc_cfg(runtime_root=str(base), mission_control_convert_url=CONVERT)
     e = file_entry(b"%PDF the same letter")

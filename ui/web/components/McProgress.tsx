@@ -10,6 +10,7 @@ import { Button, Count, cx, Spinner, Verdict } from "./ui"
 export type McState = "held" | "unsent" | "queued" | "reviewing" | "uncertain" | "unfinished" | Kind
 
 /** Plain words + one colour per state.  Same everywhere: map, Mission Control list, live run. */
+// Keep the words and colours for review states consistent across the screens.
 export const MC_LOOK: Record<McState, { label: string; color: string; tint: string }> = {
   held: { label: "Held", color: "#a3a9bd", tint: "rgb(17 26 74 / .035)" },
   unsent: { label: "Not sent", color: "#a3a9bd", tint: "rgb(17 26 74 / .035)" },
@@ -23,6 +24,7 @@ export const MC_LOOK: Record<McState, { label: string; color: string; tint: stri
 }
 export const LEGEND: McState[] = ["queued", "reviewing", "pass", "review", "fail", "unsent"]
 
+// Choose the status users should see for a bundle from the available progress and result.
 export function bundleState(b: any): McState {
   if (b?.state === "result" && b.result) return (b.result.kind as Kind) || "review"
   return b?.state in MC_LOOK ? b.state : "unsent"
@@ -36,6 +38,7 @@ export type McIndex = {
 }
 
 /** Instruction -> its bundle and state (its own verdict once the result is back). */
+// Organise review information so a screen can quickly find the bundle for an instruction.
 export function mcIndex(mc: any): McIndex {
   const bundles: any[] = mc?.bundles || []
   const byIid: McIndex["byIid"] = {}
@@ -47,6 +50,7 @@ export function mcIndex(mc: any): McIndex {
 }
 
 /** An instruction's state on the map: its own verdict, else its bundle's, else held / not in a bundle. */
+// Find the review state for one instruction using the information currently available.
 export function instructionState(ix: McIndex | null, iid: string, mapStatus?: string): McState {
   const e = ix?.byIid[iid]
   if (e) return e.own || e.state
@@ -59,6 +63,7 @@ export function useMcRun(run?: string | null, ms = 2500) {
 }
 
 /** The small status pill: a live dot while Mission Control works on it. */
+// Show the common review status badge wherever the app needs it.
 export function StatePill({ s, since, className }: { s: McState; since?: string; className?: string }) {
   const l = MC_LOOK[s]
   const live = s === "reviewing"
@@ -110,6 +115,7 @@ export function Elapsed({ since }: { since: string }) {
 /** The final report: Mission Control's results workbook, opened in Excel here or downloaded. */
 export type WorkbookInfo = { name: string; mtime: number }
 
+// Give the user access to the saved review workbook.
 export function ResultsFile({ run, wb, compact }: { run?: string; wb?: WorkbookInfo | null; compact?: boolean }) {
   const [err, setErr] = useState("")
   const [opening, setOpening] = useState(false)
@@ -149,6 +155,7 @@ export function ResultsFile({ run, wb, compact }: { run?: string; wb?: WorkbookI
 const SEG: Record<string, string> = { unsent: "bg-ink/[.08]", queued: "bg-sky/25", uncertain: "bg-review/50", unfinished: "bg-review/50", pass: "bg-pass", review: "bg-review", fail: "bg-fail" }
 
 /** Where Mission Control is with this run: one segment per bundle, the one in review now, and the results file. */
+// Show current review work for a run in a compact panel.
 export function McPanel({ mc, run }: { mc: any; run: string }) {
   const bundles: any[] = mc?.bundles || []
   if (!bundles.length) return null
@@ -201,6 +208,7 @@ function rank(b: any) {
  *  Control (each file the conversion flow converts, then the review run) has its own bar - from b.live, the sender's
  *  live file.  Built for big bundles: one overview bar + one line of counts, the step running now in full, problems
  *  always shown, finished steps folded into one line, the waiting ones shortened (Show all). */
+// Explain what is happening to a particular bundle right now.
 export function NowCard({ b, client, onMap, account }: { b: any; client?: string; onMap?: () => void; account?: (iid: string) => string | undefined }) {
   const steps: Step[] = b.live?.steps || []
   const n = b.live?.instructions?.length || b.instructions.length
@@ -252,6 +260,7 @@ function stepWord(s: Step): string {
 }
 
 /** Calls (files + review) or Instructions: a summary line, an overview bar, then the list. */
+// Switch between a view of the review steps and a view grouped by instruction.
 function Steps({ steps, instructions, account }: { steps: Step[]; instructions: string[]; account?: (iid: string) => string | undefined }) {
   const [view, setView] = useState<"calls" | "instructions">("calls")
   const files = steps.filter((s) => s.kind === "convert")
@@ -302,6 +311,7 @@ function Overview({ steps }: { steps: Step[] }) {
 const FEW = 6
 
 /** The step running now, every problem, the next few waiting; finished ones folded into one line. */
+// Show the individual file and review calls for this bundle.
 function CallList({ steps }: { steps: Step[] }) {
   const [all, setAll] = useState(false)
   if (all || steps.length <= FEW)
@@ -389,6 +399,7 @@ function StepBar({ s }: { s: Step }) {
 }
 
 /** Each instruction of the bundle: how many of ITS files are ready, then its review. */
+// Group the progress display by instruction so a person can follow one case.
 function InstructionList({ steps, instructions, account }: { steps: Step[]; instructions: string[]; account?: (iid: string) => string | undefined }) {
   const review = [...steps].reverse().find((s) => s.kind === "review")
   return (
@@ -429,6 +440,7 @@ function duration(a: string, b: string) {
 }
 
 /** A send of several bundles: where it is (one segment per bundle, in the order they go) and what comes next. */
+// Show the order of the bundles in the current send.
 export function SendQueue({ mc, nameOf }: { mc: any; nameOf?: (client: string) => string | undefined }) {
   const groups: string[] = mc?.sendGroups || []
   if (groups.length < 2) return null

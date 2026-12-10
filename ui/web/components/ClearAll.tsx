@@ -7,6 +7,7 @@ import { Button, PageHead, Spinner } from "./ui"
 
 type Preview = { count: number; caseFolders: number; locations: string[] }
 
+// Show the files that would be removed and track the cleanup job.
 export function ClearAll({ job, onNewRun }: { job: any; onNewRun: () => void }) {
   const { data, error } = usePoll(() => get<Preview>("clean"), 5000)
   const [confirmation, setConfirmation] = useState("")
@@ -21,6 +22,7 @@ export function ClearAll({ job, onNewRun }: { job: any; onNewRun: () => void }) 
     if (job?.id === submitted) setSubmitted(null)
   }, [job?.id, submitted])
 
+  // Send the cleanup request after the user confirms it.
   async function clear() {
     setStarting(true)
     setErrorStarting("")
@@ -35,6 +37,7 @@ export function ClearAll({ job, onNewRun }: { job: any; onNewRun: () => void }) 
     }
   }
 
+  // Show the confirmation, result or error in the same screen.
   return <div>
     <PageHead eyebrow="Maintenance" title="Clear all" />
     <section className="card max-w-3xl space-y-4 p-6">
@@ -53,9 +56,9 @@ export function ClearAll({ job, onNewRun }: { job: any; onNewRun: () => void }) 
       }}>
         <label className="grid gap-1 text-sm font-medium">Type CLEAN to confirm
           <input value={confirmation} onChange={(e) => setConfirmation(e.target.value)} autoComplete="off"
-            spellCheck={false} disabled={busy || waiting} className="rounded-xl border border-line px-3 py-2 font-mono" />
+            spellCheck={false} disabled={busy || waiting} className="field font-mono" />
         </label>
-        <Button type="submit" disabled={!!error || busy || waiting || confirmation !== "CLEAN"}>
+        <Button type="submit" kind="danger" disabled={!!error || busy || waiting || confirmation !== "CLEAN"}>
           <Trash2 className="size-4" /> Permanently clear all
         </Button>
       </form>}

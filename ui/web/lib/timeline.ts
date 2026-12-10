@@ -13,6 +13,7 @@ export type Timeline = {
   run: string; customers: Record<string, string>; instructions: Instruction[]; documents: TimelineDocument[]; hasMap: boolean
 }
 
+// Use shared sizes so the timeline can place cards, labels and documents together.
 export const CARD_WIDTH = 246
 export const CARD_HEIGHT = 92
 export const DOC_HEIGHT = 48
@@ -28,6 +29,7 @@ type Wire = { path: string; links: Link[] }
 
 const timestamp = ({ day, t }: Dated) => day && t ? Date.parse(day + "T" + t + ":00Z") / 60000 : Infinity
 const chronological = (a: Dated, b: Dated) => timestamp(a) - timestamp(b)
+// Show file and instruction dates in a readable form.
 export const dateLabel = (day: string, long = false) => day
   ? new Date(day + "T12:00:00").toLocaleDateString("en-GB", {
     weekday: long ? "short" : undefined, day: "numeric", month: "short", year: long ? "numeric" : undefined,
@@ -35,6 +37,7 @@ export const dateLabel = (day: string, long = false) => day
   : "Date unknown"
 export const dateTime = ({ day, t }: Dated) => day ? [dateLabel(day), t].filter(Boolean).join(" ") : "Date unknown"
 
+// Place the instructions and documents in date order and work out where each item fits.
 export function arrangeTimeline(instructions: Instruction[], documents: TimelineDocument[]) {
   const times = [...new Set([...instructions, ...documents].map(timestamp))].sort((a, b) => a - b)
   const columns: { x: number; first: number; last: number }[] = []
@@ -90,6 +93,7 @@ export function arrangeTimeline(instructions: Instruction[], documents: Timeline
   }
 }
 
+// Draw connections between each document and the instructions that refer to it.
 function routeLinks(documents: TimelineDocument[], cards: Map<string, Position>, tiles: Map<string, Position>, columns: { x: number }[]) {
   const parent = new Map<string, string>()
   const linksByInstruction = new Map<string, Link[]>()

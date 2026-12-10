@@ -3,6 +3,7 @@
 Handoff for new Copilot sessions. Read this first; it should be enough to start working.
 User is a medium beginner: plain language, minimal jargon. Push each finished change to main (user rule).
 
+<!-- This opening section gives coding assistants the order of the review and the role of each part. -->
 ## What this project is
 
 The daily statics review as ONE pipeline of three parts running at the same time: **System 1** (Part 1) downloads
@@ -71,6 +72,7 @@ them; a stash `azure-reviewer-wip` is parked). The shared core moved from `3_cop
 Real runs happen on the work VDI, everything on `S:`. The repo is PUBLIC: every page address, host and brand pattern
 of System 1/2 lives only in the git-ignored config (pasted once in setup) - never put one in the code.
 
+<!-- Use this list to find the files responsible for different jobs. -->
 ## Files
 
 | Path | Role |
@@ -90,6 +92,7 @@ of System 1/2 lives only in the git-ignored config (pasted once in setup) - neve
 Tests: `set SENDER_TEST_ROOT=<folder>` then `<python> -B -m pytest -p no:cacheprovider tests` (155 pass, 67 skipped
 without requests/bs4/jsdom; pypdf tests skip without pypdf).
 
+<!-- Use these rules to see what the stages rely on from one another. -->
 ## Pipeline rules that must not break
 
 - Mission Control only ever sees COMPLETE cases: Part 1 writes into `CASES_ROOT\.work`, the coordinator moves a folder
@@ -110,6 +113,7 @@ without requests/bs4/jsdom; pypdf tests skip without pypdf).
 - Part 1 documents: viewer address paired by document ID; the View fallback clicks View once and NEVER inside the
   document; it closes every window it opened.
 
+<!-- This section records changes that previously caused startup or storage problems. -->
 ## Do not do (startup on the network drive; README "Startup on the network drive" has the evidence)
 
 - Don't `.resolve()` / `realpath()` a path that goes to the Playwright driver: it turns `S:` into `\\server\share`.
@@ -120,6 +124,7 @@ without requests/bs4/jsdom; pypdf tests skip without pypdf).
 - Don't touch `HOME` / `USERPROFILE` / `NODE_PATH` / `NODE_OPTIONS` for startup: proven not the cause.
 - Keep `check`'s five timing steps and step 3's `[FAIL]` rules as the regression test.
 
+<!-- These are the everyday outcomes to preserve when changing the project. -->
 ## Behaviour that must not break
 
 - **Storage:** every write inside `approved_root` (audit hook blocks others); no blind UNC conversion; lost storage
@@ -133,6 +138,7 @@ without requests/bs4/jsdom; pypdf tests skip without pypdf).
 - Python launches with `-B -E -s`; no venv, no global pip, no registry/PATH changes. Sign-in and MFA are always manual.
   Never read or copy `.env`/credentials.
 
+<!-- This section records the project's progress at the time these notes were written. -->
 ## Status
 
 - Git repo on `main`. Locally verified only (fakes + real processes); real System 1/2 pages, the DevTools cookie read
@@ -140,6 +146,7 @@ without requests/bs4/jsdom; pypdf tests skip without pypdf).
   field for its version is a guess: `workflowVersion` / `version` / `workflow.version`).
 - Best Edge/VDI/S: knowledge: the workspace's `VDI and S Drive Knowledge\` folder.
 
+<!-- These are the local instructions for working on the project. -->
 ## Working rules for this project
 
 - Minimal, targeted changes; match the existing numbered-section style and comment density.
@@ -148,6 +155,7 @@ without requests/bs4/jsdom; pypdf tests skip without pypdf).
 - Do not hand-edit `Copilot handoff/` output.
 - Write files with the Write/Edit tools or a script file: shell heredocs here turn `\n` / `\\` into real characters.
 
+<!-- This section explains how to look up connections in the local code map. -->
 ## graphify
 
 `graphify` is not on PATH. Use `"..\..\.tools\graphify\.venv\Scripts\graphify.exe"` (relative to this folder) wherever the rules below say `graphify`.
@@ -160,6 +168,7 @@ Rules:
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
 
+<!-- This section describes when the local map is regenerated. -->
 ## Keeping the graph fresh
 
 - `graphify-out/` and `.copilot/` are git-ignored on purpose (local only). Commit them only if the user asks.

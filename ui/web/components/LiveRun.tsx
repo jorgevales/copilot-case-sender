@@ -13,6 +13,7 @@ const COLUMNS = [
 ]
 const VISIBLE = 40
 
+// Show what is happening in the current run and let the user stop it at a safe point.
 export function LiveRun({ live, overview, go }: { live: any; overview: any; go: (v: any, run?: string | null) => void }) {
   const job = live?.job
   const running = job && job.code === null
@@ -90,6 +91,7 @@ export function LiveRun({ live, overview, go }: { live: any; overview: any; go: 
   )
 }
 
+// Summarise the Mission Control stage for the run diagram.
 function mcStation(rv: any, mc: any) {
   const bundles: any[] = mc?.bundles || []
   const done = bundles.filter((b) => b.state === "result").length
@@ -114,6 +116,7 @@ function Banner({ children, tone, icon }: { children: React.ReactNode; tone: "bl
 }
 
 /** The pipeline as one line of stations, each with its running count. */
+// Show the collection and review stages as a connected sequence.
 function Flow({ rv, names, mc }: { rv: any; names: any; mc: any }) {
   const cases = rv.cases || []
   const inRun = cases.filter((c: any) => c.needs === "download" || c.needs === "send").length
@@ -149,6 +152,7 @@ function Flow({ rv, names, mc }: { rv: any; names: any; mc: any }) {
   )
 }
 
+// Group cases by their progress so the user can see what still needs attention.
 function Board({ cases, mc }: { cases: any[]; mc: Record<string, any> }) {
   return (
     <LayoutGroup id="board">
@@ -177,6 +181,7 @@ function Board({ cases, mc }: { cases: any[]; mc: Record<string, any> }) {
   )
 }
 
+// Show what has happened to one case and what may be holding it.
 function CaseCard({ c, mc }: { c: any; mc?: any }) {
   const working = c.stage === "working"
   return (
@@ -216,6 +221,7 @@ function Pip({ on, working, label }: { on: boolean; working: boolean; label: str
   )
 }
 
+// Put the latest recorded run activity on screen.
 function Feed({ events }: { events: any[] }) {
   // a stable key per line, even when the same line arrives twice in one second
   const list = useMemo(() => {
@@ -251,6 +257,7 @@ function partName(p: string) {
   return ({ part1: "System 1", part2: "System 2", part3: "Mission Control", coordinator: "Coordinator" } as any)[p] || p
 }
 
+// Show the running program's own messages inside the app.
 export function Console({ lines }: { lines: string[] }) {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)

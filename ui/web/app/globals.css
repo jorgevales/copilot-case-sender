@@ -1,5 +1,6 @@
 @import "tailwindcss";
 
+/* Give the app common names for its colours, fonts and other appearance choices. */
 @theme inline {
   --font-sans: var(--font-figtree), "Figtree", system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), "Geist Mono", ui-monospace, monospace;
@@ -17,6 +18,7 @@
   --color-fail: #cf3d3d;
 }
 
+/* Set the main colours and visual defaults shared by all screens. */
 :root {
   --spring: cubic-bezier(0.22, 1, 0.36, 1);
   --ring: 0 0 0 1px rgb(17 26 74 / 0.07);
@@ -59,6 +61,7 @@ body {
 }
 
 /* In the components layer, so a utility on the same element (shadow-..., hover:shadow-..., rounded-...) wins */
+/* Gather styles reused by controls, cards and other visible pieces. */
 @layer components {
   .card {
     background: white;
@@ -71,6 +74,114 @@ body {
     backdrop-filter: blur(24px) saturate(180%);
     -webkit-backdrop-filter: blur(24px) saturate(180%);
   }
+
+  /* Light that follows the mouse across a card (Pointer.tsx sets --mx / --my / --spot); after .card and .glass so
+     only the image layer is added and their own colour stays */
+  .card,
+  .spot {
+    background-image: radial-gradient(520px circle at var(--mx, 50%) var(--my, 50%),
+        rgb(82 174 227 / calc(0.09 * var(--spot))), rgb(82 174 227 / calc(0.025 * var(--spot))) 40%, transparent 62%);
+    transition: --spot 0.5s var(--spring);
+  }
+
+  /* One look for every text field */
+  .field {
+    height: 44px;
+    border-radius: 14px;
+    background-color: var(--color-canvas);
+    padding-inline: 14px;
+    outline: none;
+    box-shadow: inset 0 0 0 1px var(--color-line);
+    transition: box-shadow 0.18s, background-color 0.18s;
+  }
+  .field:hover {
+    box-shadow: inset 0 0 0 1px rgb(17 26 74 / 0.16);
+  }
+  .field:focus,
+  .field:focus-visible {
+    outline: none;
+    background-color: white;
+    box-shadow: inset 0 0 0 2px var(--color-sky), 0 0 0 4px rgb(82 174 227 / 0.14);
+  }
+  .field:disabled {
+    opacity: 0.5;
+  }
+}
+
+/* --spot animates between 0 (mouse elsewhere) and 1 (mouse on it) */
+@property --spot {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+/* The app's own cursor (Pointer.tsx): a navy dot (the pointer) inside a trailing ring.  The system arrow is hidden
+   only while the layer runs (html.own-cursor is set by its script). */
+html.own-cursor,
+html.own-cursor * {
+  cursor: none !important;
+}
+.own-cursor-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  pointer-events: none;
+}
+.pointer-ring,
+.pointer-dot {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+/* Multiply keeps text under the ring fully legible: it reads as a tint behind content */
+.pointer-ring-body {
+  mix-blend-mode: multiply;
+  border: 1.5px solid rgb(17 26 74 / 0.32);
+  background-color: rgb(82 174 227 / 0);
+  transition: background-color 0.25s, border-color 0.25s;
+}
+[data-mode="hover"] .pointer-ring-body {
+  border-color: rgb(17 26 74 / 0.22);
+  background-color: rgb(82 174 227 / 0.1);
+}
+[data-mode="snap"] .pointer-ring-body {
+  border-color: rgb(0 81 127 / 0.14);
+  background-color: rgb(82 174 227 / 0.16);
+}
+[data-mode="text"] .pointer-ring,
+[data-mode="away"] .pointer-ring,
+[data-mode="away"] .pointer-dot {
+  opacity: 0;
+}
+/* The dot: navy with a thin white edge, so it stays visible on the navy buttons too */
+.pointer-dot > span {
+  position: absolute;
+  left: -4px;
+  top: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--color-ink);
+  box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.95), 0 1px 3px rgb(17 26 74 / 0.35);
+  transition: width 0.18s var(--spring), height 0.18s var(--spring), left 0.18s var(--spring), top 0.18s var(--spring),
+    border-radius 0.18s var(--spring), transform 0.12s var(--spring);
+}
+/* Over a text field it becomes a text bar, so you see where you will click to type */
+[data-mode="text"] .pointer-dot > span {
+  left: -1px;
+  top: -10px;
+  width: 2px;
+  height: 20px;
+  border-radius: 1px;
+}
+html.own-cursor-down .pointer-dot > span {
+  transform: scale(0.75);
+}
+
+::selection {
+  background: rgb(82 174 227 / 0.28);
 }
 
 .gradient-text {
@@ -90,8 +201,11 @@ body {
 /* The page's soft light, behind everything */
 .aura {
   position: fixed;
-  inset: 0;
+  inset: -40px;
   pointer-events: none;
+  /* drifts slowly against the mouse (Pointer.tsx sets --px / --py from -0.5 to 0.5): depth, never distraction */
+  transform: translate3d(calc(var(--px, 0) * -28px), calc(var(--py, 0) * -18px), 0);
+  transition: transform 1.4s var(--spring);
   background:
     radial-gradient(60rem 30rem at 85% -10%, rgb(82 174 227 / 0.16), transparent 70%),
     radial-gradient(40rem 26rem at 30% 110%, rgb(158 210 252 / 0.14), transparent 70%);
@@ -114,6 +228,7 @@ body {
   background-size: 200% 100%;
   animation: shimmer 1.6s linear infinite;
 }
+/* Set the movement used while the app is waiting for content. */
 @keyframes shimmer {
   to {
     background-position: -200% 0;
@@ -190,6 +305,7 @@ body {
 }
 
 /* In the base layer, so Tailwind's utilities (text-white ...) still win */
+/* Set common styling for the page before the individual screens are drawn. */
 @layer base {
   input,
   textarea,
@@ -215,6 +331,10 @@ body {
   .flash {
     animation: none;
   }
+  .aura {
+    transform: none;
+    transition: none;
+  }
   /* still clearly "live", just without movement: a steady blue edge */
   .mc-live::after {
     animation: none;
@@ -225,12 +345,14 @@ body {
     stroke-dasharray: none;
   }
 }
+/* Use more solid surfaces when the computer asks for less transparency. */
 @media (prefers-reduced-transparency: reduce) {
   .glass {
     background: white;
     backdrop-filter: none;
   }
 }
+/* Increase contrast when the computer asks for it. */
 @media (prefers-contrast: more) {
   .card,
   .glass {

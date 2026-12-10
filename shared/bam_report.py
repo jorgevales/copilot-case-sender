@@ -51,10 +51,12 @@ DATE_KEYS = ("received", "end", "created")
 SHOWN_FORMAT = "%d/%m/%Y %I:%M %p"   # the same text shared/timing.py reads
 
 
+# Give BAM input problems a separate label so the caller can show a clear explanation.
 class ReportError(Exception):
     """The BAM Report cannot be used at all (the message is safe to show)."""
 
 
+# Read headings consistently even when their capital letters and spacing vary.
 def norm_head(text) -> str:
     return re.sub(r"[^a-z0-9]", "", str(text or "").casefold())
 
@@ -70,6 +72,7 @@ def _col_index(ref: str) -> int:
     return n - 1
 
 
+# Find the first sheet inside the Excel file because that is where the BAM report lives.
 def _first_sheet(z: zipfile.ZipFile) -> str:
     """The zip path of the workbook's FIRST sheet (in the workbook's own order, not by file name)."""
     book = ET.fromstring(z.read("xl/workbook.xml"))
@@ -114,6 +117,7 @@ def _date_styles(z: zipfile.ZipFile) -> set:
     return out
 
 
+# Read the cells in the sheet along with the information needed to recognise dates.
 def read_sheet(path) -> list:
     """Every row of the first sheet as a list of cell values (text, float, or a datetime for a date cell); empty cells
     are '' and a row keeps its column positions."""
@@ -174,6 +178,7 @@ def as_text(value) -> str:
     return " ".join(str(value or "").split())
 
 
+# Give report dates a common form for the rest of the review.
 def as_date_text(value) -> str:
     """A date column: a real date cell, a serial number in an unformatted cell, or the text as written."""
     if isinstance(value, float) and 20000 < value < 80000:
@@ -183,6 +188,7 @@ def as_date_text(value) -> str:
 
 # ---------------------------------------------------------------------------------------------- the cases
 
+# Turn the Excel rows into cases and report any rows that cannot be used.
 def read_bam_report(path, id_re, reviewed_status: str, norm_account) -> tuple:
     """-> (cases to review, excluded rows, warnings).  Same case fields as the older CSV reader, plus the BAM extras.
 
@@ -248,6 +254,7 @@ def read_bam_report(path, id_re, reviewed_status: str, norm_account) -> tuple:
     return cases, excluded, warnings
 
 
+# Find the newest workbook the menu can offer as the default.
 def newest_report(folder) -> Path | None:
     """The most recently changed .xlsx in the BAM Reports folder (Excel's '~$' lock files ignored)."""
     try:

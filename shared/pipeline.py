@@ -58,6 +58,7 @@ REVIEWED_STATUS = "ended"               # only this Process Status is reviewed; 
 UNKNOWN_SUB = "Unknown Sub WorkType"    # what Part 1 records when System 1 shows no Sub WorkType
 
 
+# Give all stages the same way to label times and dates in the records they share.
 def now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
@@ -75,6 +76,7 @@ def norm_account(text) -> str:
     return re.sub(r"\s+", "", str(text or "")).upper()
 
 
+# Save shared records in complete copies for the other stages to read.
 def write_json(path: Path, obj, tries: int = 5) -> None:
     """Atomic replace through a temp file beside the target (same share), with short retries for a locked file."""
     raw = json.dumps(obj, ensure_ascii=False, indent=1).encode("utf-8")
@@ -107,6 +109,7 @@ def read_json(path: Path, default=None):
         return default
 
 
+# Keep temporary or sensitive parts of links out of the information shared with other stages.
 def strip_query(url) -> str:
     """A web address safe for reports: everything after '?' or '#' (where sign-in codes live) is cut; the parameter
     NAMES stay so the address is still recognisable ('.../view?documentEntityId=…')."""
@@ -149,6 +152,7 @@ class CsvError(Exception):
     """The BAM Report cannot be used at all (message is safe to show).  The name is older than the .xlsx input."""
 
 
+# Use the BAM reader to give the coordinator cases, exclusions and warnings in a predictable form.
 def read_report(path) -> tuple[list, list, list]:
     """The daily run's case list: the BAM Report .xlsx (shared/bam_report.py) -> (cases, excluded rows, warnings).
     Only an .xlsx is accepted (the old CSV input was removed 2026-12-04)."""
@@ -161,6 +165,7 @@ def read_report(path) -> tuple[list, list, list]:
 
 # ---------------------------------------------------------------------------------------------- folders
 
+# Keep the standard folder and file locations for one run in one place.
 class Paths:
     """Every pipeline file location.  `run_dir` is this run's folder (None = only the persistent parts)."""
 
@@ -236,6 +241,7 @@ def folder_name(iid: str, account: str) -> str:
 PARTS = ("part1", "part2", "part3", "coordinator")
 
 
+# Let the parts of a run pass messages, progress and stop requests to each other through the run folder.
 class Control:
     """Signals between the parts, one small file each (S: is shared storage: no sockets, no locks needed).
 
@@ -361,6 +367,7 @@ class Control:
         return out
 
 
+# Open the agreed list of cases and work for this run.
 def read_plan(paths: Paths) -> dict:
     plan = read_json(paths.plan)
     if not plan:
@@ -388,6 +395,7 @@ EARLIER = ("already sent earlier", "already done - skipped by your choice", "alr
 CALM = (READY, WAITING, OUTCOMES["mc_prepared"], OUTCOMES["mc_out_of_scope"])   # expected outcomes: nothing needs you
 
 
+# Pull together the recorded outcomes for the daily report.
 def daily_report(paths: Paths, plan: dict, control: Control) -> list:
     """One row per BAM Report row, in report order: what happened to it this run and why."""
     held = control.held()

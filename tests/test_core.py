@@ -33,6 +33,7 @@ sys.modules["sender"] = S
 spec.loader.exec_module(S)
 
 
+# Build a fictional local setup for checking shared features without using a real case.
 class Env:
     """A throwaway world: cases root, runtime, settings, policy, redactor and a log that keeps its lines."""
 
@@ -81,6 +82,7 @@ def env():
     shutil.rmtree(base, ignore_errors=True)
 
 
+# Check that two names for the same approved storage location are treated consistently.
 def test_s_drive_and_unc_are_same_storage_and_components_not_prefixes():
     pol = S.PathPolicy("S:\\", mapper=lambda p: r"\\srv\share" if p.upper().startswith("S:") else None)
     assert pol.ident(r"S:\Cases\x") == pol.ident(r"\\SRV\Share\cases\x")

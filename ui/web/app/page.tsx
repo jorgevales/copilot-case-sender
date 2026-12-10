@@ -1,9 +1,10 @@
 "use client"
-import { AnimatePresence, LayoutGroup, motion, MotionConfig } from "framer-motion"
+import { AnimatePresence, LayoutGroup, motion, MotionConfig, useScroll, useTransform } from "framer-motion"
 import { Activity, FileText, LayoutGrid, Network, PanelLeftClose, PanelLeftOpen, Play, Send, Trash2 } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { get, spring, usePoll } from "@/lib/api"
 import { cx, Dot, Logo } from "@/components/ui"
+import { Pointer } from "@/components/Pointer"
 import { QuestionCard } from "@/components/QuestionCard"
 import { Home } from "@/components/Home"
 import { NewRun } from "@/components/NewRun"
@@ -27,6 +28,7 @@ const NAV: { id: View; label: string; icon: any }[] = [
   { id: "clean", label: "Clear all", icon: Trash2 },
 ]
 
+// Keep track of the open screen and share the current job across the app.
 export default function Page() {
   const [view, setView] = useState<View>("home")
   const [focusRun, setFocusRun] = useState<string | null>(null)
@@ -37,15 +39,25 @@ export default function Page() {
   const names = overview.data?.names
   const [narrow, setNarrow] = useState(false)          // remembered on this computer
   useEffect(() => setNarrow(localStorage.getItem("ccla-sidebar") === "narrow"), [])
+  // Remember whether the user prefers the navigation panel folded away.
   const fold = () => setNarrow((n) => {
     localStorage.setItem("ccla-sidebar", n ? "wide" : "narrow")
     return !n
   })
+  // Open a screen and carry over a selected run if the user arrived from another screen.
   const go = useCallback((v: View, run?: string | null) => {
     if (run !== undefined) setFocusRun(run)
     setView(v)
   }, [])
+  // The large title collapses into a small glass bar once it scrolls away (wayfinding on long screens).
+  const mainRef = useRef<HTMLElement>(null)
+  const { scrollY } = useScroll({ container: mainRef })
+  const barOpacity = useTransform(scrollY, [70, 110], [0, 1])
+  const barY = useTransform(scrollY, [70, 110], [-8, 0])
+  const barEvents = useTransform(barOpacity, (o) => (o > 0.5 ? "auto" : "none"))
+  const here = NAV.find((n) => n.id === view)!
 
+  // Show the navigation and the section selected in it.
   return (
     <MotionConfig reducedMotion="user" transition={spring}>
       <div className="aura" />
@@ -105,13 +117,29 @@ export default function Page() {
           </div>
         </motion.aside>
 
-        <main className="scroll-thin relative z-10 flex-1 overflow-y-auto">
+        <main ref={mainRef} className="scroll-thin relative z-10 flex-1 overflow-y-auto">
+          <div className="sticky top-0 z-30 h-0">
+            <motion.div style={{ opacity: barOpacity, y: barY, pointerEvents: barEvents as any }}
+              className="glass flex h-14 items-center gap-3 border-b border-line px-10 shadow-[0_8px_24px_-18px_rgb(17_26_74/.35)]">
+              <here.icon className="h-4 w-4 text-deep" strokeWidth={1.9} />
+              <span className="text-[14px] font-semibold tracking-[-0.01em]">{here.label}</span>
+              <span className="flex-1" />
+              {running && view !== (job?.kind === "send" ? "mc" : "live") && (
+                <button onClick={() => go(job?.kind === "send" ? "mc" : "live")}
+                  className="flex h-8 items-center gap-2 rounded-full bg-sky/12 px-3 text-[12.5px] font-medium text-deep transition-colors hover:bg-sky/20">
+                  <Dot tone="work" pulse /> {job?.kind === "send" ? "Sending to Mission Control" : "Run in progress"}
+                </button>
+              )}
+              <button onClick={() => mainRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
+                className="h-8 rounded-full px-3 text-[12.5px] font-medium text-ink-3 transition-colors hover:text-ink">Back to top</button>
+            </motion.div>
+          </div>
           <div className="mx-auto max-w-[1280px] px-10 py-10">
-            <AnimatePresence mode="wait" initial={false}>
+            <AnimatePresence mode="wait" initial={false} onExitComplete={() => mainRef.current?.scrollTo({ top: 0 })}>
               <motion.div key={view}
-                initial={{ opacity: 0, y: 10, filter: "blur(4px)" }}
+                initial={{ opacity: 0, y: 12, filter: "blur(4px)" }}
                 animate={{ opacity: 1, y: 0, filter: "blur(0px)", transitionEnd: { filter: "none", transform: "none" } }}
-                exit={{ opacity: 0, y: -6, filter: "blur(2px)", transition: { duration: 0.14 } }}>
+                exit={{ opacity: 0, y: -4, filter: "blur(2px)", transition: { duration: 0.12 } }}>
                 {view === "home" && <Home overview={overview.data} live={live.data} go={go} />}
                 {view === "run" && <NewRun overview={overview.data} busy={!!running} onStarted={() => go("live")} />}
                 {view === "live" && <LiveRun live={live.data} overview={overview.data} go={go} />}
@@ -125,10 +153,12 @@ export default function Page() {
         </main>
       </div>
       <QuestionCard job={job} />
+      <Pointer />
     </MotionConfig>
   )
 }
 
+// Show a small status row for one of the connected systems.
 function SystemRow({ label, tone, note, narrow }: { label: string; tone: "idle" | "work" | "ok" | "off"; note?: string; narrow?: boolean }) {
   const word = note ?? { idle: "idle", work: "working", ok: "ready", off: "off" }[tone]
   if (narrow) return <div className="flex h-8 items-center justify-center" title={`${label}: ${word}`}><Dot tone={tone} pulse={tone === "work"} /></div>

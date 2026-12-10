@@ -63,6 +63,7 @@ class RunStopped(Exception):
     """The shared stop signal is set: no further request is made."""
 
 
+# Load the tools used to request pages and read what they contain.
 def load_libs():
     global requests,BeautifulSoup,Tag,NavigableString,HTTPAdapter
     import requests as _requests
@@ -71,6 +72,7 @@ def load_libs():
     requests,BeautifulSoup,Tag,NavigableString,HTTPAdapter=_requests,_BS,_Tag,_NS,_HA
 
 
+# Use the System 2 names and page addresses supplied in Setup.
 def configure(cfg):
     global PORT,BASE,CHECK_URL,ACCOUNT_PAGE,PARTY_MARKER,LINKS_PAGE,DETAIL_PAGES,CUSTOMER_PAGE
     u=urlparse(cfg.system2_url)
@@ -85,6 +87,7 @@ def clean(v): return re.sub(r"\s+"," ",str(v or "")).strip()
 def label(v): return clean(v).rstrip(":").strip()
 def absolute(v): return urljoin(BASE,v) if v else None
 def normhead(v): return re.sub(r"[^a-z0-9]","",clean(v).casefold())
+# Use the existing signed-in browser session to read account pages.
 def auth(sender):
     """System 2 cookies + user agent, read from the systems Edge over its own DevTools endpoint (loopback only)."""
     payload=sender.cdp_http(PORT,"/json/version",1.5)
@@ -129,6 +132,7 @@ def capture(label,exc):
     """For the reviewing Copilot: the page System 2 answered with when `label` failed (addresses cut before '?')."""
     page=getattr(exc,"page",None)
     return capture_page(label,*page,f"{type(exc).__name__}: {exc}") if page else []
+# Keep a record of a page that could not be read as expected.
 def capture_page(label,r,s,why):
     """A page copy (.txt + .html) in captures\\<run>\\ - also for a page that loaded but could not be used."""
     if CAPTURES is None:return []
@@ -171,6 +175,7 @@ def defs(root):
             k=label(a.get_text(" ",strip=True));
             if k:d[k]=payload(b)
     return d
+# Read the account summary and locate the sections needed for the snapshot.
 def account_page(s):
     head=s.select_one("div.account-details")
     if not head:raise ValueError("Account header not found")
@@ -198,6 +203,7 @@ def party_descriptors(sections):
             if u and PARTY_MARKER and PARTY_MARKER in u.lower() and u not in seen:
                 seen.add(u);q=parse_qs(urlparse(u).query);pid=(q.get("InterestedPartyid") or q.get("interestedpartyid") or [""])[0];out.append({"interestedPartyId":pid,"nameFromAccount":name,"url":u})
     return out
+# Get the account summary for the requested account and relate it to the case rows.
 def fetch_account(a,rows):
     r,s=soup_get(ACCOUNT_PAGE.replace("{account}",quote(a,safe="")))
     try:
@@ -261,6 +267,7 @@ DIALOG=re.compile(r"dialog|modal|popup",re.I)
 ENTITY=re.compile(r"&(#\d+|#x[0-9a-fA-F]+|[A-Za-z]+);")
 
 
+# Report when the account page's own saved instructions cannot be understood.
 class ScriptError(ValueError):
     """The page's setup script is not in the shape this reader knows: the section is 'Not captured', never guessed."""
 
@@ -337,6 +344,7 @@ def scripts_text(s):
     """Every script of the page that runs (not the text/html row templates)."""
     return "\n".join(x.string or x.get_text() for x in s.find_all("script")
                      if clean(x.get("type") or "text/javascript").lower() in ("text/javascript","application/javascript","module"))
+# Read the prepared values the page uses to fill its fields.
 def setup_records(text,name):
     """[{property: text}] in source order from every call(...{...}) in the setup function; None = no such function."""
     body=js_function_body(text,name)
@@ -370,6 +378,7 @@ def control_facts(c,shown):
     if c.has_attr("disabled"):d["disabled"]=True
     if c.has_attr("readonly"):d["readOnly"]=True
     return d
+# Extract the values actually shown in a section of the page.
 def fields(sec,skip_ids=()):
     """label -> value of a form section (as before), + 'controls' (the detail of each) + 'completeness'.  Repeated
     labels never overwrite each other; hidden dialog defaults are left out."""
@@ -516,6 +525,7 @@ def contact_section(s,rt,key):
     comp["recordsWritten"]=len(out["rows"])
     out["completeness"]=comp
     return out
+# Read the details for a person or organisation linked to the account.
 def fetch_party(d):
     r,s=soup_get(d["url"]);rt=root(s)
     sig,sig_facts=signature(s)
@@ -551,6 +561,7 @@ def rendered_links(s,table_id,entity):
         text=clean(cs[ei].get_text(" ",strip=True));m=re.search(r"\(([^()]*)\)\s*$",text)
         if m:out.append({f"{entity} number":clean(m.group(1)),"Role":clean(cs[ri].get_text(" ",strip=True)),"Status":clean(cs[si].get_text(" ",strip=True))})
     return out
+# Read other account or customer links for that linked party.
 def fetch_links(d):
     r,s=soup_get(link_url(d));cu=rendered_links(s,"CustomerInterestedParties","Customer");ac=rendered_links(s,"AccountInterestedParties","Account")
     seen=lambda tid,rows:f"table found, {len(rows)} link(s) read" if s.find("table",id=tid) else "table not found on the page - nothing read from it"
@@ -579,6 +590,7 @@ BLOCKS=("Account Summary","Interested Parties linked to the account","Interested
         "Nine Account Detail Sections")
 
 
+# Flag a detail page that belongs to a different account.
 class WrongAccount(RuntimeError):
     """A detail page answered for another account: never used."""
 
@@ -651,6 +663,7 @@ def detail_is_head(r):
     cells=r.find_all(["th","td"],recursive=False)
     if not cells or (len(cells)==1 and cells[0].has_attr("colspan")):return False     # a caption row, not column names
     return any(c.name=="th" for c in cells) or "tablesubhead" in detail_classes(r) or any("tablesubhead" in detail_classes(c) for c in cells)
+# Read the rows and headings from a detail table so they can be saved in the snapshot.
 def detail_grid(table):
     """{"columns", "rows", "message"}: column and row order kept, action columns, hidden and soft-close rows left out,
     blank cells kept in place; a no-records / explanatory row goes to "message", never into the rows."""
@@ -921,6 +934,7 @@ def detail_count(x):
         return sum(detail_count(v) for v in x.values())
     if isinstance(x,list):return sum(detail_count(v) for v in x)
     return 0 if x is None or x=="" else 1
+# Turn one of the account-detail pages into the fields the snapshot needs.
 def parse_account_detail_section(name,response,soup):
     """One retrieved page -> {"captureStatus", "data", "completeness"}.  An empty result never means success by itself."""
     reader=DETAIL_READERS.get(name)
@@ -949,6 +963,7 @@ def parse_account_detail_section(name,response,soup):
 def same_route(final,wanted):
     f,w=urlparse(final or ""),urlparse(wanted or "")
     return f.netloc.lower()==w.netloc.lower() and f.path.rstrip("/").casefold()==w.path.rstrip("/").casefold()
+# Retrieve and check a single account-detail page from System 2.
 def fetch_account_section(a,name,route):
     """One account-detail page through soup_get (same session, retry, pause, stop): on its configured page, for this
     account (when the page shows one), then read.  A page for another account or another page raises (retried once)."""
@@ -994,6 +1009,7 @@ def collect_account_sections(futures,a):
         except Exception as e:
             out[n]=section_failure(a,n,e)
     return out
+# Collect the different detail pages needed for the account.
 def fetch_all_account_sections(a,pool=None):
     """All nine pages of one account, in order.  Pass the run's shared pool; without one a single small pool is used
     (never one per page, never a pool inside a pool)."""
@@ -1034,6 +1050,7 @@ CUSTOMER_ACCEPTED=(EXTRACTED,EMPTY,NOT_SHOWN)   # the page was read; anything el
 CUSTOMER_MERGED=(EXTRACTED,EMPTY)               # these put the key in the rows ('' only when the field was found blank)
 
 
+# Compare customer identifiers consistently when matching the summary back to an account.
 def customer_norm(v):return label(v).casefold()
 def client_key(row):
     """The CSV match row's Client Number key, in the CSV's own spelling (None = not in the row)."""
@@ -1088,6 +1105,7 @@ def customer_result(status,value,outcome,panel,field,why=""):
     comp={"outcome":outcome,"panelFound":panel,"fieldFound":field}
     if why:comp["reason"]=why
     return {"captureStatus":status,"value":value,"completeness":comp}
+# Read the Charity Commission Number and tell the difference between a blank value and a missing field.
 def parse_customer_charity_number(s):
     """The customer summary page -> {captureStatus, value, completeness}.  The value is text as shown (leading zeros and
     formatting kept).  A missing value is never read as 'none': the panel must be found first."""
@@ -1135,6 +1153,7 @@ def collect_customers(futures):
         except Exception as e:
             out[c]=customer_failure(c,e)
     return out
+# Attach the customer details to the matching rows in the account summary.
 def merge_customer_additional_info(summary,results):
     """Every CSV match row whose Client Number's page was read with the field shown gets 'Client Charity Commission
     Number' right after its Client Number (the value as text; '' only when the field was found blank).  Nothing else in
@@ -1189,6 +1208,7 @@ def customer_problems(summary):
     return list(dict.fromkeys(out))
 
 
+# Give the run a reason to hold a snapshot when required information could not be confirmed.
 class SnapshotIncomplete(RuntimeError):
     """The written snapshot does not read back complete: never used, the account counts as failed."""
 
@@ -1197,6 +1217,7 @@ class DetailsIncomplete(SnapshotIncomplete):
     """An account-detail page was not captured: no snapshot is written, the account counts as failed."""
 
 
+# Check the gathered account information before treating the snapshot as ready.
 def snapshot_problems(obj,a,expect=None):
     """Why a snapshot cannot be used for account `a` ([] = usable).  `expect` = the counts read this run, which the
     written file must still hold.  Plain words only: never a value from the file."""
@@ -1226,6 +1247,7 @@ def snapshot_problems(obj,a,expect=None):
                                ("table row(s) in the detail sections",detail_rows,"tables")):
             if count(details)!=expect[key]:out.append(f"the snapshot file holds {count(details)} {what} but {expect[key]} were read")
     return out
+# Save an account snapshot so the coordinator can use it to complete cases.
 def write_result(target,a,data,parties,links,details):
     """One snapshot per account for the run's day; the coordinator copies it into each case folder of that account.
     Written under a staging name and read back first: only a complete file gets the real name (the coordinator can
@@ -1248,6 +1270,7 @@ def write_result(target,a,data,parties,links,details):
         raise SnapshotIncomplete("; ".join(problems))
     os.replace(stage,target)
     print(f"SAVED {a}",flush=True)
+# Decide whether the account already has a suitable saved snapshot for this run.
 def reusable(path,a):
     """A snapshot made earlier today is reused only if it reads back complete for this account and every customer
     summary page in it was read (a re-run is the chance to fill that gap); otherwise it is set aside as
@@ -1281,6 +1304,7 @@ def assemble(d,pr,pe,lr,le):
 
 # ---------------------------------------------------------------------------------------------- pipeline
 
+# Keep the collection worker in step with the coordinator as work starts, pauses or stops.
 class Gate:
     """One decision point for every worker thread: go on, wait for your sign-in (pause), or stop."""
     def __init__(self,control,sender):
@@ -1348,6 +1372,7 @@ def with_retry(fn,*a):
             tries+=1; time.sleep(1)
 
 
+# Check that the signed-in session can reach the pages System 2 needs.
 def check_system2():
     """The sign-in check: cookies in the systems Edge, and System 2's page shows 'logout'.  (ok, problem)"""
     global COOKIES,UA,COOKIE_GEN
@@ -1371,6 +1396,7 @@ def snapshot_facts(path):
         return {}
 
 
+# Collect the planned accounts, save their snapshots and report what System 2 finished.
 def run_pipeline(run_dir):
     global GATE,COOKIES,UA,COOKIE_GEN,CAPTURES
     from shared import core as sender
@@ -1484,6 +1510,7 @@ def run_pipeline(run_dir):
     return 1 if failed or GATE.denied else 0
 
 
+# Read the run folder and start the System 2 worker.
 def main(argv=None):
     p=argparse.ArgumentParser(description=TITLE+" (started by orchestrator/run_pipeline.py)")
     p.add_argument("--run-dir",required=True)

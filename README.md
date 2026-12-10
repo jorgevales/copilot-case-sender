@@ -29,6 +29,7 @@ stay in your local, git-ignored `sender_config.json`.
 > - Don't change `HOME` / `USERPROFILE` / `NODE_PATH` to fix startup: they were never the cause.
 > - Don't write anything to the system drive (per-user quota: "No space left on device").
 
+<!-- Start here if the project has never run on this computer. -->
 ## Quick start (Windows, no admin rights)
 
 1. Keep this whole folder together on `S:`.
@@ -62,6 +63,7 @@ stay in your local, git-ignored `sender_config.json`.
 5. Menu 7 / `Run.cmd check` validates everything (nothing is sent). The first run installs the pinned packages
    (`playwright`, `requests`, `beautifulsoup4`, and `pypdf` + `pillow` for Mission Control) into `RUNTIME_ROOT\deps`.
 
+<!-- Use this section to match the numbered choices to their jobs. -->
 ## The menu (double-click `Run.cmd`)
 
 ```
@@ -133,9 +135,9 @@ Every run option (except 5) then asks for:
    `1` = skip works per **bundle**: a case already sent skips every chosen case of its bundle, so a bundle is never
    split.
 
-For a scripted run the same answers can be given on the command line:
-`Run.cmd run --mode full|s1|s2|s12|s3 --report <file.xlsx> --scope all|first:5|one:<id>|ids:<id>,<id>|client:<n>|account:<n>|type:<Sub Worktype>|fund:<f>|source:email|received:01/11/2026-25/11/2026 --again yes|no`.
+Choose the run mode from the numbered menu or open the CCLA AI window with `Run.cmd ui`.
 
+<!-- Use this section to trace the downloaded documents into the maps shown to reviewers. -->
 ## Documents table and document map
 
 Added 2026-11-26. System 1's **Received Documents** table is captured for every case, and every run gets one
@@ -193,6 +195,7 @@ Added 2026-11-26. System 1's **Received Documents** table is captured for every 
 - **Mission Control** gets no separate map send: each bundle carries the part of both maps that concerns it
   (`documentMap`, `groupMap`). If either map could not be made, no bundle is built that run.
 
+<!-- Follow a case through the normal run from the input report to its finished folder. -->
 ## A daily run, step by step
 
 1. **The BAM Report, the run choice and the already-done question** (above).
@@ -212,6 +215,7 @@ Added 2026-11-26. System 1's **Received Documents** table is captured for every 
 and System 2 saw), `events-<time>.txt` (every progress line), `captures\<run>\` (only on a failure or hold). Mission
 Control's own records are in `RUNTIME_ROOT\mission-control\<run>\` (see its README).
 
+<!-- This section records the conditions that let the browser support program start quickly on the VDI. -->
 ## Startup on the network drive
 
 Placeholders: `<drive>:` = the mapped network drive the tool lives on, `\\<server>\<share>` = its UNC form.
@@ -255,6 +259,7 @@ and notes it if Python itself was started by UNC path.
 server-root share lookup per missing module. Driver start ~83 s -> ~2-4 s. Logs are `.txt` (attachable anywhere);
 nothing is written to the system drive.
 
+<!-- Use these notes to understand where the project can keep its files and why locations are checked. -->
 ## Storage, S: and UNC
 
 * `approved_root` (default: the drive/share root of `RUNTIME_ROOT`) defines **approved storage**. Cases, dependency folder,
@@ -278,6 +283,7 @@ Python-level write outside approved storage**. `USERPROFILE/APPDATA/LOCALAPPDATA
 system services may still write on `C:`; child processes (Edge, Node, pip) are redirected by environment/flags but are
 not sandboxed. Where the `.crdownload` temp of an Edge download lands must be verified in your environment.
 
+<!-- This section explains what the project needs installed and how it finds those tools. -->
 ## Embedded Python and dependencies
 
 No `py` launcher, no `venv`, no global pip/npm, no PATH/registry changes, no `--user`. The launcher runs
@@ -293,11 +299,13 @@ Python version are unavailable it stops with a clear message. **Offline alternat
 `dependency_directory`. Node: set `node_executable` (exported as `PLAYWRIGHT_NODEJS_PATH` before Playwright starts)
 or the copy bundled in the package is used – `check` shows which.
 
+<!-- Use this section to find the logs that help explain problems. -->
 ## Diagnostics and sharing
 
 Console + `RUNTIME_ROOT\logs\events-*.txt` (one JSON event per line) use aliases and labels only; paths, IDs, URLs and
 exception text are redacted. Real paths exist **only** in `RUNTIME_ROOT\state\` (local).
 
+<!-- This section shows how to start the browser view and how it fits the same review. -->
 ## The CCLA AI window (UI)
 
 `Run.cmd ui` opens **CCLA AI - Statics Daily Oversight** in the browser: the same runs as menu 1-4 (a step-by-step
@@ -306,6 +314,19 @@ relationship map drawn per customer and Sub Worktype, each lane showing its bund
 the daily report. Every question the pipeline asks appears as a card. No Node or install on the VDI; see
 [ui/README.md](ui/README.md).
 
+
+### Files the project produces for navigation
+
+The optional local **graphify-out** folder describes how the source files connect. The review itself starts from Run.cmd and uses the files listed above.
+
+- **GRAPH_REPORT.md** is the written overview. **graph.html** is the visual map. **graph.json** is the saved list of items and links used to draw and search the map.
+- **manifest.json** records files Graphify has seen. **.graphify_root** records the project folder the map belongs to.
+- **.graphify_analysis.json** stores analysis used to build the map. **.graphify_labels.json** stores labels for the groups shown in it. **.graphify_labels.json.sig** helps Graphify track the label file it is using. **.graphify_semantic_marker** records the state of the extra analysis used by the map.
+- **cache/ast/** holds saved readings of the source code. **cache/semantic/** holds saved analysis of what parts of the project mean. **cache/stat-index.json** helps track the files in the cache and **cache/last_query_stamp** tracks recent query activity.
+
+Local settings files such as **sender_config.json** and **.claude/settings.json** use a format that does not accept comments. The first supplies the review's settings. The second supplies settings for the local coding assistant. The README's Setup section and the assistant guides explain where those settings are used.
+
+<!-- Use this section to check the project with example cases before relying on a change. -->
 ## Tests
 
 ```

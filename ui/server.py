@@ -60,6 +60,7 @@ mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("image/svg+xml", ".svg")
 
 
+# Use the same saved settings as the console when reading files or starting work.
 def cfg():
     return sender.load_config()
 
@@ -69,6 +70,7 @@ def mc():
     return MC
 
 
+# Find the folder the app uses to list and upload BAM reports.
 def reports_folder(c) -> Path:
     return Path(getattr(c, "bam_reports_dir", "") or PROJECT / "BAM Reports")
 
@@ -94,6 +96,7 @@ def safe_name(name: str) -> str:
 
 # ---------------------------------------------------------------------------------------------- the job (one at a time)
 
+# Keep track of one running task, its output, its questions and the user's answers.
 class Job:
     """One pipeline command, its output kept line by line; a question = output stopped on a prompt."""
 
@@ -190,6 +193,7 @@ JOB: Job | None = None
 JOB_LOCK = threading.Lock()
 
 
+# Start a new task and make its progress available to the window.
 def start_job(kind, cmd, label, groups=(), *, config=None, run_dir=None):
     global JOB
     with JOB_LOCK:
@@ -201,6 +205,7 @@ def start_job(kind, cmd, label, groups=(), *, config=None, run_dir=None):
 
 # ---------------------------------------------------------------------------------------------- reading the files
 
+# List saved runs so the screens can show current and earlier work.
 def runs(c, limit=30) -> list:
     try:
         dirs = sorted((d for d in runs_root(c).iterdir() if (d / "plan.json").is_file()), key=lambda d: d.name,
@@ -225,6 +230,7 @@ def names_in(folder: Path) -> dict:
         return {}
 
 
+# Read the latest activity so the live screen can show what just happened.
 def tail_events(run: Path, keep=40) -> list:
     out = []
     for f in (run / "events").glob("*.jsonl"):
@@ -257,6 +263,7 @@ def download_summary(path: Path, mtime: float) -> dict:
     return s
 
 
+# Collect the progress details the app needs for one run.
 def run_view(c, run: Path) -> dict:
     paths = P.Paths(c.runtime_root, c.cases_root, run)
     plan = P.read_json(paths.plan) or {}
@@ -385,6 +392,7 @@ def live_now(live: dict, this_job: bool) -> bool:
     return bool(live) and live.get("stage") not in ("done", "stopped") and (this_job or age(live.get("at")) < LIVE_FRESH)
 
 
+# Gather bundle statuses and results for the Mission Control screens.
 def mc_view(c, name: str) -> dict:
     MC = mc()
     out = MC.outbox(c, name)
@@ -448,6 +456,7 @@ def is_mission_workbook(name: str) -> bool:
     return name.casefold().startswith("mission control") and Path(name).suffix.lower() in EXCEL_WORKBOOK_TYPES
 
 
+# Find the saved Mission Control Excel results offered in the app.
 def workbook_files(c) -> list:
     return [{"name": name, "mtime": stamp}
             for name, stamp in sorted(names_in(Path(c.cases_root)).items(), key=lambda row: (-row[1], row[0].casefold()))
@@ -474,6 +483,7 @@ def mc_runs(c) -> list:
     return out
 
 
+# Read the selected BAM workbook for the case chooser.
 def report_rows(path: Path):
     cases, excluded, warnings = P.read_report(path)
     return cases, excluded, warnings
@@ -507,6 +517,7 @@ def is_bam_report(name: str) -> bool:
     return name.casefold().startswith("bam") and name.lower().endswith(".xlsx")
 
 
+# Find an eligible workbook in the configured reports folder.
 def report_path(c, name: str) -> Path:
     if not case_path_part(name) or not is_bam_report(name):
         raise ValueError("choose a .xlsx report starting with BAM or BAMInstances")
@@ -550,6 +561,7 @@ def case_path_part(value) -> bool:
             and not (ntpath.isreserved(value) if hasattr(ntpath, "isreserved") else PureWindowsPath(value).is_reserved()))
 
 
+# Prepare the document entries used to draw the timeline.
 def timeline_documents(m: dict) -> dict:
     docs = dict(m.get("documents") or {})
     for index, ref in enumerate(m.get("documents_without_id") or []):
@@ -560,6 +572,7 @@ def timeline_documents(m: dict) -> dict:
     return docs
 
 
+# Gather a run's instructions, documents and related details for the map screen.
 def timeline(c, name: str) -> dict:
     """The documents timeline of one run: every instruction (client, account, Sub Worktype, date received), the voided
     rows of its BAM Report (no documents: only the report knows them) and every document with the instructions that
@@ -608,6 +621,7 @@ def timeline(c, name: str) -> dict:
             "instructions": ins, "documents": docs, "hasMap": bool(m)}
 
 
+# Find the saved document that belongs to the chosen customer and map entry.
 def doc_file(c, name: str, did: str, customer: str) -> Path:
     """One document's saved file, for its preview: found through the run's document map (never a path from the page),
     in the case folder of an instruction that has it, and only inside CASES_ROOT."""
@@ -633,6 +647,7 @@ def doc_file(c, name: str, did: str, customer: str) -> Path:
 
 # ---------------------------------------------------------------------------------------------- the API
 
+# Answer requests from the app for settings, run progress, maps and available files.
 def api_get(route: str, q: dict):
     c = cfg()
     arg = lambda k: (q.get(k) or [""])[0]
@@ -687,6 +702,7 @@ def api_get(route: str, q: dict):
     raise KeyError(route)
 
 
+# Handle app actions such as starting a run, uploading a report or answering a question.
 def api_post(route: str, body: dict, raw: bytes, headers):
     c = cfg()
     if route == "upload":
@@ -723,6 +739,7 @@ def api_post(route: str, body: dict, raw: bytes, headers):
         scope = str(body.get("scope") or "all")
         cases, excluded, _ = report_rows(report)
         RS.from_text(scope, cases, excluded)            # a bad choice is refused here, before anything starts
+        # Pass the screen's choices to the same coordinator the text menu uses.
         cmd = [sys.executable, "-B", "-E", "-s", str(RUN_SCRIPT), "run", "--mode", mode, "--report", str(report),
                "--scope", scope, "--again", "no" if body.get("again") == "skip" else "yes"]
         if body.get("deletePrevious"):
@@ -775,6 +792,7 @@ def api_post(route: str, body: dict, raw: bytes, headers):
     raise KeyError(route)
 
 
+# Receive requests from the window and decide what page or reply to send back.
 class Handler(BaseHTTPRequestHandler):
     server_version = "CCLA-AI"
 
@@ -884,6 +902,7 @@ class Handler(BaseHTTPRequestHandler):
         self._api(api_post, route, body, raw, self.headers)
 
 
+# Set up the local listener that serves the app on this computer.
 class Server(ThreadingHTTPServer):
     """One window per port.  The stdlib default (SO_REUSEADDR) lets a SECOND server bind a port on Windows that is
     already in use - the browser then talks to whichever answers (an older window, an older run).  Exclusive here,
@@ -896,6 +915,7 @@ class Server(ThreadingHTTPServer):
         super().server_bind()
 
 
+# Open an available local address and start serving the app and its requests.
 def serve(port: int | None = None, open_browser: bool = True):
     for p in ([port] if port else PORTS):
         try:

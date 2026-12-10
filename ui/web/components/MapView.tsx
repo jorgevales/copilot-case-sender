@@ -17,6 +17,7 @@ function rowsOf(c: any) {
 
 /** One customer at a glance: a row per Sub Worktype (= one Mission Control bundle, tinted by its state), its
  *  instructions as dots, joined by the two kinds of link.  Click it to open the full map there. */
+// Summarise a customer's instructions and review status and provide a way into the map.
 export function CustomerCard({ customer, instructions, mc, index = 0, onOpen }: {
   customer: any; instructions: Record<string, any>; mc?: McIndex | null; index?: number; onOpen?: (f: TimelineFocus) => void
 }) {
@@ -124,6 +125,7 @@ export function CustomerCard({ customer, instructions, mc, index = 0, onOpen }: 
 }
 
 /** Mission Control in one line: a segment per bundle, coloured by its state. */
+// Show a short Mission Control status summary above the map.
 export function McStrip({ ix }: { ix: McIndex }) {
   const done = ix.bundles.filter((b) => b.state === "result").length
   if (!ix.bundles.length) return null
@@ -141,6 +143,7 @@ export function McStrip({ ix }: { ix: McIndex }) {
   )
 }
 
+// Choose which run's map to show and pass it to the timeline view.
 export function MapView({ runs, focus, system1 }: { runs: any[]; focus: string | null; system1: string }) {
   const withMap = runs.filter((r) => r.hasTimeline || r.hasMap)
   const [chosen, setChosen] = useState<string | null>(null)
@@ -156,6 +159,7 @@ export function MapView({ runs, focus, system1 }: { runs: any[]; focus: string |
   )
 }
 
+// Load the timeline and current review information for the selected run.
 function RunTimeline({ run, system1 }: { run: string; system1: string }) {
   const [data, setData] = useState<Timeline | null>(null)
   const [timelineError, setTimelineError] = useState(false)

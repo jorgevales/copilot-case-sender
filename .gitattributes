@@ -1,1 +1,2 @@
+# Use Graphify's merge rule if the generated map is ever included in project history.
 graphify-out/graph.json merge=graphify

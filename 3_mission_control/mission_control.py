@@ -150,6 +150,7 @@ def names_of(cfg) -> dict:
     return DL.default_names(cfg)
 
 
+# Find the folder holding one run's prepared bundles and Mission Control records.
 def outbox(cfg, run_name: str) -> Path:
     return Path(cfg.runtime_root) / OUTBOX / run_name
 
@@ -160,6 +161,7 @@ def in_scope(cfg) -> list:
 
 # ---------------------------------------------------------------------------------------------- preparing (menu 1)
 
+# Prepare documents for a case that is ready and belongs to a work type in scope.
 def prepare_case(paths: P.Paths, iid: str, folder: Path, prepared: Path, scope: list) -> int:
     """One handed-over case: each of its documents (once per Document ID) + its Audit Trail text, into `prepared`.
     -> how many files were prepared now.  An out-of-scope case is left alone."""
@@ -180,6 +182,7 @@ def prepare_case(paths: P.Paths, iid: str, folder: Path, prepared: Path, scope: 
     return len(jobs)
 
 
+# Use the completed case information to build and index the bundles available for sending.
 def build_bundles(cfg, paths: P.Paths) -> dict:
     """Every case settled: build, check and save the run's bundles -> {iid: (outcome, detail)} for the instructions
     of this run (outcomes: prepared / held / failed / out_of_scope)."""
@@ -267,6 +270,7 @@ def bundle_index(out: Path, files: list) -> dict:
 
 # ---------------------------------------------------------------------------------------------- run --pipeline
 
+# Listen for handed-over cases so document preparation can begin while collection continues.
 class MissionFeed(S.PipelineFeed):
     """The sender's hand-over feed; only the sign-in banner differs (no Copilot window, your system names)."""
 
@@ -321,6 +325,7 @@ class MissionFeed(S.PipelineFeed):
             S.say("Not ready yet:\n  - " + "\n  - ".join(problems) + "\nFix this in Edge, then press Enter again.")
 
 
+# Coordinate preparation in the background, then assemble the review bundles.
 async def pipeline_async(ctx, run_dir: Path) -> int:
     cfg, log = ctx.cfg, ctx.log
     stop = S.Stopper()
@@ -424,6 +429,7 @@ async def pipeline_async(ctx, run_dir: Path) -> int:
     return 0
 
 
+# Arrange early file conversion when the configured review route supports it.
 def early_conversion(cfg, out: Path, paths: P.Paths, log) -> EarlyConversion | None:
     """A: on only when menu 1 sends at the end (run_pipeline sets PRECONVERT_ENV), the conversion flow is set up and
     the tokens are in the token FILE.  Its tokens are read here (no refresh test: the menu did it); never asked."""
@@ -486,6 +492,7 @@ def post(cfg, body: bytes, token: str = "", opener=urllib.request.urlopen, url: 
         return resp.status, resp.read(65536)
 
 
+# Submit a review request and record whether Mission Control accepted it.
 def send_body(cfg, body: bytes, token: str = "", opener=urllib.request.urlopen, sleep=time.sleep,
               url: str = "") -> tuple:
     """One body, up to TRIES times -> (outcome sent / failed / uncertain, plain detail, http status, run ID).
@@ -534,6 +541,7 @@ def prepared_runs(cfg) -> list:
                   key=lambda d: d.name, reverse=True)
 
 
+# Look up the send records so a later run can recognise a bundle already submitted.
 def sent_log(out: Path) -> dict:
     """groupId -> its last sent_log.csv row."""
     try:
@@ -576,6 +584,7 @@ def already_sent(row: dict) -> bool:
     return s == NO_ANSWER or (s.isdigit() and 200 <= int(s) < 300)
 
 
+# Read sign-in answers in a way that works with the console and the app.
 def shown_input(prompt: str = "") -> str:
     """Like getpass (one key at a time, so a long pasted token is never cut), but what is pasted IS shown (user,
     2026-12-01: to check it is the right token)."""
@@ -653,6 +662,7 @@ def out(text: str) -> None:
         buf.append(text)
 
 
+# Find the file holding the Mission Control sign-in details.
 def token_file(cfg) -> Path:
     """The token file chosen in setup (mission_control_token_file), else mission_control_tokens.txt beside Run.cmd."""
     return Path(getattr(cfg, "mission_control_token_file", "") or PROJECT / TOKEN_FILE)
@@ -703,6 +713,7 @@ def save_tokens(tok: dict) -> None:
         out(f"  WARNING: the renewed tokens could not be written back to {TOKEN_FILE} ({type(exc).__name__})")
 
 
+# Use the saved sign-in details and prepare a usable session for sending.
 def file_sign_in(cfg, opener=urllib.request.urlopen):
     """The tokens from the token file + the refresh test -> tok, or None when there is no usable file."""
     path = token_file(cfg)
@@ -802,6 +813,7 @@ def alert(text: str) -> None:
     out(f"\n{bar}\n{line}\n{bar}")
 
 
+# Refresh the sign-in details when the current ones can no longer be used.
 def renew(cfg, tok: dict, used: str, ask_secret) -> str:
     """The token was refused (user, 2026-12-01): ALERT (beep + highlighted line), re-read the token file, try the
     refresh itself (the file's refresh token when it changed, else the one in memory), then a new access token from
@@ -1010,6 +1022,7 @@ def verdict_kind(result: dict) -> str:
         else "pass"
 
 
+# Let the user choose which earlier run to work with.
 def ask_run(runs: list, ask=input) -> Path:
     print("\nPrepared runs (newest first):")
     shown = runs[:9]
@@ -1089,6 +1102,7 @@ def pick(text: str, sizes: list):
     return [i for i in range(n) if (i in chosen) != leave_out]
 
 
+# Offer the prepared bundles and use the user's choice to make the send list.
 def ask_bundles(rows: list, limit: float, ask=input, marks=None, index=None) -> list:
     """Shows the bundles biggest first (size, documents, instructions) and returns the paths chosen.  A bundle whose
     request will likely be over `limit` MB (files + a third for base64) is marked: it goes by the backup route."""
@@ -1117,6 +1131,7 @@ def ask_bundles(rows: list, limit: float, ask=input, marks=None, index=None) -> 
             return [rows[i][0] for i in chosen]
 
 
+# Choose the send path for a saved run or a single-bundle test.
 def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=input, ask_secret=shown_input,
                  clock=time.monotonic) -> int:
     S.UiStop().check()
@@ -1150,6 +1165,7 @@ def send_command(args, opener=urllib.request.urlopen, sleep=time.sleep, ask=inpu
         close_files()
 
 
+# Work out what the chosen run still needs to send or collect.
 def send_run(cfg, out: Path, whole: bool, args, opener, sleep, ask, ask_secret, clock, early=None) -> int:
     logged = sent_log(out)
     results = load_results(out)
@@ -1196,6 +1212,7 @@ def send_run(cfg, out: Path, whole: bool, args, opener, sleep, ask, ask_secret, 
     return 3 if stopped else 0
 
 
+# Keep progress records the app can use to show what is happening now.
 class Progress:
     """What Mission Control is doing with ONE bundle, for the UI's progress bars: <run>\\live\\<groupId>.json, written
     the moment the bundle is opened and at every change (and every LIVE_BEAT s while a run is read).  One step per call
@@ -1291,6 +1308,7 @@ def spawn(fn, *args) -> concurrent.futures.Future:
     return job
 
 
+# Send the selected bundles, manage overlapping work and gather outcomes.
 def send_bundles(cfg, out: Path, todo: list, tok: dict, limit: float, ask_secret, opener, sleep, clock,
                  pending: dict, index: dict | None = None) -> str:
     """The run's bundles, in order (user, 2026-12-04), never more than RUNS_AT_ONCE (2) Mission Control runs at once
@@ -1507,6 +1525,7 @@ def out_of_memory(run) -> bool:
     return bool(run) and str(run.get("status", "")).lower() == "failed" and OOM in str(run.get("error"))
 
 
+# Retrieve and record a bundle's result and decide whether another route is needed.
 def finish(cfg, out: Path, gid: str, run_id: str, tok: dict, ask_secret, opener, sleep, clock, pending: dict,
            index: dict, t0: float, info: dict | None = None, progress: Progress | None = None,
            key: str = "") -> dict | None:
@@ -1553,6 +1572,7 @@ def finish(cfg, out: Path, gid: str, run_id: str, tok: dict, ask_secret, opener,
 # ---------------------------------------------------------------------------------------------- backup route
 # Converted text lives in memory, <run>\converted\ and the shared cache only, never in a log.
 
+# Keep the number of active reviews within the allowed limit.
 class Slots:
     """How many Mission Control runs this tool has going at once: RUNS_AT_ONCE = 2 (user, 2026-12-04), any mix of
     2 conversions / 1 review + 1 conversion / 2 reviews.  A review waiting for a slot goes before any conversion
@@ -1593,6 +1613,7 @@ class Slots:
             self.release(kind)
 
 
+# Manage the separate file conversion work used by the backup review route.
 class Converter:
     """Files through the conversion flow, RUNS_AT_ONCE at a time (B), each run inside one of `slots`.  The same file
     (SHA-256 of its bytes) is converted ONCE, whichever bundle asks.  Priority 0 = the bundle being sent now, 1 = the
@@ -1654,6 +1675,7 @@ class Converter:
             self.q.put((float("inf"), next(self.order), None, None, None, None, None))
 
 
+# Start useful conversion work before the bundle is ready to be reviewed.
 class EarlyConversion:
     """A (user, 2026-12-04): during a menu 1 that also SENDS, the files of a bundle that is CERTAINLY over the inline
     limit are converted while Systems 1 + 2 still download (2 at a time: no review runs yet), so the send that follows
@@ -1718,6 +1740,7 @@ def result_of_job(job: concurrent.futures.Future, stop=None) -> str:
                 stop.check()
 
 
+# Use converted document text to prepare the backup review request.
 def converted_bundle(cfg, out: Path, bundle: dict, tok: dict, ask_secret, opener, sleep, clock,
                      progress: Progress | None = None, converter: Converter | None = None) -> tuple:
     """The backup route's bundle -> (the bundle with documents [] and each instruction's documents[].markdown, how many
@@ -1810,6 +1833,7 @@ def text_problem(text: str) -> str:
     return ""
 
 
+# Keep a successful conversion so an unchanged file can be reused later.
 def cache_save(cfg, out: Path, key: str, entry: dict, text: str, run_id: str, facts: dict | None) -> None:
     """Keeps a good conversion in the run's folder and the shared cache: the text first, its facts last (an entry
     without its facts file is never used, so a write cut short is harmless).  Never raises."""
@@ -1850,6 +1874,7 @@ def cache_check(cfg, folder: Path, key: str, facts: dict) -> tuple:
     return (text, "") if not why else ("", "its text is " + why)
 
 
+# Check whether a saved conversion still fits this file and review route.
 def cache_lookup(cfg, out: Path, key: str, entry: dict) -> tuple:
     """A verified earlier conversion of this exact file -> (text, where: 'this run' / 'run <name>'); else ('', '').
     Every refused entry is written to conversion_log.csv with its reason."""
@@ -1876,6 +1901,7 @@ def pace_of(entry: dict) -> tuple:
     return (min(FIRST_LOOK_MAX, FIRST_LOOK_PER_MB * mb), POLL) if mb >= BIG_FILE_MB else (0, None)
 
 
+# Convert one file and record the outcome so the bundle can move forward.
 def convert_file(cfg, out: Path, gid: str, entry: dict, key: str, tok: dict, ask_secret, opener, sleep, clock,
                  progress: Progress | None = None, slots: Slots | None = None) -> str:
     """One file through the conversion flow (its 7 fields) -> its converted block ('' = it could not be converted).
@@ -1994,6 +2020,7 @@ def variable(run, key: str):
     return {v.get("key"): v.get("value") for v in (run or {}).get("variables") or [] if isinstance(v, dict)}.get(key)
 
 
+# Wait for Mission Control to finish and keep the run status available while waiting.
 def wait_run(cfg, run_id: str, tok: dict, ask_secret, opener, sleep, clock, limit: float, label: str,
              out: Path | None = None, on_look=None, first: float = 0, every: float | None = None):
     """Reads one run every POLL s until it is Completed / Failed / Cancelled -> the run; None after `limit` s.  A look
@@ -2039,6 +2066,7 @@ def wait_run(cfg, run_id: str, tok: dict, ask_secret, opener, sleep, clock, limi
         sleep(every or min(POLL, looks))                # 1, 2, 3, then every POLL s: a quick run is seen quickly
 
 
+# Send one prepared bundle and save its test result separately from the daily run records.
 def test_bundle(cfg, path: Path, opener, sleep, ask_secret, clock) -> int:
     """send --bundle <file>: send -> read on ONE ready bundle file, for testing.  No run record is written (sent_log,
     run_log, already-done log, results, workbook); the answer -> <run>\\<groupId>.test-result.json."""
@@ -2124,6 +2152,7 @@ def final_text(run: dict) -> str:
     return final if isinstance(final, str) else json.dumps(final, ensure_ascii=False) if final else ""
 
 
+# Extract the review decision and details from the returned result.
 def result_of(run: dict) -> dict:
     """A finished run -> {outcome reviewed / failed, runStatus, fileWarning, review, error}."""
     status = str(run.get("status") or "")
@@ -2154,6 +2183,7 @@ def load_results(out: Path) -> dict:
         return {g: r for g, r in pool.map(read, files) if r is not None}
 
 
+# Save the returned outcome so the app and workbook can show it.
 def save_result(out: Path, gid: str, run_id: str, result: dict, run: dict) -> None:
     (out / RESULTS).mkdir(exist_ok=True)
     tmp = out / RESULTS / f".{gid}.tmp"
@@ -2194,6 +2224,7 @@ def result_entries(out: Path, pending: dict) -> list:
 
 # ---------------------------------------------------------------------------------------------- check / main
 
+# Check the review settings and whether Mission Control answers without sending a bundle.
 def check_command(args, opener=urllib.request.urlopen) -> int:
     """The settings, and (when connected) whether the endpoint answers at all - nothing is sent."""
     cfg = S.load_config()
@@ -2225,6 +2256,7 @@ def check_command(args, opener=urllib.request.urlopen) -> int:
     return 0
 
 
+# Choose between preparing, sending, testing and checking Mission Control.
 def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:                                            # the UI (ui/server.py) reads each line the moment it is printed

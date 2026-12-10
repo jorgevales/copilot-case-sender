@@ -4,9 +4,11 @@ import { get, usePoll } from "@/lib/api"
 import { ResultsFile, WorkbookInfo } from "./McProgress"
 import { Empty, PageHead, Spinner } from "./ui"
 
+// Show the saved Mission Control workbooks and make them available to open or download.
 export function Report() {
   const { data: files, error } = usePoll(() => get<WorkbookInfo[]>("mc/workbooks"), 5000)
 
+  // Display the available files and explain when there are no results or the list could not be loaded.
   return (
     <div>
       <PageHead eyebrow="Daily report" title="Mission Control reports" />

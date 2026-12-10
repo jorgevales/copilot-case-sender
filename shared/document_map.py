@@ -81,6 +81,7 @@ def clean(v) -> str:
     return " ".join(str(v or "").split())
 
 
+# Put dates into a consistent form so document and instruction dates can be compared.
 def iso_date(text: str) -> str:
     """'01/01/2026 01:37 PM' -> '2026-01-01T13:37:00' ('' when it is not a date of that form)."""
     t = clean(text).upper()
@@ -115,6 +116,7 @@ def when(text):
     return datetime.datetime.fromisoformat(iso) if iso else None
 
 
+# Use the dates to explain whether a document appears to belong to this instruction or to earlier work.
 def origin_of(document_date, instruction_created) -> dict:
     """{origin, minutes_after_instruction_created, origin_note} for one document of one instruction."""
     d, c = when(document_date), when(instruction_created)
@@ -155,6 +157,7 @@ def empty_record(row: int) -> dict:
             "saved_file": "", "obtained": "not downloaded", "method": "", "note": ""}
 
 
+# Turn the Received Documents table into a record for each listed document.
 def table_records(raw) -> list:
     """The page's table (`{found, headers, rows: [{index, cells}]}`) -> records.  A row whose cells are all blank (a
     'no documents' placeholder) is left out; a row without Document ID is kept with document_id ''."""
@@ -185,6 +188,7 @@ def table_records(raw) -> list:
     return out
 
 
+# Assemble the per-case document record that later steps read.
 def table_file(iid: str, account: str, records: list, table_found: bool, audit: str = "", client_number: str = "",
                client_name: str = "", sub_worktype: str = "", created: str = "") -> dict:
     """What '_Documents Table.json' in the case folder holds (the client details as System 1's Overview shows them;
@@ -198,6 +202,7 @@ def table_file(iid: str, account: str, records: list, table_found: bool, audit: 
 
 # ---------------------------------------------------------------------------------------------- the run's map
 
+# Gather connected instructions so the map can show related items together.
 def _groups(order: list, links: dict) -> dict:
     """iid -> group name ('G1', ...) for every instruction linked to another (connected through shared documents)."""
     parent = {i: i for i in order}
@@ -225,6 +230,7 @@ def _groups(order: list, links: dict) -> dict:
     return out
 
 
+# Combine the cases into a run-wide view of customers, instructions and documents.
 def build_map(paths: P.Paths, plan: dict, control: P.Control) -> dict:
     """Every instruction this run works on (needs download or send), from each case's saved record."""
     cases = [c for c in plan.get("cases") or [] if c.get("needs") in ("download", "send")]
@@ -341,6 +347,7 @@ def build_map(paths: P.Paths, plan: dict, control: P.Control) -> dict:
     }
 
 
+# Save the map and its status so the app and Mission Control can use it.
 def write_map(paths: P.Paths, plan: dict, control: P.Control) -> dict:
     """Build + write the documents map (run folder, then the CASES_ROOT copy), then the relationship map built from it
     (shared/relationship_map.py, window = plan['relationship_hours']), and their status file.  Never raises: a map

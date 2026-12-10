@@ -42,6 +42,7 @@ MC = TP.load("mission_control", "3_mission_control/mission_control.py")
 
 # ---------------------------------------------------------------------------------------------- the BAM Report
 
+# Use sample BAM reports to check how the daily workflow finds and reads the cases.
 def test_the_report_is_read_from_row_5_of_the_first_sheet_with_its_dates_and_extras(base):
     path = BH.write_bam(base / "bam.xlsx", [
         BH.case(hexid(1), "ab 100000", client="C1", fund="Fund A", source="Email", subject="Change of address please"),
@@ -148,6 +149,7 @@ def ids(scope):
     return [c["iid"][-1] for c in scope.cases]
 
 
+# Check the ways a user or the app can choose cases from a report.
 def test_every_one_line_run_choice(cases):
     got, excluded = cases
     assert ids(RS.from_text("all", got)) == ["1", "2", "3", "4"]
@@ -194,6 +196,7 @@ def test_the_console_choices_ask_plain_questions_and_try_again_after_a_mistake(c
 
 # ---------------------------------------------------------------------------------------------- the already-done log
 
+# Check how completed work is recorded and made available in Excel.
 def test_the_log_counts_real_work_only_and_is_written_for_excel(base):
     log = DL.DoneLog(base / "runtime", "coordinator")
     mc = DL.DoneLog(base / "runtime", "mission-control")
@@ -235,6 +238,7 @@ def mk_cases(*specs):
              "sub_worktype_csv": "No Instructions Type"} for n, (iid, acc) in enumerate(specs, 6)]
 
 
+# Check that each mode's plan asks only for the work it needs.
 def test_the_plan_follows_the_chosen_systems(base):
     paths, _ = TP.make_paths(base)
     c = mk_cases((hexid(1), "AB1"), (hexid(2), "AB2"), (hexid(3), "AB3"))
@@ -295,6 +299,7 @@ def test_system2_only_waits_for_its_snapshots_and_never_needs_documents(base):
     assert set(log.done_before([hexid(1), hexid(2)], ["system2"])) == {hexid(1), hexid(2)}
 
 
+# Check what happens to earlier files when the operator repeats a case.
 def test_running_a_case_again_moves_the_earlier_files_aside_never_deletes_them(base):
     paths, _ = TP.make_paths(base)
     TP.fake_download(paths, hexid(1), "AB1")
@@ -370,6 +375,7 @@ def mc_cfg(**kw):
                                     "mission_control_auth": "token", **kw})
 
 
+# Check how the send step handles waiting, errors and sign-in with sample responses.
 def test_a_send_is_retried_when_busy_and_carries_the_bundle_as_one_json_string():
     seen, answers_ = [], [urllib.error.HTTPError("u", 503, "busy", {}, io.BytesIO()),
                           Resp(202, b'{"runId": "R-77", "status": "Pending"}')]
@@ -594,6 +600,7 @@ def trigger():
     server.shutdown()
 
 
+# Run the main workflow with sample inputs to check that collection and review join up.
 def test_a_full_run_prepares_the_bundles_and_menu_5_sends_them(base, monkeypatch, capsys, trigger):
     cases = [BH.case(hexid(1), "AB100000"),
              BH.case(hexid(2), "AB200000", "Voided"),
@@ -720,6 +727,7 @@ def test_the_menu_shows_your_system_names_and_exits_cleanly(base, monkeypatch, c
     assert "5  Mission Control - send the bundles a full run prepared" in out and "8  Clean everything" in out
     assert "2  Studio Test only" in out and "Copilot" not in out and "Azure" not in out and "Please type a number" in out
 
+# Check that clearing outputs respects the confirmation and keeps protected items.
 def test_clean_everything_deletes_only_the_tools_output_after_you_type_clean(base, monkeypatch, capsys):
     R = TP.load("run_pipeline", "orchestrator/run_pipeline.py")
     monkeypatch.setattr(R.sender, "context", lambda cfg: None)

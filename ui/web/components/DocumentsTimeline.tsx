@@ -9,6 +9,7 @@ import { Button, cx } from "./ui"
 
 const ALL_DATES = "*"
 const INPUT = "rounded-xl border border-line bg-white px-3 py-2 text-[13px] text-ink shadow-[var(--lift)]"
+// Turn the stored document origin labels into words reviewers can read.
 const ORIGIN: Record<string, string> = {
   customer: "Probably from the customer",
   processor: "Probably uploaded by a processor",
@@ -17,6 +18,7 @@ const ORIGIN: Record<string, string> = {
 }
 export type TimelineFocus = { customer?: string; id?: string; gid?: string }
 
+// Give each column a readable date or range label.
 function columnTitle(first: number, last: number) {
   if (!Number.isFinite(first)) return "Date unknown"
   const start = new Date(first * 60000).toISOString()
@@ -30,6 +32,7 @@ function DocIcon({ kind }: { kind: string }) {
   return <span className="timeline-file-icon" data-kind={kind}><Icon className="size-4" aria-hidden="true" /></span>
 }
 
+// Show the selected customer's instructions and documents and let the reviewer narrow what is visible.
 export function DocumentsTimeline({ data, mc, system1, focus, onCustomer }: {
   data: Timeline; mc: McIndex | null; system1: string; focus?: TimelineFocus; onCustomer?: (id: string) => void
 }) {
@@ -261,6 +264,7 @@ export function DocumentsTimeline({ data, mc, system1, focus, onCustomer }: {
   )
 }
 
+// Open the timeline in its larger view with the same underlying data.
 export function TimelineExplorer({ run, data, mc, system1, focus, onClose }: {
   run: string; data?: Timeline | null; mc: McIndex | null; system1: string; focus: TimelineFocus; onClose: () => void
 }) {
@@ -301,6 +305,7 @@ export function TimelineExplorer({ run, data, mc, system1, focus, onClose }: {
 
 type Preview = { status: "loading" | "unavailable" } | { status: "text" | "image" | "pdf"; value: string }
 
+// Show the chosen document and the instructions that refer to it.
 function DocumentPreview({ document: doc, run, customer, instructions, system1, onClose }: {
   document: TimelineDocument; run: string; customer: string; instructions: Map<string, Instruction>; system1: string; onClose: () => void
 }) {

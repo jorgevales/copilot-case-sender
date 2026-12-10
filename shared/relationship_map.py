@@ -49,6 +49,7 @@ HOW_TO_READ = [
 ]
 
 
+# Read the dates and times needed to compare when instructions arrived.
 def received_at(text):
     t = " ".join(str(text or "").split()).upper()
     for fmt in DATE_FORMATS:
@@ -68,6 +69,7 @@ def gap_words(minutes: float) -> str:
     return f"{m} min" if m < 120 else f"{m / 60:.1f} h"
 
 
+# Put instructions close in time into groups that can be compared.
 def _clusters(members: list, when: dict, hours: float) -> dict:
     """iid -> 'T<n>' for the instructions with a received date, chained within `hours` (in time order)."""
     dated = sorted((i for i in members if when.get(i)), key=lambda i: when[i])
@@ -79,6 +81,7 @@ def _clusters(members: list, when: dict, hours: float) -> dict:
     return out
 
 
+# Look for reasons why instructions for the same customer might belong together.
 def build_relationships(doc_map: dict, hours: float = DEFAULT_HOURS) -> dict:
     """The relationship map from the documents map's instruction entries (report order kept)."""
     inst = (doc_map or {}).get("instructions") or {}
@@ -175,6 +178,7 @@ def build_relationships(doc_map: dict, hours: float = DEFAULT_HOURS) -> dict:
     }
 
 
+# Save the relationship clues where the app and Mission Control can read them.
 def write(paths: P.Paths, doc_map: dict, hours: float) -> tuple:
     """-> (path, CASES_ROOT copy or '').  Raises on a failure (write_map records it)."""
     rel = build_relationships(doc_map, hours)

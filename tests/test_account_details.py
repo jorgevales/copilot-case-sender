@@ -120,6 +120,7 @@ def serve(p2, monkeypatch, pages=None, account="AB1", calls=None):
 
 # ---------------------------------------------------------------------------------------------- shared parsing layer
 
+# Check that the snapshot reader uses the information a person can see on an account page.
 def test_only_visible_text_is_read_and_a_folded_section_counts_as_visible(p2):
     s = soup(p2, "<div id='r'>A<span hidden>B</span><span class='hidden'>C</span><span class='hide'>D</span>"
                  "<span class='d-none'>E</span><span style='display : none'>F</span><span style='visibility:hidden'>G</span>"
@@ -180,6 +181,7 @@ def test_a_named_region_stops_at_the_next_heading_and_the_root_prefers_the_main_
 
 # ---------------------------------------------------------------------------------------------- the nine readers
 
+# Check that each account-detail page supplies the expected fields and rows.
 def test_every_page_reader_extracts_its_page(p2):
     out = {n: parse(p2, n) for n in P.DETAIL_SECTIONS}
     assert all(out[n]["completeness"]["outcome"] == "Extracted successfully" and out[n]["captureStatus"] == "Captured" for n in out)
@@ -274,6 +276,7 @@ def test_a_page_without_its_landmarks_or_values_is_never_a_success(p2):
 
 # ---------------------------------------------------------------------------------------------- retrieval
 
+# Check that requests return the right account and that sign-in problems are handled.
 def test_a_page_for_the_requested_account_is_read_and_marked_matched(d2, monkeypatch):
     calls = []
     serve(d2, monkeypatch, calls=calls)
@@ -368,6 +371,7 @@ def summary(account="AB1"):
             "_interestedPartyLinks": []}
 
 
+# Check what is written and when an earlier snapshot is complete enough to reuse.
 def test_the_snapshot_has_exactly_four_blocks_and_nine_sections_in_order(p2, base):
     target = base / ("AB1" + P.SNAPSHOT_SUFFIX)
     assert P.Paths(base, base, base / "run").snapshot("ab1", "2026-11-03").name == "AB1_Complete_Account_Profile.json"

@@ -36,6 +36,7 @@ BAD_XML =re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
 EPOCH = datetime.datetime(1899, 12, 30)
 
 
+# Give each run's results file a predictable name for the app and the operator.
 def name_for(run: str) -> str:
     return f"Mission Control results {run}.xlsx"
 
@@ -58,6 +59,7 @@ def when(value):
     return (moment.replace(tzinfo=None) - EPOCH).total_seconds() / 86400
 
 
+# Describe the colours and formatting that make the review results readable in Excel.
 def styles_xml() -> str:
     fonts = [FONT.format(color=""), "<b/>" + FONT.format(color="")]
     fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>']
@@ -100,6 +102,7 @@ def styles_xml() -> str:
             '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>')
 
 
+# Collect the sheets and supporting parts that make up the finished workbook.
 class Book:
     """Sheets of (value, look) rows, each sheet one Excel table named like the sheet."""
 
@@ -225,6 +228,7 @@ def _sla(value):
     return text, "late" if text.strip().lower() in ("no", "false") else "text"
 
 
+# Organise the returned bundle and instruction results into workbook rows.
 def build(entries: list) -> bytes:
     """entries: one per bundle {groupId, clientId, subWorktype, instructionIds, accounts ({instructionId: account
     number}), outcome (reviewed / failed / not finished / running), fileWarning, review, error}, in the order to show."""
@@ -282,6 +286,7 @@ def banded(rows: list) -> list:
     return out
 
 
+# Save the run's Excel workbook and use another filename if the original is open.
 def save(folder, run: str, entries: list):
     """Writes the workbook -> its path, or None.  Open in Excel -> '<name> <time>.xlsx' beside it.  Never raises."""
     try:

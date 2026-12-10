@@ -13,6 +13,7 @@ HEADERS = (["RequestId", "Created Date"] + [f"Ignored {c}" for c in "CDEFGHIJ"] 
 assert len(HEADERS) == 31
 
 
+# Translate a column position into an Excel column name for the examples.
 def col(n: int) -> str:
     out = ""
     while n:
@@ -43,6 +44,7 @@ def _sheet(rows):
             '2006/main"><sheetData>' + "".join(body) + "</sheetData></worksheet>")
 
 
+# Make a fictional case with the same kinds of fields as the daily report.
 def case(iid, account="AB100000", status="Ended", sub="Change of Address", client="C1", name="Synthetic Client One",
          fund="Fund A", fund_type="Income", source="Email", subject="Change please", received=None, end=None,
          created=None):
@@ -54,6 +56,7 @@ def case(iid, account="AB100000", status="Ended", sub="Change of Address", clien
             "End Date": end or datetime.datetime(2026, 11, 25, 12, 23)}
 
 
+# Create a small example workbook so the checks can reproduce different report layouts.
 def write_bam(path, cases, headers=HEADERS, title_rows=4, first_sheet_name="Report", sheet_order=("1", "2", "3")):
     """The report as the real one is laid out.  `sheet_order` lets a test put the report's file second in the zip."""
     rows = [[f"BAM Studio report - title line {i}"] for i in range(1, title_rows + 1)] + [list(headers)]

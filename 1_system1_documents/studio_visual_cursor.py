@@ -26,6 +26,7 @@ KEY = '__studio_visual_cursor_v1__'
 HOST = 'data-studio-visual-cursor'
 _INSTANCES = weakref.WeakKeyDictionary()
 
+# Set the appearance and behaviour of the visible pointer used during collection.
 @dataclass(frozen=True)
 class CursorConfig:
     enabled: bool = True
@@ -236,6 +237,7 @@ INSTALL = r"""cfg => {
  ensure();
 }"""
 
+# Show where automatic actions take place in the browser so a person can follow along.
 class VisualCursor:
     def __init__(self, context, config=None, *, tracing=False, only=None):
         self.context=context
@@ -448,6 +450,7 @@ class VisualCursor:
         return self.cleanup
 
 
+# Give the collector a quick way to use the pointer for a particular browser page.
 def for_page(page):
     return _INSTANCES.get(page.context)
 

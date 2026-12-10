@@ -1,3 +1,4 @@
+<!-- This guide follows the document collector from opening My Inbox to saving case files and notifying the coordinator. -->
 # Part 1 — System 1 documents
 
 `system1_documents.py` downloads, case by case, every **Received Document** and the **Audit Trail** from System 1.

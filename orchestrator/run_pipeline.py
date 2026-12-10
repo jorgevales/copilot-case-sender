@@ -55,6 +55,7 @@ MISSION_SCRIPT = PROJECT / "3_mission_control" / "mission_control.py"
 UI_ENV = "DAILY_REVIEW_UI"                          # set by ui/server.py: questions come from the UI through stdin
 EDGE_SECONDS = 30                                # the systems Edge's debugging endpoint should answer by then
 STOP_WAIT_SECONDS = 600                            # after System 3 ends: how long Part 1 / Part 2 may take to finish
+# This list is the numbered menu. The short name beside each label tells the coordinator what to do after the user picks it.
 MENU = [("full", "Full run - {s1} + {s2}, then the Mission Control bundles"),
         ("s1", "{s1} only - download the case documents"),
         ("s2", "{s2} only - capture the account snapshots"),
@@ -65,6 +66,7 @@ MENU = [("full", "Full run - {s1} + {s2}, then the Mission Control bundles"),
         ("clean", "Clean everything - delete all bundles, case folders, logs and results (asks first)")]
 
 
+# Use the names saved in Setup so the menu and progress messages use the same words.
 def names_of(cfg) -> dict:
     n = DL.default_names(cfg)
     n["system3"] = "Mission Control"
@@ -76,6 +78,7 @@ def part_names(cfg) -> dict:
     return {"part1": f"{n['system1']} (documents)", "part2": f"{n['system2']} (snapshots)"}
 
 
+# Check only the settings the selected systems need before starting any work.
 def pipeline_problems(cfg, systems: str = "123") -> list:
     out = []
     keys = []
@@ -122,6 +125,7 @@ def pipeline_problems(cfg, systems: str = "123") -> list:
 
 # ---------------------------------------------------------------------------------------------- the questions
 
+# Read answers from the console or from the app, which supplies answers to the same questions.
 def ask_line(prompt: str, default: str = "") -> str:
     try:
         return input(prompt).strip()
@@ -129,6 +133,7 @@ def ask_line(prompt: str, default: str = "") -> str:
         return default
 
 
+# Show the choices and keep asking until the user selects a listed number or exits.
 def menu(cfg) -> str:
     n = names_of(cfg)
     words = {"s1": n["system1"], "s2": n["system2"]}
@@ -145,6 +150,7 @@ def menu(cfg) -> str:
         print("  Please type a number from the menu.")
 
 
+# Use the BAM Reports location from Setup or the folder beside Run.cmd.
 def reports_folder(cfg) -> Path:
     return Path(getattr(cfg, "bam_reports_dir", "") or PROJECT / "BAM Reports")
 
@@ -175,6 +181,7 @@ def ask_report(cfg) -> Path:
         print("  That is not an .xlsx file that can be found - try again.")
 
 
+# Explain which rows cannot go into the run before the user picks cases.
 def print_excluded(excluded: list) -> None:
     if not excluded:
         print("Automatically excluded: none (every row has Process Status 'Ended').")
@@ -185,6 +192,7 @@ def print_excluded(excluded: list) -> None:
     print()
 
 
+# Find out whether the user wants to repeat work the project has already recorded.
 def ask_again(done: dict, systems: str, names: dict, answer=None) -> str:
     """Cases already done before: 'again' (run them all again, the default) or 'skip'."""
     per = {}
@@ -211,6 +219,7 @@ def ask_again(done: dict, systems: str, names: dict, answer=None) -> str:
         print("  Please press Enter, or type 1 or 2.")
 
 
+# Keep previously sent instructions together when deciding which cases to skip.
 def same_bundle(cases: list, sent: set) -> set:
     """Every chosen case in the same Mission Control bundle (Client Number + Sub Worktype) as a case already sent.
     shortcut: the BAM Report's Sub Worktype stands in for System 1's here (not known before the download)."""
@@ -219,6 +228,7 @@ def same_bundle(cases: list, sent: set) -> set:
     return {c["iid"] for c in cases if key(c) in keys}
 
 
+# Show what the run is about to do so the user can see the selected work.
 def print_plan(plan: dict, names: dict) -> None:
     counts = {}
     for c in plan["cases"]:
@@ -237,6 +247,7 @@ def print_plan(plan: dict, names: dict) -> None:
 
 # ---------------------------------------------------------------------------------------------- the systems Edge
 
+# Open the browser session used by the two collection systems and check that it is ready.
 def open_systems_edge(cfg, rt, systems: str = "12") -> str:
     """Join the systems Edge if it is already open on its port, else start it with its own remembered profile
     (RUNTIME_ROOT\\profile-systems, never the system drive).  Missing System 1 / System 2 tabs are opened once."""
@@ -284,6 +295,7 @@ def open_systems_edge(cfg, rt, systems: str = "12") -> str:
 
 # ---------------------------------------------------------------------------------------------- the run
 
+# Start a collector as a separate program so the two collectors can work at the same time.
 def start_part(part: str, paths: P.Paths, rt):
     """A background program: no console window, no Ctrl+C from this console (stopped through the stop signal)."""
     log = open(paths.sub("logs") / f"{part}.log", "ab")
@@ -293,6 +305,7 @@ def start_part(part: str, paths: P.Paths, rt):
                             creationflags=flags)
 
 
+# Keep the on-screen browser pointer in step with the work while the collectors are running.
 def sweep_pointer(cfg, procs: dict, control: P.Control) -> str:
     """End of the run: remove Part 1's purple pointer from every tab of the systems Edge - one clean-up script per tab
     over its own loopback DevTools socket (no click, no reload, no tab closed or brought to the front).  Part 1 removes
@@ -326,6 +339,7 @@ def sweep_pointer(cfg, procs: dict, control: P.Control) -> str:
     return line
 
 
+# Open the Mission Control send step for bundles that were prepared earlier.
 def run_mission_send() -> int:
     """Menu 5 with Mission Control: its 'send' in THIS console (the run choice and the token questions), in this same
     Python (user, 2026-12-01: a second Python start from S: added seconds before the first line)."""
@@ -334,6 +348,7 @@ def run_mission_send() -> int:
     return MC.main(["send"])
 
 
+# Ask at the start of a full run whether to send the bundles as soon as they are ready.
 def ask_send_too(cfg, plan: dict, ask=ask_line, ask_secret=None, early=None):
     """Menu 1 with Mission Control (user, 2026-12-01): send the bundles at the end of this same run?  If yes, BOTH tokens
     are asked now, before any retrieval, and the refresh is tested at once (which route renews the token).
@@ -355,6 +370,7 @@ def ask_send_too(cfg, plan: dict, ask=ask_line, ask_secret=None, early=None):
     return tok
 
 
+# Send the bundles that this full run has prepared when the user chose to send at the end.
 def run_mission_send_all(paths: P.Paths, tok: dict) -> int:
     """The end of menu 1 'send too': every bundle of this run, no questions.  The tokens go to that process only
     (its environment, never a file); with the AUTOMATIC route it renews them itself."""
@@ -366,6 +382,7 @@ def run_mission_send_all(paths: P.Paths, tok: dict) -> int:
                             "--all"], env=env)
 
 
+# Start or wait for the Mission Control preparation step using this run's folder.
 def run_sender(paths: P.Paths, detail, script: Path, early: bool = False) -> int:
     """Mission Control's console in THIS window (the sign-in Enter, progress, the bundles).  Ctrl+C belongs to it.
     `early`: it converts big bundles' files while the downloads go on (A; it reads the token FILE itself)."""
@@ -379,6 +396,7 @@ def run_sender(paths: P.Paths, detail, script: Path, early: bool = False) -> int
             continue                                # System 3 handles it; this window just waits for it
 
 
+# Turn the selected mode into work. This is where the run moves from setup and case choices to collection and review.
 def run_mode(cfg, mode: str, args) -> int:
     ui_stop = sender.UiStop()
     ui_stop.check()
@@ -398,6 +416,7 @@ def run_mode(cfg, mode: str, args) -> int:
         early = MC.early_sign_in(cfg)
     sender.ensure_dependencies(cfg, ctx.rt, ctx.log)
     ui_stop.check()
+    # Read the chosen report, then narrow the case list according to the operator's choices.
     report = Path(sender.clean_path(args.report)) if args.report else ask_report(cfg)
     cases, excluded, warnings = P.read_report(report)
     if str(report) != cfg.last_csv_path:
@@ -432,6 +451,7 @@ def run_mode(cfg, mode: str, args) -> int:
     ui_run = os.environ.get(sender.UI_RUN_NAME) if ui_stop.path else None
     paths = (P.Paths(cfg.runtime_root, cfg.cases_root, Path(cfg.runtime_root) / "pipeline" / "runs" / ui_run)
              if ui_run else P.Paths.new_run(cfg.runtime_root, cfg.cases_root)).create()
+    # Write down what the selected cases need so the other parts can read the same plan.
     plan = H.build_plan(scope.cases, excluded, paths,
                         systems=systems, rerun=rerun, skip=skip,
                         extra={"bam": report.name, "scope": scope.label, "out_of_scope": len(cases) - len(scope.cases),
@@ -461,6 +481,7 @@ def run_mode(cfg, mode: str, args) -> int:
         plan["mc_send_after"] = True                # the Mission Control console says so on its banner
         P.write_json(paths.plan, plan)
     ui_stop.check()
+    # Start the required collection programs and keep track of them while cases are handed over.
     procs = {}
     if plan["parts"]["part1"] or plan["parts"]["part2"]:
         shown = " and ".join(names[f"system{s}"] for s in "12" if plan["parts"][f"part{s}"])
@@ -519,9 +540,11 @@ def run_mode(cfg, mode: str, args) -> int:
             run_mission_send_all(paths, tok)
         else:
             print("\nMission Control: nothing sent (the run did not finish) - send the bundles with menu 5.")
+    # Hand the final outcome to the reporting step.
     return finish(paths, plan, control, code, edge_offset, cfg=cfg, log=log)
 
 
+# Collect the final statuses, write the reports and tell the user where the results are.
 def finish(paths: P.Paths, plan: dict, control: P.Control, code: int, edge_offset=None, cfg=None, log=None) -> int:
     """The daily report: on screen (what needs you) and as a CSV beside the run; the already-done log in Excel; and the
     pipeline report (what System 1 and System 2 saw) in RUNTIME_ROOT\\logs, for review."""
@@ -555,6 +578,7 @@ def finish(paths: P.Paths, plan: dict, control: P.Control, code: int, edge_offse
     return code
 
 
+# Run the local setup checks and then check the Mission Control connection separately.
 def check(cfg) -> None:
     """The settings + Edge/driver checks, then Mission Control's."""
     subprocess.call([sys.executable, "-B", "-E", "-s", str(CORE_SCRIPT), "check"])
@@ -567,6 +591,7 @@ CLEAN_RUNTIME = ("pipeline", "mission-control", "mission-control-cache", "alread
 CLEAN_CASES_FILES = (DL.XLSX_NAME[:-len(".xlsx")], "Mission Control results ")    # .xlsx in CASES_ROOT starting so
 
 
+# Find the generated files and folders the cleanup screen may offer to remove.
 def clean_targets(cfg) -> list:
     """What 'Clean everything' deletes, as (label for the screen, path): only what exists."""
     rt, cases = Path(cfg.runtime_root), Path(cfg.cases_root)
@@ -608,6 +633,7 @@ def clean_summary(cfg, targets):
     return {"count": len(targets), "locations": locations, "caseFolders": len(targets) - len(locations)}
 
 
+# Show the cleanup list and wait for the word CLEAN before removing the listed items.
 def clean_everything(cfg, ask=ask_line) -> int:
     """Lists what will go, deletes it only when you type CLEAN (S: has no Recycle Bin), then says what is left."""
     sender.context(cfg)                             # validates the folders + arms the write guard (approved storage only)
@@ -645,7 +671,9 @@ def clean_everything(cfg, ask=ask_line) -> int:
     return 0
 
 
+# Start here when the launcher or app opens this file. Check setup, get the user's choice and hand it to the right part.
 def main(argv=None) -> int:
+    # Send messages out as they are printed so the app can show questions and progress promptly.
     for stream in (sys.stdout, sys.stderr):
         try:                                        # the UI (ui/server.py) reads each line the moment it is printed
             stream.reconfigure(errors="replace", **({"encoding": "utf-8", "line_buffering": True} if os.environ.get(UI_ENV) else {}))
@@ -664,6 +692,7 @@ def main(argv=None) -> int:
     ap.add_argument("--send-too", choices=("yes", "no"), help="full run: send the bundles at the end too (else asked)")
     args = ap.parse_args(argv)
     try:
+        # Set up the project on first use before showing choices that need saved settings.
         if not sender.config_path().exists():
             print("No configuration yet - starting setup first.\n")
             if sender.setup_command():
@@ -672,6 +701,7 @@ def main(argv=None) -> int:
             cfg = sender.load_config()
             with sender.storage_job(cfg):
                 return clean_everything(cfg, ask=(lambda _: args.confirm_clean) if args.confirm_clean else ask_line)
+        # Use the mode supplied by the app or ask the operator to choose one in the console.
         mode = args.mode
         while not mode:
             choice = menu(sender.load_config())
@@ -689,6 +719,7 @@ def main(argv=None) -> int:
                     clean_everything(cfg)
                 continue
             mode = choice
+        # Start the chosen work after claiming the shared work slot in the part responsible for it.
         cfg = sender.load_config()
         if mode == "s3":                            # the Mission Control command acquires the lock
             return run_mode(cfg, mode, args)

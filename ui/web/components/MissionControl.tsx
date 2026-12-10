@@ -8,6 +8,7 @@ import { Console } from "./LiveRun"
 import { bundleState, mcIndex, NowCard, ResultsFile, SendQueue, StatePill } from "./McProgress"
 import { TimelineExplorer, TimelineFocus } from "./DocumentsTimeline"
 
+// List bundles for the selected run and let the user choose and send them.
 export function MissionControl({ names, job, focus }: { names: any; job: any; focus: string | null }) {
   const runs = usePoll(() => get("mc/runs"), 6000)
   const [run, setRun] = useState<string | null>(focus)
@@ -158,6 +159,7 @@ export function MissionControl({ names, job, focus }: { names: any; job: any; fo
   )
 }
 
+// Show the current selection, partial selection or unavailable state for a bundle.
 function SelectBox({ on, some, disabled, onClick, label }: { on: boolean; some?: boolean; disabled?: boolean; onClick: () => void; label: string }) {
   return (
     <button onClick={onClick} disabled={disabled} aria-pressed={on} aria-label={label}
@@ -173,6 +175,7 @@ function SelectBox({ on, some, disabled, onClick, label }: { on: boolean; some?:
   )
 }
 
+// Show where the bundle has reached and open details when available.
 function Status({ b, onOpen }: { b: any; onOpen: () => void }) {
   if (b.state === "result" && b.result) {
     const counts = Object.entries(b.result.statuses || {}).map(([k, v]) => `${v} ${k}`).join(", ")
@@ -186,6 +189,7 @@ function Status({ b, onOpen }: { b: any; onOpen: () => void }) {
   return <StatePill s={bundleState(b)} since={b.sentAt} />
 }
 
+// Show the review findings and related details for one bundle.
 function ResultSheet({ run, b, onClose, inst, name }: { run: string | null; b: any; onClose: () => void; inst?: Record<string, any>; name?: string }) {
   const [r, setR] = useState<any>(null)
   useEffect(() => {

@@ -3,11 +3,12 @@ import { animate, AnimatePresence, motion, useIsPresent, useMotionValue, useSpri
 import { ReactNode, useEffect, useRef, useState } from "react"
 import { KIND, Kind, post, snappy, spring } from "@/lib/api"
 
+// Combine the appearance choices that apply to a piece of the screen.
 export function cx(...c: (string | number | false | null | undefined)[]) {
   return c.filter(Boolean).join(" ")
 }
 
-/** Mono label with a blinking caret that types itself in once (the template's eyebrow). */
+/** Mono label that types itself in once; its caret blinks twice and rests (no endless loop pulling the eye). */
 export function Eyebrow({ children, caret = false, className }: { children: ReactNode; caret?: boolean; className?: string }) {
   return (
     <div className={cx("eyebrow inline-flex items-center gap-1 text-deep", className)}>
@@ -22,8 +23,9 @@ export function Eyebrow({ children, caret = false, className }: { children: Reac
       {caret && (
         <motion.span
           className="ml-0.5 inline-block h-3 w-1.5 rounded-[2px] bg-deep"
-          animate={{ opacity: [1, 1, 0, 0] }}
-          transition={{ duration: 1.1, repeat: Infinity, times: [0, 0.5, 0.5, 1], delay: 0.7 }}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: [1, 1, 0, 0, 1, 1, 0, 0, 0.55] }}
+          transition={{ duration: 2.4, times: [0, 0.22, 0.22, 0.45, 0.45, 0.67, 0.67, 0.85, 1], delay: 0.6 }}
         />
       )}
     </div>
@@ -31,6 +33,7 @@ export function Eyebrow({ children, caret = false, className }: { children: Reac
 }
 
 /** Press feedback on pointer-down (scale), never waiting for the click. */
+// Keep the appearance and behaviour of ordinary buttons consistent.
 export function Button({
   children, onClick, kind = "primary", disabled, className, type = "button", size = "md",
 }: {
@@ -38,10 +41,10 @@ export function Button({
   className?: string; type?: "button" | "submit"; size?: "sm" | "md" | "lg"
 }) {
   const look = {
-    primary: "bg-ink text-white shadow-[0_1px_2px_rgb(17_26_74/.2),inset_0_1px_0_rgb(255_255_255/.12)] hover:bg-[#1a2560]",
-    ghost: "bg-white/60 text-ink shadow-[0_0_0_1px_rgb(17_26_74/.1)] hover:shadow-[0_1px_2px_rgb(0_0_0/.05),0_0_0_1px_rgb(17_26_74/.18)] backdrop-blur",
+    primary: "bg-ink bg-[linear-gradient(180deg,rgb(255_255_255/.09),transparent_55%)] text-white shadow-[0_1px_2px_rgb(17_26_74/.2),inset_0_1px_0_rgb(255_255_255/.14)] hover:bg-[#1a2560] hover:shadow-[0_8px_22px_-10px_rgb(17_26_74/.55),inset_0_1px_0_rgb(255_255_255/.16)]",
+    ghost: "bg-white/70 text-ink shadow-[0_0_0_1px_rgb(17_26_74/.1)] hover:bg-white hover:shadow-[0_4px_14px_-8px_rgb(17_26_74/.25),0_0_0_1px_rgb(17_26_74/.16)] backdrop-blur",
     soft: "bg-deep/8 text-deep hover:bg-deep/12",
-    danger: "bg-fail/10 text-fail hover:bg-fail/15",
+    danger: "bg-fail text-white shadow-[0_1px_2px_rgb(207_61_61/.3),inset_0_1px_0_rgb(255_255_255/.16)] hover:bg-[#b93333] hover:shadow-[0_8px_22px_-10px_rgb(207_61_61/.6)]",
   }[kind]
   const sizes = { sm: "h-8 px-3 text-[13px] rounded-[10px]", md: "h-10 px-4 text-[14px] rounded-xl", lg: "h-12 px-6 text-[15px] rounded-2xl" }[size]
   return (
@@ -61,6 +64,7 @@ export function Button({
   )
 }
 
+// Show a short label using the style appropriate to its meaning.
 export function Chip({ children, tone = "plain", className }: { children: ReactNode; tone?: "plain" | "blue" | Kind | "muted"; className?: string }) {
   const look =
     tone === "blue" ? "bg-sky/12 text-deep" :
@@ -88,6 +92,7 @@ export function Verdict({ kind, children }: { kind: Kind; children?: ReactNode }
   )
 }
 
+// Show that the app is still waiting for information.
 export function Spinner({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" className={cx("h-4 w-4 animate-spin motion-reduce:animate-none", className)} fill="none">
@@ -106,6 +111,7 @@ export function Count({ value, className }: { value: number; className?: string 
 }
 
 /** Press and hold for `ms` to confirm; letting go early springs the fill back (interruptible). */
+// Require a deliberate press before carrying out a sensitive action.
 export function HoldButton({ label, onConfirm, ms = 1100, disabled }: { label: string; onConfirm: () => void; ms?: number; disabled?: boolean }) {
   const p = useMotionValue(0)
   const ctrl = useRef<ReturnType<typeof animate> | null>(null)
@@ -148,6 +154,7 @@ export function HoldButton({ label, onConfirm, ms = 1100, disabled }: { label: s
   )
 }
 
+// Ask the running job to stop and show when that request is waiting.
 export function StopJob({ job }: { job: { id: string; stopRequested?: boolean } }) {
   const [attempt, setAttempt] = useState(0)
   const [error, setError] = useState("")
@@ -167,6 +174,7 @@ export function StopJob({ job }: { job: { id: string; stopRequested?: boolean } 
 }
 
 /** Bottom sheet: rises from the bottom, drag it down (or flick) to dismiss; grab it mid-flight any time. */
+// Open a details panel on top of the current screen.
 export function Sheet({ open, onClose, children, title }: { open: boolean; onClose: () => void; children: ReactNode; title?: ReactNode }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose()
@@ -215,6 +223,7 @@ function Scrim({ onClick }: { onClick: () => void }) {
   )
 }
 
+// Explain what the user is seeing when a screen has no items to show.
 export function Empty({ icon, title, text, action }: { icon: ReactNode; title: string; text: string; action?: ReactNode }) {
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={spring}
@@ -227,20 +236,45 @@ export function Empty({ icon, title, text, action }: { icon: ReactNode; title: s
   )
 }
 
+/** Each screen's large title: eyebrow, title and sub arrive one after the other, rising out of a slight blur. */
+const rise = (delay: number) => ({
+  initial: { opacity: 0, y: 10, filter: "blur(6px)" },
+  animate: { opacity: 1, y: 0, filter: "blur(0px)", transitionEnd: { filter: "none" } },
+  transition: { ...spring, delay },
+})
 export function PageHead({ eyebrow, title, sub, right }: { eyebrow: string; title: ReactNode; sub?: ReactNode; right?: ReactNode }) {
   return (
-    <div className="mb-8 flex items-end justify-between gap-6">
+    <div className="mb-9 flex items-end justify-between gap-6">
       <div className="min-w-0">
         <Eyebrow caret>{eyebrow}</Eyebrow>
-        <h1 className="display mt-3 text-[38px] font-normal">{title}</h1>
-        {sub && <p className="mt-2 max-w-2xl text-[16px] leading-relaxed text-ink-2">{sub}</p>}
+        <motion.h1 {...rise(0.05)} className="display mt-3 text-[40px] font-medium">{title}</motion.h1>
+        {sub && <motion.p {...rise(0.12)} className="mt-2.5 max-w-2xl text-[16px] leading-relaxed text-ink-2">{sub}</motion.p>}
       </div>
-      {right && <div className="flex shrink-0 items-center gap-2">{right}</div>}
+      {right && <motion.div {...rise(0.16)} className="flex shrink-0 items-center gap-2">{right}</motion.div>}
     </div>
   )
 }
 
+/** A box whose height follows its content on a spring, so a step or panel swap never jumps. */
+export function AutoHeight({ children, className }: { children: ReactNode; className?: string }) {
+  const inner = useRef<HTMLDivElement>(null)
+  const [h, setH] = useState<number | "auto">("auto")
+  useEffect(() => {
+    const el = inner.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setH(el.offsetHeight))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  return (
+    <motion.div initial={false} animate={{ height: h }} transition={spring} className={className}>
+      <div ref={inner} className="relative">{children}</div>
+    </motion.div>
+  )
+}
+
 /** Run chooser: chips that slide a highlight to the chosen one. */
+// Give screens a shared control for choosing an earlier run.
 export function RunPicker({ runs, value, onChange, id }: { runs: { name: string; label: string; hint?: string }[]; value?: string | null; onChange: (n: string) => void; id: string }) {
   if (!runs.length) return null
   return (

@@ -57,6 +57,7 @@ def prepared_name(document_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]", "_", document_id) + ".json"
 
 
+# Read the Audit Trail text so the review can use it alongside other case information.
 def audit_text(pdf: Path) -> str:
     """The Audit Trail PDF's text, page by page in order ('' when there is no text layer, pypdf is missing or the
     file cannot be read)."""
@@ -79,6 +80,7 @@ def snapshot_taken(profile: dict, path: Path) -> tuple:
 
 # ---------------------------------------------------------------------------------------------- grouping
 
+# Group the eligible cases by customer and Sub Worktype.
 def group(doc_map: dict, in_scope=None) -> tuple:
     """-> (bundles {(client, sub_worktype): [iid ...]} in report order, skipped {iid: reason}).  `skipped` = not for
     Mission Control at all (other Sub Worktype, Workstep not END); a bundle with an instruction that is not ready is
@@ -99,6 +101,7 @@ def group(doc_map: dict, in_scope=None) -> tuple:
     return bundles, skipped
 
 
+# Explain why a group cannot be prepared for review yet.
 def hold_reason(doc_map: dict, iids: list) -> str:
     """'' when every instruction can be packed, else why the whole bundle is held."""
     inst = doc_map["instructions"]
@@ -119,6 +122,7 @@ def group_id(run: str, client: str, sub: str) -> str:
 
 # ---------------------------------------------------------------------------------------------- one bundle
 
+# Find the prepared documents belonging to the instruction and record missing ones.
 def _document_entries(inst: dict, folder: Path, prepared: Path, issues: list) -> tuple:
     """-> (instruction's documents metadata, top-level document entries) for one instruction."""
     meta, entries = [], []
@@ -145,6 +149,7 @@ def _document_entries(inst: dict, folder: Path, prepared: Path, issues: list) ->
     return meta, entries
 
 
+# Pull the cases, files and maps for one group into a review bundle.
 def build(run: str, key: tuple, iids: list, doc_map: dict, rel_map: dict, cases_root: Path, prepared: Path) -> tuple:
     """-> (bundle, notes for the console/log: unlisted files, approximate snapshot times; IDs and counts only)."""
     client, sub = key
@@ -211,6 +216,7 @@ def run_documents(entries: list) -> list:
     return out
 
 
+# Keep the document map entries that relate to the cases in this bundle.
 def document_map_slice(doc_map: dict, iids: list, issues: list) -> dict:
     inst_all = doc_map["instructions"]
     client = inst_all[iids[0]].get("client_number", "")
@@ -250,6 +256,7 @@ def group_map_slice(doc_map: dict, rel_map: dict, iids: list) -> dict:
 
 # ---------------------------------------------------------------------------------------------- checks
 
+# Check that the bundle has the information and files required before it can be sent.
 def problems(bundle: dict) -> list:
     """Why a bundle must not be sent ([] = fine).  IDs only, never a name or content."""
     out = [f"field '{k}' is missing" for k in REQUIRED if k not in bundle]
@@ -278,6 +285,7 @@ def problems(bundle: dict) -> list:
     return out
 
 
+# Package the bundle in the form expected by Mission Control.
 def body(bundle: dict) -> bytes:
     """The request body: {"triggerInput": "<the bundle as ONE JSON string>"}."""
     return json.dumps({"triggerInput": json.dumps(bundle, ensure_ascii=False, separators=(",", ":"))},

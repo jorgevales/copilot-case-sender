@@ -1,3 +1,4 @@
+<!-- This guide explains where the account details come from and what the collector saves for each account. -->
 # Part 2 — System 2 snapshots
 
 `system2_snapshots.py` builds one JSON snapshot per account, in bulk, with parallel signed-in requests. Each snapshot

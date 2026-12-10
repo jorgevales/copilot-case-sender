@@ -1,9 +1,7 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 title Daily review
-rem Double-click = the MENU: full run, System 1 only, System 2 only, System 1 + 2, Mission Control (send the
-rem bundles), setup, check.  Every run asks for the BAM Report (.xlsx) and which cases.
-rem   Run.cmd run         the same menu (add --mode ... --report ... --scope ... to skip the questions)
+rem Double-click to choose a review mode from the menu, or use Run.cmd ui to choose it in the app.
 rem   Run.cmd setup       paste/edit your paths, URLs, system names and options (saved in sender_config.json)
 rem   Run.cmd check       validate everything without sending (settings, storage, Edge driver, Mission Control)
 rem   Run.cmd test-bundle "<bundle file>"   Mission Control test: convert, send and read ONE ready bundle
@@ -12,11 +10,25 @@ rem   Run.cmd ui          the CCLA AI window in Edge (ui\server.py on this compu
 rem Keep this folder together on S:.  The only thing asked here is where python.exe is (saved once in local_python.cmd,
 rem never committed).
 
+rem Choose the file to open. Double-clicking opens the review menu, and the named commands can open other tools.
+set "MENU_TARGET=%~dp0orchestrator\run_pipeline.py"
+set "TARGET=%MENU_TARGET%"
+if /i "%~1"=="setup" set "TARGET=%~dp0shared\core.py"
+if /i "%~1"=="check" set "TARGET=%~dp0shared\core.py"
+if /i "%~1"=="test-bundle" set "TARGET=%~dp03_mission_control\mission_control.py"
+if /i "%~1"=="ui" set "TARGET=%~dp0ui\server.py"
+
+rem Let the supported choices continue to the Python lookup and explain how to start if the choice is unknown.
+if not "%TARGET%"=="%MENU_TARGET%" goto findpython
+if "%1"=="" goto findpython
+if /i "%~1"=="clean" goto findpython
+echo Choose a review mode from the menu ^(Run.cmd^) or the app ^(Run.cmd ui^).
+exit /b 2
+
+rem Look beside this launcher for the saved Python location or ask the user for the full path.
+:findpython
 set "SENDER_PY="
 if exist "%~dp0local_python.cmd" call "%~dp0local_python.cmd"
-rem Quick fallbacks if nothing is saved yet: a python folder beside this one, or one level up.
-if not defined SENDER_PY if exist "%~dp0python\python.exe" set "SENDER_PY=%~dp0python\python.exe"
-if not defined SENDER_PY if exist "%~dp0..\python\python.exe" set "SENDER_PY=%~dp0..\python\python.exe"
 
 :askpython
 if defined SENDER_PY if exist "%SENDER_PY%" goto havepython
@@ -30,15 +42,11 @@ set "SENDER_PY=%SENDER_PY:"=%"
 if not exist "%SENDER_PY%" (echo That file was not found. & set "SENDER_PY=" & goto askpython)
 >"%~dp0local_python.cmd" echo set "SENDER_PY=%SENDER_PY%"
 
+rem Start the chosen file and keep the console open at the end so the user can read the outcome.
 :havepython
 rem Shown at once: loading Python and the script from S: takes a few seconds before the script can print anything.
 echo Starting...
 rem -B no bytecode files, -E ignore PYTHON* variables, -s no user site packages (embedded Python rules).
-set "TARGET=%~dp0orchestrator\run_pipeline.py"
-if /i "%~1"=="setup" set "TARGET=%~dp0shared\core.py"
-if /i "%~1"=="check" set "TARGET=%~dp0shared\core.py"
-if /i "%~1"=="test-bundle" set "TARGET=%~dp03_mission_control\mission_control.py"
-if /i "%~1"=="ui" set "TARGET=%~dp0ui\server.py"
 "%SENDER_PY%" -B -E -s "%TARGET%" %*
 set "SENDER_EXIT=%ERRORLEVEL%"
 echo.

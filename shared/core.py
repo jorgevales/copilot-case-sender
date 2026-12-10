@@ -43,6 +43,7 @@ from contextlib import contextmanager
 from urllib.parse import urlparse
 
 # --------------------------------------------------------------------------------------------
+# These tools are shared by the collectors, coordinator and Mission Control. They handle routine work such as saving a file and stopping safely.
 # 1. BASICS
 # --------------------------------------------------------------------------------------------
 
@@ -71,6 +72,7 @@ UI_RUN_NAME = "DAILY_REVIEW_RUN_NAME"
 UI_STOP_REASON = "stopped from the CCLA AI window"
 
 
+# Let a stop request from the app reach the program doing the work.
 class UiStop:
     """The UI job's stop signal. Console commands have no signal file."""
 
@@ -140,6 +142,7 @@ def io_retry(action, what: str, tries: int = 5):
             time.sleep(0.15 * (2 ** i))
 
 
+# Finish writing the new copy before replacing the old one so readers can see a complete file.
 def write_atomic(path: Path, data, tries: int = 5) -> None:
     """Replace `path` via a temp file *beside it* (same share, never the system Temp), flushed to disk."""
     raw = data.encode("utf-8") if isinstance(data, str) else data
@@ -161,6 +164,7 @@ def write_atomic(path: Path, data, tries: int = 5) -> None:
     io_retry(action, "file replace", tries)
 
 
+# Notice a stop request and act on it at a point where the current work can be left safely.
 class Stopper:
     """Cooperative Ctrl+C: first press = stop at the next safe point, second press = hard abort."""
 
@@ -196,6 +200,7 @@ class Stopper:
 
 
 # --------------------------------------------------------------------------------------------
+# Check where the project may read or write its files and recognise the network drive and its share address as the same storage.
 # 2. PATH POLICY  (S: and its UNC backing share are ONE approved storage)
 # --------------------------------------------------------------------------------------------
 
@@ -294,6 +299,7 @@ def is_reparse(path) -> bool:
         return False
 
 
+# Claim the shared work slot so two jobs do not change the same run files at once.
 @contextmanager
 def storage_job(cfg):
     """Only one pipeline, send or cleanup may write to this runtime at a time."""
@@ -341,6 +347,7 @@ def probe_dir(directory: Path) -> str:
 
 
 # --------------------------------------------------------------------------------------------
+# Keep the default answers and the machinery for reading, changing and saving Setup settings.
 # 3. CONFIG
 # --------------------------------------------------------------------------------------------
 
@@ -400,6 +407,7 @@ if str(PROJECT) not in sys.path:                # embedded Python does not add t
 from shared.pipeline import DETAIL_SECTIONS      # noqa: E402  Part 2's nine account-detail pages (asked in setup)
 
 
+# Use the selected settings file or look for sender_config.json beside Run.cmd.
 def config_path() -> Path:
     return Path(os.environ.get("SENDER_CONFIG") or PROJECT / "sender_config.json")
 
@@ -451,6 +459,7 @@ def ask_choice(prompt: str, choices: tuple, default: str) -> str:
         print(f"  Please type one of: {', '.join(choices)}.")
 
 
+# Collect the Mission Control review addresses, sign-in choices and work types in scope.
 def ask_mission_control(cur: dict) -> None:
     """STEP 4 = Mission Control: its 3 flows' addresses, the backup route, and how to sign in."""
     print("\nSTEP 4 of 5 - MISSION CONTROL (where the cases are reviewed)\n"
@@ -575,6 +584,7 @@ def trigger_problem(url: str) -> str:
     return ""
 
 
+# Explain which Mission Control settings need attention before sending a bundle.
 def mission_control_problems(cfg) -> list:
     """Problems of the Mission Control settings (labels only: never the address or the key in the text)."""
     out, teams = [], set()
@@ -657,6 +667,7 @@ def ask_text(prompt: str, default: str = "", optional: bool = False) -> str:
     return answer or default
 
 
+# Walk the user through the five Setup steps and save the answers together after checking them.
 def setup_command() -> int:
     """Paste-your-paths setup.  Re-running keeps current values (Enter) so settings can be edited
     without touching source code.  Quotes around pasted paths are removed automatically."""
@@ -755,6 +766,7 @@ def setup_command() -> int:
     return 0
 
 
+# Check the answers for missing or unusable settings before a run depends on them.
 def validate_config(cfg):
     """Return (policy, problems).  Problems use labels only - never the pasted paths."""
     bad = [f"{k} is missing" for k in REQUIRED if not getattr(cfg, k, "")]
@@ -797,6 +809,7 @@ def validate_config(cfg):
 
 
 # --------------------------------------------------------------------------------------------
+# Set up working folders and keep personal information out of messages that may be shared.
 # 4. STORAGE, REDACTION, LOGGING
 # --------------------------------------------------------------------------------------------
 
@@ -815,6 +828,7 @@ class Runtime:
 WRITE_GUARD = {"roots": None}  # set to the approved parts to arm; None = inactive
 
 
+# Check file changes against the approved storage rules while the program is running.
 def _write_guard_hook(event, args):
     """Audit hook: any Python-level write outside approved storage raises instead of happening."""
     roots = WRITE_GUARD["roots"]
@@ -888,6 +902,7 @@ def bootstrap_storage(cfg, policy: PathPolicy) -> Runtime:
     return rt
 
 
+# Replace configured sensitive details in the text written to shareable logs.
 class Redactor:
     """Replace configured paths, case names/IDs and anything path/ID/URL-shaped with safe labels."""
 
@@ -954,6 +969,7 @@ PHASE_LABELS = {"system1": "System 1", "system2": "System 2", "handover": "hand-
                 "mc-waiting": "waiting", "safe-stop": "stopping", "dependencies": "setup"}   # what the console shows
 
 
+# Keep a running record of events and provide the messages shown during the review.
 class Log:
     """Console progress + structured redacted event log (shareable).  Real values live only in state/.
     The console may additionally show the real instruction ID (console_show_ids); the log file never does."""
@@ -1068,6 +1084,7 @@ def register_redactions(red: Redactor, cfg, policy: PathPolicy | None) -> None:
 
 
 # --------------------------------------------------------------------------------------------
+# Give case records and log entries a consistent way to refer to a handed-over folder.
 # 6. CASES: the case of a handed-over folder (alias for the logs)
 # --------------------------------------------------------------------------------------------
 
@@ -1090,6 +1107,7 @@ def local_salt(rt: Runtime) -> str:
 
 
 # --------------------------------------------------------------------------------------------
+# Prepare the extra software the review needs before the case work starts.
 # 7. DEPENDENCIES  (first launch only; never during the case loop)
 # --------------------------------------------------------------------------------------------
 
@@ -1214,6 +1232,7 @@ def clean_legacy_driver_copy() -> None:
         pass
 
 
+# Prepare a usable copy of the browser support files while respecting the allowed storage locations.
 class DriverCache:
     """Local copy of the Playwright driver, checked against the original on S: every run before it is used."""
 
@@ -1388,6 +1407,7 @@ def driver_command() -> tuple:
     return n2, c2, how
 
 
+# Start the browser support program and record enough timing information to diagnose a slow start.
 async def start_driver(api, log, node_configured: bool, refresh: bool = True):
     """Start the Playwright driver: the verified local copy first (bounded by LOCAL_DRIVER_SECONDS), else node.exe on
     the network drive through its drive letter (driver_command).  Returns (playwright, where, seconds).  A local copy
@@ -1415,6 +1435,7 @@ async def start_driver(api, log, node_configured: bool, refresh: bool = True):
 
 
 # --------------------------------------------------------------------------------------------
+# Talk to the browser already opened for the collection systems.
 # 8. BROWSER: loopback DevTools helpers for the systems Edge
 # --------------------------------------------------------------------------------------------
 
@@ -1515,7 +1536,8 @@ def endpoint_valid(payload, port: int) -> str:
 
 
 # --------------------------------------------------------------------------------------------
-# 9. PIPELINE FEED (Run.cmd run): cases arrive while Part 1 is still downloading the next ones
+# Let later stages notice cases as they are handed over and respond to new instructions or a stop request.
+# 9. PIPELINE FEED: cases arrive while Part 1 is still downloading the next ones
 # --------------------------------------------------------------------------------------------
 
 CHECK_SECONDS = 60          # how long the sign-in check waits for Part 1 / Part 2 to answer
@@ -1612,6 +1634,7 @@ class PipelineFeed:
 
 
 # --------------------------------------------------------------------------------------------
+# Put the shared pieces together for Setup and Check, and show the user a useful outcome.
 # 10. COMMANDS
 # --------------------------------------------------------------------------------------------
 
@@ -1660,6 +1683,7 @@ def timed_run(args) -> tuple:
         return "over 300s", ""
 
 
+# Check that settings, folders and browser tools are ready for a run.
 def check_command(args) -> int:
     cfg = load_config()
     ok = True
@@ -1777,6 +1801,7 @@ class StdinLines:
         return await self.q.get()
 
 
+# Choose the shared command requested by the launcher and report problems in the console.
 def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:

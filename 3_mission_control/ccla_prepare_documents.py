@@ -59,6 +59,7 @@ PAGES_PER_PART = 10                       # longer PDFs are split: scanned pages
 logging.getLogger("pypdf").setLevel(logging.ERROR)   # a damaged PDF is flagged in fileIssue, not as console noise
 
 
+# Describe one review document and attach its contents to that record.
 def _entry(document_id, instruction_id, file_name, file_type, uploaded_at, origin, data, note="", issue=""):
     e = {"documentId": document_id, "instructionId": instruction_id, "fileName": file_name,
          "fileType": file_type, "uploadedAt": uploaded_at, "mapOriginLabel": origin,
@@ -74,6 +75,7 @@ def _own_type(file_name):
     return mimetypes.guess_type(file_name)[0] or "application/octet-stream"
 
 
+# Check whether a PDF can be read before trying to prepare it for review.
 def pdf_problem(data):
     """'' when the PDF looks readable, else why not (no header, or it needs a password to open)."""
     if b"%PDF" not in data[:1024]:
@@ -98,6 +100,7 @@ def office_problem(data):
     return "" if zipfile.is_zipfile(io.BytesIO(data)) else "damaged Office file (not a valid .docx/.xlsx)"
 
 
+# Put images into a PDF when that is the usable review format.
 def images_to_pdf(data):
     """Wrap an image (every frame of a multi-page TIFF/GIF) in a PDF, one page per frame, no page bigger than A4:
     a side over MAX_SIDE px is scaled down (proportions kept, LANCZOS), each page RGB or L stored as JPEG quality 85,
@@ -132,6 +135,7 @@ def oversized_pages(pdf):
                for p in PdfReader(io.BytesIO(pdf)).pages)
 
 
+# Break a long PDF into smaller parts when the review needs them.
 def split_long_pdf(e):
     """A PDF entry over PAGES_PER_PART pages -> one entry per part of up to that many pages, same documentId,
     instructionId, uploadedAt and mapOriginLabel, fileName '<name> (pages 11-20 of 34)' (the workflow's page markers
@@ -158,6 +162,7 @@ def split_long_pdf(e):
         return [e]
 
 
+# Use the installed office conversion tool when the file needs a different format.
 def libreoffice_convert(data, ext, target):
     exe = shutil.which("soffice") or shutil.which("libreoffice")
     if not exe:
@@ -173,6 +178,7 @@ def libreoffice_convert(data, ext, target):
         return open(out, "rb").read() if os.path.exists(out) else None
 
 
+# Keep the message and its attachments as separate items for review.
 def _email_entries(msg_text, attachments, base):
     """msg_text: str; attachments: list of (name, bytes)."""
     doc_id, ins, name, up, origin = base
@@ -183,6 +189,7 @@ def _email_entries(msg_text, attachments, base):
     return out
 
 
+# Choose how to handle the contents of a file based on its type and condition.
 def prepare_bytes(data, file_name, document_id, instruction_id, uploaded_at, map_origin_label):
     ext = os.path.splitext(file_name)[1].lower()
     base = (document_id, instruction_id, file_name, uploaded_at, map_origin_label)
@@ -247,6 +254,7 @@ def prepare_bytes(data, file_name, document_id, instruction_id, uploaded_at, map
                                              "will mark it CONVERSION FAILED")
 
 
+# Read an individual file from the case folder and prepare it for the bundle.
 def prepare_file(path, document_id, instruction_id, uploaded_at, map_origin_label):
     """Returns a LIST of entries (an e-mail can produce several, a long PDF one per part).  A file that cannot be read
     gives one entry with no content and a fileIssue (the bundle still goes)."""
@@ -259,6 +267,7 @@ def prepare_file(path, document_id, instruction_id, uploaded_at, map_origin_labe
     return [part for e in entries for part in split_long_pdf(e)]
 
 
+# Prepare several documents together and collect their results.
 def prepare_many(jobs, workers=WORKERS):
     """Bulk: jobs = [(path, document_id, instruction_id, uploaded_at, map_origin_label), ...] -> one list of entries
     per job, in the same order.  Parallel workers; one broken file never stops the others."""

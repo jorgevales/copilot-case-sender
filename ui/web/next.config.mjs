@@ -1,4 +1,5 @@
 // Built once on a laptop into plain files (ui/static); the VDI only serves them with ui/server.py (no Node there).
+// Build a finished copy the VDI can serve and connect development previews to the local program.
 export default {
   output: "export",
   images: { unoptimized: true },

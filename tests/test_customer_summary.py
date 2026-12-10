@@ -58,6 +58,7 @@ def match(iid, client, account="AB1"):
 
 # ---------------------------------------------------------------------------------------------- the Additional Info panel
 
+# Use sample customer pages to check how the charity registration number is found and recorded.
 def test_a_populated_charity_number_is_extracted_as_text(p2):
     assert parse(p2, panel(row())) == {"captureStatus": "Captured", "value": "000123", "completeness": {
         "outcome": "Extracted successfully", "panelFound": True, "fieldFound": True}}
@@ -141,6 +142,7 @@ def test_two_different_values_are_never_guessed_between(p2):
 
 # ---------------------------------------------------------------------------------------------- retrieval
 
+# Check that the summary is requested for the right customer and handled safely if sign-in fails.
 def test_the_page_is_requested_for_the_client_number_and_read(c2, monkeypatch):
     calls = collections.Counter()
     serve(c2, monkeypatch, {"C%2F1": panel(row())}, calls)
@@ -218,6 +220,7 @@ def results(p2, **pages):
     return {c: parse(p2, b) for c, b in pages.items()}
 
 
+# Check that customer values stay with the correct report rows and survive saving and reading back.
 def test_every_row_of_a_customer_gets_its_own_value_right_after_the_client_number(p2):
     s = summary()
     rows = [match("i1", "C1"), match("i2", "C2"), match("i3", "C1"), match("i4", ""), match("i5", "C3")]
@@ -375,6 +378,7 @@ def run_part2(p2, base, monkeypatch, cases, customers):
     return code, snap, calls, diag, events, paths
 
 
+# Check how customer details are merged and reported during a full System 2 run.
 def test_a_run_merges_each_customer_once_and_keeps_only_counts_in_the_diagnostics(p2, base, monkeypatch):
     cases = [match("i1", "C1", "AB1"), match("i2", "C1", "AB1"), match("i3", "C1", "AB2"), match("i4", "C2", "AB2")]
     code, snap, calls, diag, events, _ = run_part2(p2, base, monkeypatch, cases,

@@ -55,6 +55,7 @@ VIEW = ('<span class="awIcon xIconx"><svg class="awIcon_svg" focusable="false">'
 HEADERS = ["Type", "Document Name", "Metadata", "Document ID", "Date Created", "View"]
 
 
+# Prepare the sample folders and records used to check how the document map is built.
 class Tree(html.parser.HTMLParser):
     """HTML -> nested {tag, attrs, children} (text as strings); entities like &amp; decoded as a browser does."""
     def __init__(self):
@@ -119,6 +120,7 @@ def run_page_script(base, page_html):
     return answers[0]
 
 
+# Check that the collector identifies the right table on a sample System 1 page.
 def test_the_page_script_reads_only_the_table_with_a_document_id_column(base):
     decoy = info_table(["Name", "Value"], [["Owner", "Someone"]])
     docs = info_table(HEADERS, [
@@ -136,6 +138,7 @@ def test_the_page_script_reads_only_the_table_with_a_document_id_column(base):
     assert raw["rows"][0]["cells"][5] == "" and [r["index"] for r in raw["rows"]] == [0, 1]
 
 
+# Check that harmless changes to the layout or order of columns do not hide the documents.
 def test_the_page_script_finds_the_table_without_its_wrapper_in_any_column_order(base):
     headers = ["Document ID", "Date Created", "Type", "Document Name", "Notes", "Metadata", "View"]
     page = "<body>" + info_table(headers, [

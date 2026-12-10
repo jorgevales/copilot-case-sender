@@ -33,6 +33,7 @@ def child(code):
                   "test")
 
 
+# Check that a question from the running program reaches the app and receives the user's answer.
 def test_a_prompt_becomes_a_question_and_the_answer_goes_to_stdin():
     job = child("import sys; print('BAM Report: x.xlsx'); a = input('Your choice: '); print('got', a)")
     q = wait_for(job.question)
@@ -56,6 +57,7 @@ def test_the_sign_in_banner_is_a_question_and_ordinary_output_is_not():
     job.proc.kill()
 
 
+# Check that report uploads are limited to the expected file type and leave existing reports in place.
 def test_an_upload_must_be_an_xlsx_and_never_replaces_a_report(base, monkeypatch):
     folder = base / "BAM Reports"
     monkeypatch.setattr(UI, "cfg", lambda: types.SimpleNamespace(bam_reports_dir=str(folder)))

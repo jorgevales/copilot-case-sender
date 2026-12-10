@@ -78,6 +78,7 @@ BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 POLL = 0.025
 
 
+# Carry the reason a case needs to wait instead of being recorded as complete.
 class CaseHeld(Exception):
     """This case must not be sent (e.g. System 1 shows another account than the CSV): no retry, reported as held."""
 
@@ -88,6 +89,7 @@ class CaseHeld(Exception):
 PROGRAM_ERRORS = (TypeError, AttributeError, NameError, KeyError, IndexError, ImportError)
 
 
+# Load the System 1 page settings and labels that came from Setup.
 def configure(cfg):
     global ENTRY, ORIGIN, APP_BASE, VIEWER_MARKER, BRAND_TEXT, BRAND_HTML, WORK_ROOT
     ENTRY = cfg.system1_url
@@ -99,6 +101,7 @@ def configure(cfg):
     WORK_ROOT = Path(cfg.cases_root) / P.WORK_DIR
 
 
+# Save a view of what the collector saw when it needs evidence about a problem.
 async def capture_page(page, label):
     """For the reviewing Copilot, when something fails: a screenshot, the visible text and the page file of `page`
     into CAPTURES (web addresses cut before '?').  Returns the file names; never raises."""
@@ -168,6 +171,7 @@ def unique(folder, name):
     return path
 
 
+# Join the Edge session that the coordinator opened for collection.
 async def connect_systems_edge(playwright, sender, port):
     """Join the systems Edge (System 1 + 2) that the coordinator opened on `port`.  Never launches one: a second Edge
     on the same profile is impossible, and on another profile you would not be signed in."""
@@ -212,6 +216,7 @@ async def live(context, preferred=None):
     await page.goto(ENTRY,wait_until='commit',timeout=30000)
     return page
 
+# Find or reopen My Inbox so the worker can start searching cases.
 async def open_or_recover_inbox(context, page=None):
     # Reuse a healthy My Inbox tab first. Only navigate when no usable inbox exists.
     for candidate in reversed([p for p in context.pages if on_system1(p)]):
@@ -302,6 +307,7 @@ async def return_to_my_inbox(context, page, events):
         await asyncio.sleep(.05)
     raise TimeoutError(f'My Inbox did not return within 200 seconds after clicking the example organisation logo. Last URL: {last_url}')
 
+# Check which part of System 1 is on screen before trying to use it.
 async def detect_open_section(page):
     # Check Notes first because its content can coexist with all four sidebar labels.
     if await notes_content_is_open(page):return 'Notes'
@@ -390,6 +396,7 @@ async def settle_search(context,page,events,started):
         await asyncio.sleep(.25)
 
 
+# Look up the instruction and open its result from My Inbox.
 async def search_open(context,page,instruction_id,events,check_sub=None):
     """
     Submit the new instruction ID, wait a fixed 1.5 seconds for My Inbox to
@@ -458,6 +465,7 @@ async def search_open(context,page,instruction_id,events,check_sub=None):
         await asyncio.sleep(.10)
     raise TimeoutError('Clicked instruction did not render a recognisable section within 60 seconds: '+last)
 
+# Read the details that identify the case and account on screen.
 async def identity(page):
     """Read exact Overview values from the labelled field rows."""
     return await page.evaluate(r"""() => {
@@ -490,6 +498,7 @@ async def identity(page):
       };
     }""")
 
+# Confirm the overview belongs to the selected instruction before gathering its files.
 async def verified_overview_identity(context,page,instruction_id,events,timeout=45):
     """Open Overview and verify its exact LabeledFieldTemplate values."""
     page=await section(context,page,'Overview',events)
@@ -524,6 +533,7 @@ async def notes_content_is_open(page):
       return notes&&add;
     }""")
 
+# Open a named part of the case and check it is ready for use.
 async def section(context,page,name,events):
     sid={'Overview':'sectionTitle1','Documents':'sectionTitle2','Notes':'sectionTitle3','History':'sectionTitle4'}[name]
     end=time.monotonic()+45;logged=False;clicked_at=0.0
@@ -571,6 +581,7 @@ async def capture(page,name,temp,states):
         state=dict(base);state['stage']=f"{name} {index}/{len(positions)}";state['screenshot']=str(shot);state['scrollPosition']=y;state['scrollTotal']=info['total'];states.append(state)
     await page.evaluate(r"""selector=>{const e=selector==='__document__'?document.scrollingElement:document.querySelector(selector);if(e===document.scrollingElement)window.scrollTo(0,0);else e.scrollTop=0}""",info['selector'])
 
+# Save a completed browser download into the case's working folder.
 async def save_download(download, folder, preferred=None):
     path = unique(folder, preferred or download.suggested_filename or "download")
     await download.save_as(str(path)); return path
@@ -616,6 +627,7 @@ DOCUMENTS_TABLE_JS = "() => {" + DOCS_TABLE_FN + r"""
 }"""
 
 
+# Read the list of Received Documents before downloading individual files.
 async def read_documents_table(page):
     """The Received Documents table as {found, headers, rows: [{index, cells}]} (never raises)."""
     try:
@@ -697,6 +709,7 @@ FILE_KINDS=((b'%PDF','pdf','.pdf'),(b'PK\x03\x04','office/zip','.zip'),(b'\x89PN
 FILE_URL_ATTRS=re.compile(r'<(?:iframe|embed|object|a|img|video|source)\b[^>]*?\b(?:src|data|href)\s*=\s*["\']([^"\']+)["\']',re.I)
 
 
+# Check whether the returned content looks like a file the tool can save.
 def looks_like(body, content_type):
     """What a response body is: 'html' (a viewer page, never saved as the document), a known file kind, or 'other'."""
     head=bytes(body[:512])
@@ -756,6 +769,7 @@ async def direct_response_to_file(context, url, folder, preferred):
     return saved
 
 
+# Try the direct download route to retrieve a document efficiently.
 async def fast_direct_document(context, item, folder, semaphore):
     """Download one document through its viewer address, with the System 1 sign-in - nothing is clicked.  When that
     address answers with a viewer page instead of the file, the file the page shows (iframe / embed / download link)
@@ -852,6 +866,7 @@ async def read_document_popup(context, popup, folder, preferred, tries, download
     return None,'the document window opened, but neither its address, the file it shows nor its own Download button gave the file'
 
 
+# Use the browser controls to collect the document when the direct route is insufficient.
 async def ui_fallback_document(context, page, item, folder, events):
     """Only when the direct route failed: click this row's View ONCE.  A file that downloads straight away is saved;
     a document window is read by read_document_popup (strict - never clicked around in).  Every window this step
@@ -928,6 +943,7 @@ def _copy_first(sources, target):
     return 'the earlier file was not found any more'
 
 
+# Reuse a copy already collected in this work when it can be matched safely to the document.
 async def copy_known(item, folder):
     """A document this run already saved for an earlier instruction: copied from that case's folder (in .work or
     already handed over into CASES_ROOT) - the same file, without asking System 1 again; the copy runs in a worker
@@ -994,6 +1010,7 @@ async def wait_documents_page(page):
         await asyncio.sleep(.1)
 
 
+# Work through the Received Documents list and record what was saved or why something was held.
 async def download_documents(context, page, folder, events):
     """Download 30+ Received Documents rapidly while retaining full verification.  Every row comes back with its
     documents-table record ('record'); a document this run already saved for an earlier instruction is copied.
@@ -1114,6 +1131,7 @@ async def click_resolved(context, page, item, folder, attr, preferred):
     return None, "no download emitted"
 
 
+# Collect the Audit Trail from the selected case.
 async def download_audit(context,page,folder,events):
     item=await page.evaluate(r"""()=>{const c=v=>(v??'').toString().replace(/\s+/g,' ').trim(),all=[...document.querySelectorAll('button,a,[role=button]')],e=all.find(x=>/audit\s*(trail|trial)/i.test([c(x.innerText||x.textContent),x.id,x.title,x.getAttribute('data-appway-test-id'),x.outerHTML].join(' ')));if(!e)return null;const html=document.documentElement.outerHTML,patterns=[/url(?:&quot;|\")?\s*[:=]\s*(?:&quot;|\")([^"<]+Audit[^"<]+)(?:&quot;|\")/i,/([^"'<\s]+(?:AuditTrail|Audit%20Trail|AuditHistory)[^"'<\s]*)/i];let url='';for(const p of patterns){const m=html.match(p);if(m){url=m[1].replace(/&amp;/g,'&');break}}return{index:all.indexOf(e),text:c(e.innerText||e.textContent),id:e.id||'',testId:e.getAttribute('data-appway-test-id')||'',url,html:e.outerHTML}}""")
     if not item:raise RuntimeError('Audit Trail control not found')
@@ -1138,6 +1156,7 @@ def make_labeled_page(image_path, title, page_number, width=1600):
     return canvas
 
 
+# Turn the captured case screens into a document that can be read later.
 def details_pdf(states, output, meta, iid, sub):
     """Pillow-only PDF. No ReportLab dependency."""
     from PIL import Image, ImageDraw, ImageFont   # only here: the batch never needs Pillow
@@ -1216,6 +1235,7 @@ def case_table(rows,events,created=''):
     return records,bool(found)
 
 
+# Take one case from the inbox search through identity checks, collecting files and recording its outcome.
 async def process_instruction_once(context,page,case,batch_index,batch_total,attempt,control=None):
     iid=case['iid']
     events=[];rows=[];meta={};sub=P.UNKNOWN_SUB;download_path=None;failure=None;captures=[];trace='';program_error=False
@@ -1316,6 +1336,7 @@ async def process_instruction_once(context,page,case,batch_index,batch_total,att
         print(f"Failure: {result['failure']}",flush=True)
     return page,result
 
+# Manage the attempts for a case and record a useful explanation if it cannot be completed.
 async def process_instruction(context,page,case,batch_index,batch_total,control=None):
     """Run each instruction once, retrying exactly once only after failure (never after a hold, a stop or a program
     error).  result['tries'] keeps every attempt (its events, captures and error trace) for the report."""
@@ -1352,6 +1373,7 @@ def choose_sub_worktype(from_system1,from_csv):
     return from_system1,[]
 
 
+# Make sure the signed-in browser is ready for System 1 work.
 async def check_system1(context):
     """The sign-in check: exactly one System 1 tab, showing My Inbox.  (ok, problem in plain words)"""
     tabs=[p for p in context.pages if on_system1(p) and not p.is_closed()]
@@ -1403,6 +1425,7 @@ def write_diagnostics(paths,case,result):
         pass                                       # diagnostics never decide anything
 
 
+# Process the planned cases and let the rest of the project know what is ready.
 async def run_cases(context,page,todo,paths,control,say,counts):
     """Every case of the run in CSV order; counts['done'/'held'] stay right even if this raises."""
     bugs=collections.Counter()             # program error text -> cases it failed
@@ -1473,6 +1496,7 @@ async def close_cursor(cursor,say):
         say(f"visual pointer clean-up did not finish ({type(exc).__name__}) - the coordinator sweeps the tabs at the end")
 
 
+# Take the run plan from the coordinator, start collection and close out this part of the work.
 async def run_pipeline(run_dir):
     global CAPTURES
     from shared import core as sender
@@ -1523,6 +1547,7 @@ async def run_pipeline(run_dir):
     return 0
 
 
+# Read the requested run folder and start the System 1 worker.
 def main(argv=None):
     p=argparse.ArgumentParser(description=TITLE+' (started by orchestrator/run_pipeline.py)')
     p.add_argument('--run-dir',required=True)

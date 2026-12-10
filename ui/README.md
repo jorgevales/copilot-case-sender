@@ -1,3 +1,4 @@
+<!-- Use this guide to find the app screen for a job and trace what it asks the review program to do. -->
 # CCLA AI - Statics Daily Oversight (the UI)
 
 A window for the same pipeline as the menu. **`Run.cmd ui`** starts `ui/server.py` (stdlib only, the embedded Python,
@@ -39,6 +40,13 @@ Mission Control gives no percentage, so a running call's bar fills with time use
 limit: 15 min a file, 45 min a review) and is only full when it has finished. A send of several bundles adds a strip
 on the Mission Control screen: "Bundle 3 of 8 in this send", a segment per bundle in sending order, and "Up next".
 
+**Cursor and motion** (2026-12-10). With a mouse, the app draws its own cursor instead of the arrow: a navy dot (the
+pointer itself, no delay) inside a ring that trails it on a spring. Over a button the ring wraps the button in its
+shape and small buttons lean a little towards the mouse; over a text field the dot becomes a text bar; cards light up
+where the mouse is. A click keeps the ring measuring for a moment, so it follows a button that moved. Touch screens
+keep the normal behaviour; "reduce motion" in Windows keeps the cursor but drops the trailing and leaning
+(`components/Pointer.tsx`). Scrolling a long screen shows a small title bar with **Back to top**. *Locally verified*.
+
 **Side bar.** The button beside the logos compresses it to its icons (names on hover, live dots kept); the choice is
 remembered on this computer.
 
@@ -63,3 +71,22 @@ the selected customer's instructions that share the document and its likely orig
 
 *Locally verified* (synthetic data, a stand-in run, `tests/test_ui.py`); *Proposed* until a VDI run: the real
 pipeline's prompts as cards, the stop from the UI, Edge opening the page.
+
+## Editable files and the copy that runs in the VDI
+
+**ui/web/package.json** lists the tools and build commands for the editable app. **ui/web/tsconfig.json** sets the rules for checking its source. These files are read by the build tools, so their explanations live here. **next.config.mjs** selects how the finished site is packaged, **postcss.config.mjs** prepares the styling, and **build.sh** puts the finished files into **ui/static/**.
+
+The following files in **ui/static/** are created together when the app is built. They are the copy **ui/server.py** serves.
+
+| Finished file or set of files | What it contributes |
+|---|---|
+| **index.html** | The first page the browser opens. |
+| **404.html**, **_not-found.html** | Page layouts the build creates for missing addresses. |
+| **index.txt**, **_not-found.txt** | Saved page information the browser can use while moving between views. |
+| **__next.__PAGE__.txt**, **__next._full.txt**, **__next._head.txt**, **__next._index.txt**, **__next._tree.txt** | Pieces of the saved opening page. The names identify the page content, full response, browser information, index page and layout structure. |
+| **_not-found/__next._full.txt**, **_not-found/__next._head.txt**, **_not-found/__next._index.txt**, **_not-found/__next._not-found.txt**, **_not-found/__next._not-found/__PAGE__.txt**, **_not-found/__next._tree.txt** | The saved information for the missing-page view, split into pieces the browser can load. |
+| **_next/static/.../_buildManifest.js**, **_clientMiddlewareManifest.json**, **_ssgManifest.js** | Lists the build uses to track the files and pages that are available and any browser-side request rules. |
+| **_next/static/chunks/*.js** | The browser instructions for opening and running the screens. One of these files starts the others. The build gives them filenames based on their contents. |
+| **_next/static/chunks/*.css** | The finished appearance rules, including which font files the browser should load. |
+| **_next/static/media/*.woff2** | The bundled fonts so the VDI can display them without fetching them from the internet. |
+| **brand/ccla.svg**, **brand/fnz.svg**, **brand/icon.svg** | The served copies of the two logos and the app icon. Their editable originals are under **ui/web/public/brand/**. |

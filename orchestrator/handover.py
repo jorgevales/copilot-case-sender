@@ -25,6 +25,7 @@ from shared import pipeline as P
 
 # ---------------------------------------------------------------------------------------------- the plan
 
+# Make the work list the collectors will share and record what is already available for each case.
 def build_plan(cases: list, skipped: list, paths: P.Paths, systems: str = "123", rerun=(), skip=(),
                extra=None) -> dict:
     """What each case needs this run: 'download' (Parts 1 / 2 work on it, then it is handed over), 'send' (complete
@@ -73,6 +74,7 @@ def build_plan(cases: list, skipped: list, paths: P.Paths, systems: str = "123",
             "parts": {"part1": bool(downloads) and "1" in systems, "part2": bool(downloads) and "2" in systems}}
 
 
+# Deal with earlier output for the cases being repeated, using the archive or delete choice.
 def set_aside_for_rerun(paths: P.Paths, plan: dict, *, delete_previous=False) -> list:
     """Cases you chose to run again: their earlier case folder, hand-over and download records and (when System 2 is
     in the run) today's snapshot go into the new run's archive. With explicit deletion, only the files staged for
@@ -138,6 +140,7 @@ def set_aside_for_rerun(paths: P.Paths, plan: dict, *, delete_previous=False) ->
 
 # ---------------------------------------------------------------------------------------------- the hand-over
 
+# Check for both halves of each case and move completed folders into their final location.
 class Handover:
     """Called every half second by the coordinator while the run goes on (`step`).  `alive(part)` says whether that
     part's process is still running (a part that crashed counts as finished)."""
@@ -291,6 +294,7 @@ class Handover:
 OUTCOMES, REPORT_COLUMNS, daily_report = P.OUTCOMES, P.REPORT_COLUMNS, P.daily_report
 
 
+# Save a concise record of what happened to the cases in this run.
 def write_report(rows: list, folder: Path, run_name: str) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"daily-report-{run_name}.csv"
@@ -318,6 +322,7 @@ only when no address names an ID and the counts match) or none. Screenshots / pa
 by file name and lie in captures\\<run>\\ beside this file. Web addresses are cut before '?' (parameter names kept)."""
 
 
+# Read the end of a log so the run report can include recent messages.
 def _tail(path: Path, lines: int = 200) -> list:
     try:
         text = path.read_text("utf-8", errors="replace")
@@ -326,6 +331,7 @@ def _tail(path: Path, lines: int = 200) -> list:
     return [P.strip_queries(x) for x in text.splitlines()[-lines:]]
 
 
+# Turn the document activity into readable lines for the run report.
 def _document_lines(events: list) -> list:
     out = []
     for e in events:
@@ -351,6 +357,7 @@ def _document_lines(events: list) -> list:
     return out
 
 
+# Bring the separate parts' activity and outcomes into one report for the run.
 def pipeline_report(paths: P.Paths, plan: dict, rows: list, edge_offset=None) -> Path | None:
     """RUNTIME_ROOT\\logs\\pipeline-report-<run>.md - never raises (a report must not change a run)."""
     try:

@@ -29,6 +29,7 @@ WORDS = {"downloaded": "documents downloaded", "captured": "account snapshot cap
          "failed": "not sent - failed"}
 
 
+# Use the operator's system names in the local records and fall back to the usual labels when needed.
 def default_names(cfg=None) -> dict:
     """The names you gave the systems in setup ('System 1' / 'System 2' when none)."""
     return {"system1": (getattr(cfg, "system1_name", "") or "System 1").strip() or "System 1",
@@ -36,6 +37,7 @@ def default_names(cfg=None) -> dict:
             "system3": "Mission Control"}
 
 
+# Keep track of downloads, snapshots and sends so a later run can recognise work already done.
 class DoneLog:
     def __init__(self, runtime_root, writer: str):
         self.folder = Path(runtime_root) / FOLDER

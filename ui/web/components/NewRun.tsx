@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "framer-motion"
 import { ArrowLeft, ArrowRight, Check, FileSpreadsheet, History, Play, RotateCcw, SkipForward, UploadCloud } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { MODES, named, post, spring } from "@/lib/api"
-import { Button, Chip, cx, PageHead, Spinner } from "./ui"
+import { AutoHeight, Button, Chip, cx, PageHead, Spinner } from "./ui"
 
 const STEPS = ["BAM Report", "What to run", "Which cases", "Done before", "Start"]
 const CHOICES: { k: string; t: string; d: string }[] = [
@@ -22,6 +22,7 @@ const CHOICES: { k: string; t: string; d: string }[] = [
 const toUk = (iso: string) => (iso ? iso.split("-").reverse().join("/") : "")
 const toIso = (uk?: string) => (uk ? uk.split("/").reverse().join("-") : "")
 
+// Guide the user through choosing a report, selecting the work and starting the run.
 export function NewRun({ overview, busy, onStarted }: { overview: any; busy: boolean; onStarted: () => void }) {
   const names = overview?.names
   const [step, setStep] = useState(0)
@@ -142,6 +143,7 @@ export function NewRun({ overview, busy, onStarted }: { overview: any; busy: boo
       </div>
 
       <div className="card relative min-h-[460px] overflow-hidden">
+        <AutoHeight>
         <AnimatePresence mode="popLayout" initial={false} custom={dir}>
           <motion.div key={step} custom={dir}
             variants={{ enter: (d: number) => ({ x: d * 48, opacity: 0, filter: "blur(4px)" }), center: { x: 0, opacity: 1, filter: "blur(0px)" }, exit: (d: number) => ({ x: d * -48, opacity: 0, filter: "blur(4px)" }) }}
@@ -163,11 +165,12 @@ export function NewRun({ overview, busy, onStarted }: { overview: any; busy: boo
               {deleteOnStart && <label className="mt-5 grid max-w-sm gap-2 text-sm font-semibold text-fail">
                 Type DELETE to permanently delete the files this run replaces
                 <input value={confirmation} onChange={(e) => setConfirmation(e.target.value)} autoComplete="off" spellCheck={false}
-                  className="rounded-xl border border-line bg-white px-3 py-2 font-mono text-ink" />
+                  className="field font-mono text-ink" />
               </label>}
             </>}
           </motion.div>
         </AnimatePresence>
+        </AutoHeight>
       </div>
 
       <div className="mt-6 flex items-center justify-between">
@@ -185,6 +188,7 @@ export function NewRun({ overview, busy, onStarted }: { overview: any; busy: boo
   )
 }
 
+// Let the user choose or upload the BAM workbook that lists the cases.
 function StepReport({ overview, report, setReport, info, loading, err }: any) {
   const [drag, setDrag] = useState(false)
   const [uploading, setUploading] = useState(false)
@@ -258,6 +262,7 @@ function StepReport({ overview, report, setReport, info, loading, err }: any) {
   )
 }
 
+// Let the user decide which parts of the daily review to run.
 function StepMode({ names, mode, setMode, sendToo, setSendToo, mcReady }: any) {
   return (
     <div>
@@ -306,6 +311,7 @@ export function Switch({ on }: { on: boolean }) {
   )
 }
 
+// Choose the cases to include from the selected report.
 function StepCases({ info, choice, setChoice, first, setFirst, one, setOne, ids, setIds, vals, setVals, from, setFrom, to, setTo, scope, scopeErr }: any) {
   const [q, setQ] = useState("")
   const list = Array.isArray(info?.lists?.[choice]) ? info.lists[choice] : []   // lists.received is a {from, to} range
@@ -414,6 +420,7 @@ function CountText({ n }: { n: number }) {
   )
 }
 
+// Ask what to do when the chosen cases have already been worked on.
 function StepAgain({ scope, again, setAgain, deletePrevious, setDeletePrevious }: any) {
   if (!scope?.done)
     return (
@@ -453,6 +460,7 @@ function StepAgain({ scope, again, setAgain, deletePrevious, setDeletePrevious }
   )
 }
 
+// Summarise the choices before starting the work.
 function StepStart({ summary, scope, names, mode }: any) {
   const rows = ["BAM Report", "What to run", "Which cases", "Done before"]
   return (

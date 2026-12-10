@@ -35,6 +35,7 @@ LIST_MAX = 60                       # longer lists are not printed: the values a
 DATE_RE = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})")
 
 
+# Hold the chosen cases and the explanation shown to the user.
 class ScopeError(Exception):
     """The choice cannot be used (the message is safe to show)."""
 
@@ -72,6 +73,7 @@ def split_values(text) -> list:
 
 # ---------------------------------------------------------------------------------------------- the selections
 
+# Find the exact instruction numbers the user asked for and explain any that cannot be included.
 def by_ids(cases, ids, excluded=()) -> Scope:
     want = [i.strip().lower() for i in ids if i.strip()]
     if not want:
@@ -89,6 +91,7 @@ def by_ids(cases, ids, excluded=()) -> Scope:
     return Scope(picked, f"Cases I paste in ({len(picked)})", notes)
 
 
+# Filter cases by a field such as customer, account or work type.
 def by_values(cases, key: str, values) -> Scope:
     label = FIELDS[key][1]
     if key == "account":
@@ -102,6 +105,7 @@ def by_values(cases, key: str, values) -> Scope:
     return Scope(picked, f"{dict(CHOICES)[key]}: {shown[:200]}")
 
 
+# Keep the cases whose received dates are in the selected range.
 def by_received(cases, start, end) -> Scope:
     if start > end:
         start, end = end, start
@@ -119,6 +123,7 @@ def first(cases, n: int) -> Scope:
     return Scope(cases[:n], f"The first {min(n, len(cases))} case(s)")
 
 
+# Turn a saved or app-supplied selection into the same case list the menu would produce.
 def from_text(text: str, cases: list, excluded=()) -> Scope:
     """One-line choice (see the module text)."""
     kind, _, rest = str(text or "all").strip().partition(":")
@@ -152,6 +157,7 @@ def _ask(ask, prompt: str) -> str:
         raise ScopeError("the run choice needs an answer (no console input)") from None
 
 
+# Show the choices that are present in this report before asking what to keep.
 def pick_values(cases, key: str, ask, say) -> list:
     """A numbered list of the values in the report (with how many cases each), or typing them when there are many."""
     label = FIELDS[key][1]
@@ -178,6 +184,7 @@ def pick_values(cases, key: str, ask, say) -> list:
     return out
 
 
+# Walk the user through the case choices in the console.
 def choose(cases: list, excluded=(), ask=input, say=print) -> Scope:
     """Asks which cases to run, until a choice gives at least one case.  Enter = every case."""
     if not cases:

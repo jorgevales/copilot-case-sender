@@ -6,6 +6,7 @@ import { post } from "@/lib/api"
 import { Button, StopJob } from "./ui"
 
 /** Whatever the pipeline asks (press Enter after signing in, a fresh token ...) - answered straight into it. */
+// Turn a question from the running program into a card the user can answer.
 export function QuestionCard({ job }: { job: any }) {
   const q = job?.question
   const [text, setText] = useState("")
@@ -22,6 +23,7 @@ export function QuestionCard({ job }: { job: any }) {
     if (open) setTimeout(() => input.current?.focus(), 250)
   }, [key, open])
 
+  // Return the answer to the waiting program and show a problem if that fails.
   const send = async (answer: string) => {
     setSending(true)
     setErr("")

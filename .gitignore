@@ -1,3 +1,4 @@
+# Keep local settings and run data out of the project history.
 # Machine-specific answers and runtime data: never commit
 sender_config.json
 local_python.cmd
@@ -17,6 +18,7 @@ __pycache__/
 
 # Local design notes and assistant files are excluded on the laptop only (.git/info/exclude)
 
+# Keep each computer's copy of the code map out of project history.
 # Local graphify knowledge graph: keep out of the repo unless requested
 graphify-out/
 
@@ -28,6 +30,7 @@ tests/azure_synthetic/_downloads/
 tests/azure_synthetic/_generated/
 tests/azure_synthetic/.synthetic-venv/
 
+# Keep the sign-in file outside the files shared through Git.
 # Mission Control tokens (VDI only, menu 1 / menu 5 read them): never committed
 mission_control_tokens.txt
 .mission_control_tokens.txt.tmp

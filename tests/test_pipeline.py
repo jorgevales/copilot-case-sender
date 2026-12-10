@@ -95,6 +95,7 @@ def fake_snapshot(paths, account, day=None):
 
 # ---------------------------------------------------------------------------------------------- control signals
 
+# Check the shared messages the collector and coordinator use to work together.
 def test_signals_check_answers_pause_resume_stop_and_events(base):
     paths, control = make_paths(base)
     seq = control.request_check()
@@ -120,6 +121,7 @@ def test_signals_check_answers_pause_resume_stop_and_events(base):
 
 # ---------------------------------------------------------------------------------------------- plan + hand-over
 
+# Check that the coordinator can tell which cases are new and which already have useful files.
 def test_plan_marks_complete_foreign_and_new_cases(base):
     paths, _ = make_paths(base)
     cases = [{"iid": hexid(i), "account": f"AB{i}00000", "client_number": "", "status": "Ended", "row": {}, "row_number": i,
@@ -140,6 +142,7 @@ def plan_for(paths, *specs):
     return plan
 
 
+# Check that both required parts are ready before a case is moved into its final folder.
 def test_a_case_is_handed_over_only_when_documents_and_snapshot_are_both_there(base):
     paths, control = make_paths(base)
     plan = plan_for(paths, (hexid(1), "AB100000"))

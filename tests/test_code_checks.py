@@ -30,6 +30,7 @@ def keyword_clashes(sources: dict) -> list:
     return out
 
 
+# Check for a kind of mistake that only fails when a particular line runs.
 def test_no_call_passes_a_keyword_that_is_already_given_by_position():
     assert keyword_clashes({f.name: f.read_text(encoding="utf-8") for f in SOURCES}) == []
 
@@ -40,6 +41,7 @@ def test_the_clash_check_finds_the_bug_that_failed_the_vdi_run():
     assert keyword_clashes({"new": "def event(items, name, /, **details):\n    pass" + call}) == []
 
 
+# Check that all the Python files can be understood before exercising their behaviour.
 def test_every_part_parses():
     for f in SOURCES:
         ast.parse(f.read_text(encoding="utf-8"), filename=str(f))
