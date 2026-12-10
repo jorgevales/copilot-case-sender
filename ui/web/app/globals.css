@@ -68,7 +68,7 @@ body {
 @layer components {
   .card {
     background-color: var(--color-surface);
-    border-radius: 24px;
+    border-radius: 16px;                               /* the template's card corner */
     box-shadow: var(--lift);
   }
 
@@ -90,7 +90,7 @@ body {
   /* One look for every text field */
   .field {
     height: 44px;
-    border-radius: 14px;
+    border-radius: 10px;
     background-color: var(--color-canvas);
     padding-inline: 14px;
     outline: none;
@@ -384,7 +384,7 @@ html.own-cursor-down .pointer-dot > span {
   max-height: 66vh;
   overflow: auto;
   @apply border border-line;
-  border-radius: 16px;
+  border-radius: 12px;
   background: rgb(22 22 22 / .58);
 }
 .timeline-stage { position: relative; }
@@ -440,7 +440,7 @@ button.timeline-type:hover, button.timeline-type[aria-pressed="true"] { box-shad
 .timeline-node {
   position: absolute;
   @apply border border-line;
-  border-radius: 12px;
+  border-radius: 8px;
   background: var(--color-surface);
   box-shadow: 0 1px 2px rgb(0 0 0 / .3);
   padding: 7px 10px;
@@ -494,7 +494,7 @@ button.timeline-type:hover, button.timeline-type[aria-pressed="true"] { box-shad
   max-height: 66vh;
   overflow: auto;
   @apply border border-line;
-  border-radius: 16px;
+  border-radius: 12px;
   background: var(--color-surface);
   padding: 14px;
 }

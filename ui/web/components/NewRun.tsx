@@ -120,16 +120,16 @@ export function NewRun({ overview, busy, onStarted }: { overview: any; busy: boo
     <div>
       <PageHead eyebrow="New run" title="Start the daily review" sub="The same questions as the console, one at a time. Nothing starts until you press Start - and nothing is retrieved until you sign in to the systems Edge." />
       {busy && (
-        <div className="mb-6 rounded-2xl bg-review/10 px-5 py-3 text-[14px] text-review">A run is going right now. You can prepare the next one, but Start waits until it ends.</div>
+        <div className="mb-6 rounded-xl bg-review/10 px-5 py-3 text-[14px] text-review">A run is going right now. You can prepare the next one, but Start waits until it ends.</div>
       )}
 
       {/* the trail: each answer so far, click to go back to it */}
       <div className="mb-6 flex items-center gap-2">
         {STEPS.map((s, i) => (
           <button key={s} onClick={() => i < step && goStep(i)} disabled={i >= step}
-            className={cx("group relative flex h-11 min-w-0 flex-1 items-center gap-2.5 rounded-2xl px-3.5 text-left transition-colors",
+            className={cx("group relative flex h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3.5 text-left transition-colors",
               i === step ? "text-ink" : i < step ? "text-ink-2 hover:bg-surface/70" : "text-ink-3")}>
-            {i === step && <motion.span layoutId="step-pill" transition={spring} className="absolute inset-0 rounded-2xl bg-surface shadow-[var(--lift)]" />}
+            {i === step && <motion.span layoutId="step-pill" transition={spring} className="absolute inset-0 rounded-xl bg-surface shadow-[var(--lift)]" />}
             <span className={cx("relative grid h-6 w-6 shrink-0 place-items-center rounded-full text-[12px] font-semibold transition-colors",
               i < step ? "bg-deep text-white" : i === step ? "bg-ink text-night" : "bg-ink/8 text-ink-3")}>
               {i < step ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : i + 1}
@@ -216,14 +216,14 @@ function StepReport({ overview, report, setReport, info, loading, err }: any) {
         <div className="scroll-thin mt-5 max-h-[300px] space-y-1.5 overflow-y-auto pr-1">
           {reports.map((r: any, i: number) => (
             <button key={r.name} onClick={() => setReport(r.name)}
-              className={cx("relative flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left transition-colors", report === r.name ? "" : "hover:bg-canvas")}>
-              {report === r.name && <motion.span layoutId="report-pick" transition={spring} className="absolute inset-0 rounded-2xl bg-sky/10 ring-1 ring-sky/40" />}
+              className={cx("relative flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left transition-colors", report === r.name ? "" : "hover:bg-canvas")}>
+              {report === r.name && <motion.span layoutId="report-pick" transition={spring} className="absolute inset-0 rounded-xl bg-sky/10 ring-1 ring-sky/40" />}
               <FileSpreadsheet className="relative h-5 w-5 text-teal" strokeWidth={1.7} />
               <span className="relative flex-1 truncate text-[14px] font-medium">{r.name}</span>
               <span className="relative text-[12px] text-ink-3">{i === 0 ? "newest · " : ""}{new Date(r.mtime * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
             </button>
           ))}
-          {!reports.length && <p className="rounded-2xl bg-canvas px-4 py-6 text-[14px] text-ink-2">No BAM Report in {overview?.reportsFolder || "the BAM Reports folder"} yet - drop one here.</p>}
+          {!reports.length && <p className="rounded-xl bg-canvas px-4 py-6 text-[14px] text-ink-2">No BAM Report in {overview?.reportsFolder || "the BAM Reports folder"} yet - drop one here.</p>}
         </div>
       </div>
       <div className="flex flex-col gap-4">
@@ -231,7 +231,7 @@ function StepReport({ overview, report, setReport, info, loading, err }: any) {
           onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
           onDrop={(e) => { e.preventDefault(); setDrag(false); upload(e.dataTransfer.files?.[0]) }}
           animate={{ scale: drag ? 1.02 : 1 }} transition={spring}
-          className={cx("flex h-40 cursor-pointer flex-col items-center justify-center rounded-3xl border-[1.5px] border-dashed text-center transition-colors",
+          className={cx("flex h-40 cursor-pointer flex-col items-center justify-center rounded-2xl border-[1.5px] border-dashed text-center transition-colors",
             drag ? "border-sky bg-sky/8" : "border-ink/15 hover:border-ink/25")}>
           <input ref={file} type="file" accept=".xlsx" className="hidden" onChange={(e) => {
             const selected = e.target.files?.[0]
@@ -243,7 +243,7 @@ function StepReport({ overview, report, setReport, info, loading, err }: any) {
           <span className="text-[12px] text-ink-3">or click to choose · copied into the BAM Reports folder</span>
         </motion.label>
         {upErr && <p className="text-[13px] text-fail">{upErr}</p>}
-        <div className="rounded-3xl bg-canvas p-5">
+        <div className="rounded-2xl bg-canvas p-5">
           {loading ? (
             <div className="flex items-center gap-2 text-[14px] text-ink-2"><Spinner /> Reading the report…</div>
           ) : err ? (
@@ -270,8 +270,8 @@ function StepMode({ names, mode, setMode, sendToo, setSendToo, mcReady }: any) {
       <p className="mt-1 text-[14px] text-ink-2">{named("{s1} and {s2} always work side by side when both are in the run.", names)}</p>
       <div className="mt-6 grid grid-cols-2 gap-3">
         {Object.entries(MODES).map(([k, m]) => (
-          <button key={k} onClick={() => setMode(k)} className="relative rounded-3xl p-5 text-left">
-            <span className={cx("absolute inset-0 rounded-3xl transition-shadow duration-200", mode === k ? "shadow-[0_0_0_2px_#d6d3cc,0_10px_30px_-12px_rgb(214_211_204/.35)]" : "shadow-[0_0_0_1px_rgb(255_255_255/.08)] hover:shadow-[0_0_0_1px_rgb(255_255_255/.16)]")} />
+          <button key={k} onClick={() => setMode(k)} className="relative rounded-2xl p-5 text-left">
+            <span className={cx("absolute inset-0 rounded-2xl transition-shadow duration-200", mode === k ? "shadow-[0_0_0_2px_#d6d3cc,0_10px_30px_-12px_rgb(214_211_204/.35)]" : "shadow-[0_0_0_1px_rgb(255_255_255/.08)] hover:shadow-[0_0_0_1px_rgb(255_255_255/.16)]")} />
             <div className="relative flex items-start justify-between">
               <div>
                 <div className="text-[16px] font-semibold tracking-[-0.01em]">{named(m.title, names)}</div>
@@ -288,7 +288,7 @@ function StepMode({ names, mode, setMode, sendToo, setSendToo, mcReady }: any) {
         {mode === "full" && (
           <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={spring} className="overflow-hidden">
             <button onClick={() => mcReady && setSendToo(!sendToo)} disabled={!mcReady}
-              className={cx("mt-5 flex w-full items-center gap-4 rounded-3xl bg-canvas px-5 py-4 text-left", !mcReady && "opacity-50")}>
+              className={cx("mt-5 flex w-full items-center gap-4 rounded-2xl bg-canvas px-5 py-4 text-left", !mcReady && "opacity-50")}>
               <Switch on={sendToo && mcReady} />
               <div>
                 <div className="text-[15px] font-medium">Send to Mission Control when the bundles are ready</div>
@@ -320,8 +320,8 @@ function StepCases({ info, choice, setChoice, first, setFirst, one, setOne, ids,
     <div className="grid grid-cols-[280px_1fr] gap-8">
       <div className="space-y-0.5">
         {CHOICES.map((c) => (
-          <button key={c.k} onClick={() => setChoice(c.k)} className="relative flex w-full items-center rounded-xl px-3.5 py-2.5 text-left">
-            {choice === c.k && <motion.span layoutId="choice-pill" transition={spring} className="absolute inset-0 rounded-xl bg-sky/10 ring-1 ring-sky/40" />}
+          <button key={c.k} onClick={() => setChoice(c.k)} className="relative flex w-full items-center rounded-lg px-3.5 py-2.5 text-left">
+            {choice === c.k && <motion.span layoutId="choice-pill" transition={spring} className="absolute inset-0 rounded-lg bg-sky/10 ring-1 ring-sky/40" />}
             <span className="relative flex-1">
               <span className="block text-[14px] font-medium">{c.t}</span>
               <span className="block text-[12px] text-ink-3">{c.d}</span>
@@ -338,7 +338,7 @@ function StepCases({ info, choice, setChoice, first, setFirst, one, setOne, ids,
               <div className="mt-4 flex items-center gap-3">
                 <Button kind="ghost" onClick={() => setFirst(Math.max(1, first - 1))}>−</Button>
                 <input type="number" min={1} value={first} onChange={(e) => setFirst(Math.max(1, +e.target.value || 1))}
-                  className="tabular h-12 w-28 rounded-2xl bg-canvas text-center text-[22px] font-semibold outline-none ring-1 ring-line focus:ring-2 focus:ring-sky" />
+                  className="tabular h-12 w-28 rounded-xl bg-canvas text-center text-[22px] font-semibold outline-none ring-1 ring-line focus:ring-2 focus:ring-sky" />
                 <Button kind="ghost" onClick={() => setFirst(first + 1)}>+</Button>
               </div>
             </div>
@@ -348,7 +348,7 @@ function StepCases({ info, choice, setChoice, first, setFirst, one, setOne, ids,
               <Hint>Pick the case.</Hint>
               <div className="scroll-thin mt-4 max-h-[300px] space-y-1 overflow-y-auto pr-1">
                 {(info?.sample || []).map((c: any) => (
-                  <button key={c.iid} onClick={() => setOne(c.iid)} className={cx("flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-[13px]", one === c.iid ? "bg-sky/10 ring-1 ring-sky/40" : "hover:bg-canvas")}>
+                  <button key={c.iid} onClick={() => setOne(c.iid)} className={cx("flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px]", one === c.iid ? "bg-sky/10 ring-1 ring-sky/40" : "hover:bg-canvas")}>
                     <span className="font-mono text-ink-2">{c.account}</span>
                     <span className="flex-1 truncate">{c.clientName || c.client}</span>
                     <span className="truncate text-ink-3">{c.sub}</span>
@@ -361,14 +361,14 @@ function StepCases({ info, choice, setChoice, first, setFirst, one, setOne, ids,
             <div>
               <Hint>Paste the RequestIds - one per line (or separated by commas).</Hint>
               <textarea value={ids} onChange={(e) => setIds(e.target.value)} rows={9} spellCheck={false}
-                className="mt-4 w-full resize-none rounded-2xl bg-canvas p-4 font-mono text-[13px] outline-none ring-1 ring-line focus:ring-2 focus:ring-sky" />
+                className="mt-4 w-full resize-none rounded-xl bg-canvas p-4 font-mono text-[13px] outline-none ring-1 ring-line focus:ring-2 focus:ring-sky" />
             </div>
           )}
           {["client", "account", "type", "fund", "source"].includes(choice) && (
             <div>
               <div className="flex items-center justify-between">
                 <Hint>Choose one or more.</Hint>
-                {list.length > 8 && <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter" className="h-9 w-48 rounded-xl bg-canvas px-3 text-[13px] outline-none ring-1 ring-line focus:ring-2 focus:ring-sky" />}
+                {list.length > 8 && <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter" className="h-9 w-48 rounded-lg bg-canvas px-3 text-[13px] outline-none ring-1 ring-line focus:ring-2 focus:ring-sky" />}
               </div>
               <div className="scroll-thin mt-4 flex max-h-[300px] flex-wrap content-start gap-2 overflow-y-auto">
                 {shown.map((e: any) => {
@@ -390,14 +390,14 @@ function StepCases({ info, choice, setChoice, first, setFirst, one, setOne, ids,
             <div>
               <Hint>From / to (both days included). The report spans {info?.lists?.received ? `${info.lists.received.from} – ${info.lists.received.to}` : "no dates"}.</Hint>
               <div className="mt-4 flex items-center gap-3">
-                <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-12 rounded-2xl bg-canvas px-4 text-[15px] outline-none ring-1 ring-line focus:ring-2 focus:ring-sky" />
+                <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-12 rounded-xl bg-canvas px-4 text-[15px] outline-none ring-1 ring-line focus:ring-2 focus:ring-sky" />
                 <span className="text-ink-3">to</span>
-                <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-12 rounded-2xl bg-canvas px-4 text-[15px] outline-none ring-1 ring-line focus:ring-2 focus:ring-sky" />
+                <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-12 rounded-xl bg-canvas px-4 text-[15px] outline-none ring-1 ring-line focus:ring-2 focus:ring-sky" />
               </div>
             </div>
           )}
         </div>
-        <div className="mt-6 flex items-center gap-4 rounded-3xl bg-canvas px-5 py-4">
+        <div className="mt-6 flex items-center gap-4 rounded-2xl bg-canvas px-5 py-4">
           <div className="text-[30px] font-semibold tracking-[-0.03em]"><CountText n={scope?.count ?? 0} /></div>
           <div className="min-w-0 flex-1">
             <div className="text-[14px] font-medium">{scope ? scope.label : "No case matches yet"}</div>
@@ -425,7 +425,7 @@ function StepAgain({ scope, again, setAgain, deletePrevious, setDeletePrevious }
   if (!scope?.done)
     return (
       <div className="flex h-[380px] flex-col items-center justify-center text-center">
-        <div className="grid h-14 w-14 place-items-center rounded-2xl bg-pass/10 text-pass"><Check className="h-6 w-6" strokeWidth={2.5} /></div>
+        <div className="grid h-14 w-14 place-items-center rounded-xl bg-pass/10 text-pass"><Check className="h-6 w-6" strokeWidth={2.5} /></div>
         <h3 className="title mt-5 text-[22px] font-medium">None of these cases was done before</h3>
         <p className="mt-1 text-[14px] text-ink-2">Every chosen case is new for this run's systems.</p>
       </div>
@@ -440,15 +440,15 @@ function StepAgain({ scope, again, setAgain, deletePrevious, setDeletePrevious }
           { k: "again", icon: RotateCcw, t: "Run them all again", d: "Earlier files are archived by default." },
           { k: "skip", icon: SkipForward, t: "Skip them", d: "A case already sent skips its whole bundle, so a bundle is never split." },
         ].map(({ k, icon: Icon, t, d }) => (
-          <button key={k} onClick={() => setAgain(k)} className="relative rounded-3xl p-5 text-left">
-            <span className={cx("absolute inset-0 rounded-3xl transition-shadow", again === k ? "shadow-[0_0_0_2px_#d6d3cc]" : "shadow-[0_0_0_1px_rgb(255_255_255/.08)]")} />
+          <button key={k} onClick={() => setAgain(k)} className="relative rounded-2xl p-5 text-left">
+            <span className={cx("absolute inset-0 rounded-2xl transition-shadow", again === k ? "shadow-[0_0_0_2px_#d6d3cc]" : "shadow-[0_0_0_1px_rgb(255_255_255/.08)]")} />
             <Icon className="relative h-5 w-5 text-deep" />
             <div className="relative mt-3 text-[16px] font-semibold">{t}</div>
             <div className="relative mt-1 text-[13px] text-ink-2">{d}</div>
           </button>
         ))}
       </div>
-      {again === "again" && <label className="mt-5 flex items-start gap-3 rounded-2xl bg-fail/5 p-4">
+      {again === "again" && <label className="mt-5 flex items-start gap-3 rounded-xl bg-fail/5 p-4">
         <input type="checkbox" checked={deletePrevious} onChange={(e) => setDeletePrevious(e.target.checked)}
           className="mt-1 accent-fail" />
         <span>
@@ -467,7 +467,7 @@ function StepStart({ summary, scope, names, mode }: any) {
     <div className="grid grid-cols-[1fr_320px] gap-10">
       <div>
         <h3 className="title text-[22px] font-medium">Ready when you are</h3>
-        <div className="mt-5 divide-y divide-line rounded-3xl bg-canvas">
+        <div className="mt-5 divide-y divide-line rounded-2xl bg-canvas">
           {rows.map((r, i) => (
             <div key={r} className="flex items-center gap-4 px-5 py-3.5">
               <span className="w-32 shrink-0 text-[13px] text-ink-3">{r}</span>
@@ -476,7 +476,7 @@ function StepStart({ summary, scope, names, mode }: any) {
           ))}
         </div>
       </div>
-      <div className="rounded-3xl bg-gradient-to-br from-[#3a3936] via-[#262624] to-[#1a1a1a] p-6 text-white shadow-[0_20px_50px_-20px_rgb(0_0_0/.8),0_0_0_1px_rgb(255_255_255/.08)]">
+      <div className="rounded-2xl bg-gradient-to-br from-[#3a3936] via-[#262624] to-[#1a1a1a] p-6 text-white shadow-[0_20px_50px_-20px_rgb(0_0_0/.8),0_0_0_1px_rgb(255_255_255/.08)]">
         <div className="eyebrow text-white/70">What happens next</div>
         <ol className="mt-4 space-y-3 text-[14px] leading-snug">
           {mode !== "s3" && <li>1. The systems Edge opens. Sign in to {[mode !== "s2" && (names?.system1 || "System 1"), mode !== "s1" && (names?.system2 || "System 2")].filter(Boolean).join(" and ")} there.</li>}

@@ -102,10 +102,10 @@ export function SystemsDiagram({ live, overview, mcBusy }: { live: any; overview
             initial={{ opacity: 0, scale: 0.92, filter: "blur(6px)" }} animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
             transition={{ ...spring, delay: 0.05 + i * 0.07 }}
             className="absolute w-[148px] -translate-x-1/2 -translate-y-1/2" style={{ left: `${n.x}%`, top: `${n.y}%` }}>
-            <div className={cx("glass spot rounded-[20px] p-3.5 shadow-[var(--float)] transition-[box-shadow,translate] duration-500 ease-[cubic-bezier(.22,1,.36,1)] hover:-translate-y-0.5 hover:shadow-[0_18px_44px_-14px_rgb(0_0_0/.28),0_0_0_1px_rgb(255_255_255/.06)]",
+            <div className={cx("glass spot rounded-xl p-3.5 shadow-[var(--float)] transition-[box-shadow,translate] duration-500 ease-[cubic-bezier(.22,1,.36,1)] hover:-translate-y-0.5 hover:shadow-[0_18px_44px_-14px_rgb(0_0_0/.28),0_0_0_1px_rgb(255_255_255/.06)]",
               s === "work" && "shadow-[0_0_0_1.5px_rgb(214_211_204/.7),0_16px_40px_-14px_rgb(214_211_204/.45)]")}>
               <div className="flex items-center justify-between">
-                <div className={cx("grid h-9 w-9 place-items-center rounded-xl text-white",
+                <div className={cx("grid h-9 w-9 place-items-center rounded-lg text-white",
                   s === "off" ? "bg-ink/20" : "bg-gradient-to-br from-[#5a5854] to-[#262624]")}>
                   <Icon className="h-[18px] w-[18px]" strokeWidth={1.9} />
                 </div>
@@ -148,7 +148,7 @@ export function Home({ overview, live, go }: { overview: any; live: any; go: (v:
 
   return (
     <div>
-      <section className="spot relative overflow-hidden rounded-[36px] bg-surface px-12 pt-12 pb-8 shadow-[var(--lift)]">
+      <section className="spot relative overflow-hidden rounded-2xl bg-surface px-12 pt-12 pb-8 shadow-[var(--lift)]">
         <div className="pointer-events-none absolute -top-40 -right-24 h-[420px] w-[620px] rounded-full bg-[radial-gradient(closest-side,rgb(255_255_255/.05),transparent)]" />
         <div className="relative flex items-start justify-between gap-10">
           <div className="max-w-[620px]">

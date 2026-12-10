@@ -3,6 +3,7 @@ import { motion } from "framer-motion"
 import { ArrowRight, BarChart3, ClipboardCheck, FileText, Globe2, History, KeyRound, LayoutGrid, ShieldCheck, Timer, UserCheck, Workflow } from "lucide-react"
 import { ReactNode, useRef, useState } from "react"
 import { cx, Logo } from "./ui"
+import { HeroField } from "./HeroField"
 
 /* The landing page (a presentation of the whole site, no data) and the tools page it opens.  Plain, internal wording:
  * it is read by the processors and managers who use the tools, not sold to anyone. */
@@ -79,14 +80,16 @@ export function Landing({ ready, test, lost, onTools }: { ready: boolean; test: 
 
       {/* hero */}
       <section className="relative h-screen min-h-[640px] overflow-hidden">
-        <motion.img src="/art/hero.webp" alt="" aria-hidden className="absolute inset-0 h-full w-full object-cover"
+        <motion.div className="absolute inset-0 bg-[radial-gradient(70rem_40rem_at_66%_62%,#1a1a19,var(--color-night)_70%)]"
           initial={false} animate={{ scale: ready ? 1.04 : 0.9, opacity: ready ? 1 : 0.6 }}
-          transition={{ duration: 2.2, ease: EASE }} />
+          transition={{ duration: 2.2, ease: EASE }}>
+          <HeroField className="absolute inset-0 h-full w-full" />
+        </motion.div>
         <div className="absolute inset-x-0 bottom-0 h-[62%] bg-[linear-gradient(to_top,var(--color-night)_0%,var(--color-night)_16%,rgb(10_10_10/.82)_36%,rgb(10_10_10/.4)_62%,transparent_100%)]" />
         <div className="absolute inset-x-0 bottom-0 h-[22%] backdrop-blur-md [mask-image:linear-gradient(to_top,black,transparent)]" />
         <div className="absolute inset-x-0 bottom-0 z-10 px-6 pb-14 md:px-12">
-          <motion.h1 {...reveal(ready, 0)} className="display text-[clamp(44px,6.6vw,92px)] font-light">
-            <span className="whitespace-nowrap">Daily operations tools</span><br /><span className="whitespace-nowrap">for CCLA × FNZ.</span>
+          <motion.h1 {...reveal(ready, 0)} className="display text-[clamp(38px,5.4vw,84px)] font-light">
+            <span className="whitespace-nowrap">Daily tools for CCLA × FNZ</span><br /><span className="whitespace-nowrap">operations teams, globally.</span>
           </motion.h1>
           <motion.p {...reveal(ready, 0.1, 12)} className="mt-6 max-w-xl text-[17px] leading-relaxed text-ink-2">
             AI-assisted checks, live progress and daily reports for the operations team, in one place.

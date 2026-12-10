@@ -110,7 +110,7 @@ function Banner({ children, tone, icon }: { children: React.ReactNode; tone: "bl
   const look = { blue: "bg-sky/12 text-deep", review: "bg-review/12 text-review", fail: "bg-fail/10 text-fail", pass: "bg-pass/10 text-pass" }[tone]
   return (
     <motion.div layout initial={{ opacity: 0, height: 0, marginBottom: 0 }} animate={{ opacity: 1, height: "auto", marginBottom: 16 }} exit={{ opacity: 0, height: 0, marginBottom: 0 }} className="overflow-hidden">
-      <div className={cx("flex items-center gap-3 rounded-2xl px-5 py-3.5 text-[14px] font-medium", look)}>{icon}{children}</div>
+      <div className={cx("flex items-center gap-3 rounded-xl px-5 py-3.5 text-[14px] font-medium", look)}>{icon}{children}</div>
     </motion.div>
   )
 }
@@ -133,7 +133,7 @@ function Flow({ rv, names, mc }: { rv: any; names: any; mc: any }) {
     <div className="card flex items-stretch overflow-hidden p-2">
       {st.map((s, i) => (
         <div key={s.label} className="flex flex-1 items-center">
-          <div className={cx("relative flex-1 rounded-[18px] px-5 py-4 transition-colors duration-500", s.state === "work" && "bg-sky/[.07]")}>
+          <div className={cx("relative flex-1 rounded-xl px-5 py-4 transition-colors duration-500", s.state === "work" && "bg-sky/[.07]")}>
             <div className="flex items-center gap-2">
               <Dot tone={s.state === "work" ? "work" : s.state === "done" ? "ok" : s.state === "wait" ? "warn" : "idle"} pulse={s.state === "work"} />
               <span className="truncate text-[13px] font-medium text-ink-2">{s.label}</span>
@@ -171,7 +171,7 @@ function Board({ cases, mc }: { cases: any[]; mc: Record<string, any> }) {
                   {list.slice(0, VISIBLE).map((c) => <CaseCard key={c.iid} c={c} mc={mc[c.iid]} />)}
                 </AnimatePresence>
                 {list.length > VISIBLE && <div className="py-2 text-center text-[12px] text-ink-3">+ {list.length - VISIBLE} more</div>}
-                {!list.length && <div className="rounded-2xl border border-dashed border-ink/10 py-8 text-center text-[12px] text-ink-3">None yet</div>}
+                {!list.length && <div className="rounded-xl border border-dashed border-ink/10 py-8 text-center text-[12px] text-ink-3">None yet</div>}
               </div>
             </div>
           )
@@ -188,7 +188,7 @@ function CaseCard({ c, mc }: { c: any; mc?: any }) {
     <motion.div layout layoutId={c.iid}
       initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }}
       transition={{ type: "spring", bounce: 0.12, duration: 0.5 }}
-      className={cx("card relative rounded-[18px] p-3.5 transition-shadow duration-500", c.stage === "complete" && "shadow-[0_0_0_1px_rgb(60_207_145/.25)]",
+      className={cx("card relative rounded-xl p-3.5 transition-shadow duration-500", c.stage === "complete" && "shadow-[0_0_0_1px_rgb(60_207_145/.25)]",
         mc?.state === "reviewing" && "mc-live")}>
       <div className="flex items-center justify-between gap-2">
         <span className="truncate font-mono text-[12.5px] font-medium">{c.account}</span>

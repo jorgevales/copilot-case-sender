@@ -121,7 +121,7 @@ export function ResultsFile({ run, wb, compact }: { run?: string; wb?: WorkbookI
   const [opening, setOpening] = useState(false)
   if (!wb)
     return (
-      <div className={cx("flex items-center gap-3 rounded-2xl bg-canvas px-4 py-3 text-[13px] text-ink-3", compact && "py-2")}>
+      <div className={cx("flex items-center gap-3 rounded-xl bg-canvas px-4 py-3 text-[13px] text-ink-3", compact && "py-2")}>
         <FileSpreadsheet className="h-5 w-5 shrink-0 opacity-50" strokeWidth={1.6} />
         The results file appears here once Mission Control has sent back a result.
       </div>
@@ -134,8 +134,8 @@ export function ResultsFile({ run, wb, compact }: { run?: string; wb?: WorkbookI
   }
   return (
     <motion.div layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={spring}
-      className="flex items-center gap-4 rounded-2xl bg-pass/[.07] px-4 py-3 ring-1 ring-pass/20">
-      <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#1d6f42] text-white shadow-[0_4px_12px_-4px_rgb(29_111_66/.6)]">
+      className="flex items-center gap-4 rounded-xl bg-pass/[.07] px-4 py-3 ring-1 ring-pass/20">
+      <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#1d6f42] text-white shadow-[0_4px_12px_-4px_rgb(29_111_66/.6)]">
         <FileSpreadsheet className="h-5 w-5" strokeWidth={1.8} />
       </div>
       <div className="min-w-0 flex-1">
@@ -145,7 +145,7 @@ export function ResultsFile({ run, wb, compact }: { run?: string; wb?: WorkbookI
       </div>
       <Button size="sm" onClick={open} disabled={opening}>{opening ? <Spinner className="h-3.5 w-3.5" /> : <ExternalLink className="h-3.5 w-3.5" />} Open in Excel</Button>
       <a href={"/api/mc/workbook?" + new URLSearchParams(selector)} download
-        className="inline-flex h-8 items-center gap-2 rounded-[10px] bg-surface px-3 text-[13px] font-medium shadow-[0_0_0_1px_rgb(255_255_255/.1)] hover:shadow-[0_0_0_1px_rgb(255_255_255/.2)]">
+        className="inline-flex h-8 items-center gap-2 rounded-md bg-surface px-3 text-[13px] font-medium shadow-[0_0_0_1px_rgb(255_255_255/.1)] hover:shadow-[0_0_0_1px_rgb(255_255_255/.2)]">
         <Download className="h-3.5 w-3.5" /> Download
       </a>
     </motion.div>
@@ -213,7 +213,7 @@ export function NowCard({ b, client, onMap, account }: { b: any; client?: string
   const steps: Step[] = b.live?.steps || []
   const n = b.live?.instructions?.length || b.instructions.length
   return (
-    <div className="mc-live relative rounded-2xl bg-sky/[.08] px-4 py-3.5">
+    <div className="mc-live relative rounded-xl bg-sky/[.08] px-4 py-3.5">
       <div className="flex items-center gap-4">
         <span className="relative grid h-10 w-10 shrink-0 place-items-center rounded-full bg-surface text-deep shadow-[var(--lift)]">
           <Spinner className="h-[18px] w-[18px]" />
@@ -272,7 +272,7 @@ function Steps({ steps, instructions, account }: { steps: Step[]; instructions: 
     : now?.kind === "review" ? (files.length ? `All ${files.length} files handled · review running` : "Review running")
     : at === steps.length ? "Every call answered" : "Getting ready"
   return (
-    <div className="mt-3 rounded-xl bg-surface/75 p-3 shadow-[var(--lift)]">
+    <div className="mt-3 rounded-lg bg-surface/75 p-3 shadow-[var(--lift)]">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
         <span className="font-semibold text-deep">{line}</span>
         <span className="text-ink-3">step {Math.max(1, at)} of {steps.length}</span>

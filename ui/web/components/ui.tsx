@@ -46,7 +46,7 @@ export function Button({
     soft: "bg-sky/10 text-sky hover:bg-sky/15",
     danger: "bg-fail text-night shadow-[0_1px_2px_rgb(242_107_107/.3),inset_0_1px_0_rgb(255_255_255/.2)] hover:bg-[#ff8080] hover:shadow-[0_8px_22px_-10px_rgb(242_107_107/.6)]",
   }[kind]
-  const sizes = { sm: "h-8 px-3 text-[13px] rounded-[10px]", md: "h-10 px-4 text-[14px] rounded-xl", lg: "h-12 px-6 text-[15px] rounded-2xl" }[size]
+  const sizes = { sm: "h-8 px-3 text-[13px] rounded-md", md: "h-10 px-4 text-[14px] rounded-lg", lg: "h-12 px-6 text-[15px] rounded-xl" }[size]
   return (
     <motion.button
       type={type}
@@ -143,7 +143,7 @@ export function HoldButton({ label, onConfirm, ms = 1100, disabled }: { label: s
       onKeyUp={cancel} onBlur={cancel}
       whileTap={{ scale: 0.97 }} transition={snappy}
       disabled={disabled}
-      className={cx("relative h-10 overflow-hidden rounded-xl bg-fail/10 px-4 text-[14px] font-medium text-fail select-none touch-none", disabled && "opacity-40")}
+      className={cx("relative h-10 overflow-hidden rounded-lg bg-fail/10 px-4 text-[14px] font-medium text-fail select-none touch-none", disabled && "opacity-40")}
     >
       <motion.span style={{ width }} className="absolute inset-y-0 left-0 bg-fail/20" />
       <span className="relative flex items-center gap-2">
@@ -188,7 +188,7 @@ export function Sheet({ open, onClose, children, title }: { open: boolean; onClo
           <Scrim onClick={onClose} />
           <motion.div
             role="dialog" aria-modal
-            className="fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[86vh] w-full max-w-4xl flex-col rounded-t-[28px] bg-surface shadow-[0_-20px_60px_-20px_rgb(0_0_0/.35)]"
+            className="fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[86vh] w-full max-w-4xl flex-col rounded-t-2xl bg-surface shadow-[0_-20px_60px_-20px_rgb(0_0_0/.35)]"
             initial={{ y: "100%" }} animate={{ y: 0 }} exit={{ y: "100%" }}
             transition={{ type: "spring", bounce: 0, duration: 0.42 }}
             drag="y" dragConstraints={{ top: 0, bottom: 0 }} dragElastic={{ top: 0.04, bottom: 0.9 }}
@@ -228,7 +228,7 @@ export function Empty({ icon, title, text, action }: { icon: ReactNode; title: s
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={spring}
       className="card flex flex-col items-center px-10 py-16 text-center">
-      <div className="mb-5 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-[#5a5854] to-[#262624] text-white shadow-[0_8px_24px_-8px_rgb(0_0_0/.6)]">{icon}</div>
+      <div className="mb-5 grid h-14 w-14 place-items-center rounded-xl bg-gradient-to-br from-[#5a5854] to-[#262624] text-white shadow-[0_8px_24px_-8px_rgb(0_0_0/.6)]">{icon}</div>
       <div className="title text-[20px] font-semibold">{title}</div>
       <p className="mt-2 max-w-md text-[15px] text-ink-2">{text}</p>
       {action && <div className="mt-6">{action}</div>}
@@ -281,8 +281,8 @@ export function RunPicker({ runs, value, onChange, id }: { runs: { name: string;
     <div className="scroll-thin -mx-1 mb-6 flex gap-1 overflow-x-auto px-1 pb-1">
       {runs.map((r) => (
         <button key={r.name} onClick={() => onChange(r.name)}
-          className={cx("relative h-9 shrink-0 rounded-xl px-3.5 text-[13px] font-medium transition-colors", value === r.name ? "text-ink" : "text-ink-3 hover:text-ink-2")}>
-          {value === r.name && <motion.span layoutId={`pick-${id}`} transition={spring} className="absolute inset-0 rounded-xl bg-surface shadow-[var(--lift)]" />}
+          className={cx("relative h-9 shrink-0 rounded-lg px-3.5 text-[13px] font-medium transition-colors", value === r.name ? "text-ink" : "text-ink-3 hover:text-ink-2")}>
+          {value === r.name && <motion.span layoutId={`pick-${id}`} transition={spring} className="absolute inset-0 rounded-lg bg-surface shadow-[var(--lift)]" />}
           <span className="relative">{r.label}{r.hint && <span className="ml-1.5 text-ink-3">{r.hint}</span>}</span>
         </button>
       ))}

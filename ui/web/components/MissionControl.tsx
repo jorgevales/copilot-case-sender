@@ -96,7 +96,7 @@ export function MissionControl({ names, job, focus }: { names: any; job: any; fo
             onClick={() => setSel(sel.length ? [] : sendable.map((b) => b.gid))} disabled={!sendable.length || busy} label="Choose every bundle not sent yet" />
           <span>Customer · Sub Worktype</span><span className="text-right">Size</span><span className="text-right">Docs</span><span className="text-right">Cases</span><span>Status</span>
         </div>
-        {!view.data && <div className="space-y-px p-2">{[0, 1, 2].map((i) => <div key={i} className="shimmer h-14 rounded-xl opacity-40" />)}</div>}
+        {!view.data && <div className="space-y-px p-2">{[0, 1, 2].map((i) => <div key={i} className="shimmer h-14 rounded-lg opacity-40" />)}</div>}
         {bundles.map((b, i) => {
           const can = b.state === "unsent" || b.result?.outcome === "failed"
           const on = sel.includes(b.gid)
@@ -144,7 +144,7 @@ export function MissionControl({ names, job, focus }: { names: any; job: any; fo
         {sel.length > 0 && (
           <motion.div initial={{ y: 90, opacity: 0, filter: "blur(8px)" }} animate={{ y: 0, opacity: 1, filter: "blur(0px)" }} exit={{ y: 90, opacity: 0, filter: "blur(8px)" }}
             transition={{ type: "spring", bounce: 0, duration: 0.42 }}
-            className="glass fixed bottom-8 left-1/2 z-30 flex -translate-x-1/2 items-center gap-6 rounded-[22px] py-3 pr-3 pl-6 shadow-[var(--float)]">
+            className="glass fixed bottom-8 left-1/2 z-30 flex -translate-x-1/2 items-center gap-6 rounded-xl py-3 pr-3 pl-6 shadow-[var(--float)]">
             <div className="text-[14px]"><span className="font-semibold">{sel.length}</span> bundle{sel.length === 1 ? "" : "s"} · <span className="tabular">{mb.toFixed(2)} MB</span></div>
             {err && <span className="max-w-xs text-[13px] text-fail">{err}</span>}
             <Button onClick={send} disabled={sending || busy}>{sending ? <Spinner /> : <Send className="h-4 w-4" />} Send to Mission Control</Button>
@@ -211,15 +211,15 @@ function ResultSheet({ run, b, onClose, inst, name }: { run: string | null; b: a
       {!r ? <div className="flex items-center gap-2 py-6 text-ink-2"><Spinner /> Reading the result…</div> : (
         <div className="space-y-4">
           {r.fileWarning && r.fileWarning !== "none" && (
-            <div className="flex gap-3 rounded-2xl bg-review/10 p-4 text-[14px] text-review"><FileWarning className="h-5 w-5 shrink-0" />{r.fileWarning}</div>
+            <div className="flex gap-3 rounded-xl bg-review/10 p-4 text-[14px] text-review"><FileWarning className="h-5 w-5 shrink-0" />{r.fileWarning}</div>
           )}
-          {r.error && <div className="rounded-2xl bg-fail/10 p-4 text-[14px] text-fail">{r.error}</div>}
+          {r.error && <div className="rounded-xl bg-fail/10 p-4 text-[14px] text-fail">{r.error}</div>}
           {instructions.map((ins, i) => {
             const s = String(ins.status || "").toLowerCase()
             const kind: Kind = ["fail", "failed", "incorrect"].includes(s) ? "fail" : ["pass", "passed", "correct", ""].includes(s) ? "pass" : "review"
             const { status, instructionId, ...rest } = ins
             return (
-              <motion.div key={instructionId || i} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ ...spring, delay: i * 0.05 }} className="rounded-3xl bg-canvas p-5">
+              <motion.div key={instructionId || i} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ ...spring, delay: i * 0.05 }} className="rounded-2xl bg-canvas p-5">
                 <div className="flex items-center justify-between gap-4">
                   <span className="truncate font-mono text-[13px]">{inst?.[instructionId]?.client_account_number || instructionId || `Instruction ${i + 1}`}</span>
                   <Verdict kind={kind}>{String(status || KIND[kind].label)}</Verdict>
@@ -243,7 +243,7 @@ function Fields({ obj }: { obj: any }) {
     return (
       <ul className="space-y-2">
         {obj.map((x, i) => (
-          <li key={i} className="rounded-2xl bg-surface p-3.5 text-[14px] shadow-[var(--lift)]">
+          <li key={i} className="rounded-xl bg-surface p-3.5 text-[14px] shadow-[var(--lift)]">
             {typeof x === "object" ? <div className="space-y-1.5"><Fields obj={x} /></div> : String(x)}
           </li>
         ))}

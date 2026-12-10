@@ -201,7 +201,7 @@ function RunTimeline({ run, system1 }: { run: string; system1: string }) {
           <p role="status" className="text-sm text-fail">Could not load the documents timeline.</p>
           <Button onClick={() => { setTimelineError(false); setAttempt(attempt + 1) }}>Try again</Button>
         </div> :
-        <div role="status" className="shimmer h-44 rounded-3xl p-5 text-sm text-ink-2">Loading documents timeline…</div>}
+        <div role="status" className="shimmer h-44 rounded-2xl p-5 text-sm text-ink-2">Loading documents timeline…</div>}
       {open && <TimelineExplorer run={run} data={data} mc={ix} system1={system1} focus={open} onClose={() => setOpen(null)} />}
     </>
   )

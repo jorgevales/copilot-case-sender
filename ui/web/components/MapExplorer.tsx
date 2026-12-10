@@ -291,7 +291,7 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => (drag.current = null)}>
         <motion.div className="absolute top-0 left-0 origin-top-left" style={{ transform, width: L.width, height: L.height }}>
           {L.clusters.map((cl: any) => (
-            <div key={cl.c.client_number} className="absolute rounded-[30px] bg-surface/75 shadow-[0_0_0_1px_rgb(255_255_255/.07),0_10px_40px_-24px_rgb(0_0_0/.25)]" style={{ left: cl.x, top: cl.y, width: cl.w, height: cl.h }}>
+            <div key={cl.c.client_number} className="absolute rounded-2xl bg-surface/75 shadow-[0_0_0_1px_rgb(255_255_255/.07),0_10px_40px_-24px_rgb(0_0_0/.25)]" style={{ left: cl.x, top: cl.y, width: cl.w, height: cl.h }}>
               <div className="px-[24px] pt-[18px]">
                 <div className="truncate text-[19px] font-semibold tracking-[-0.018em]">{cl.c.client_names?.[0] || `Client ${cl.c.client_number}`}</div>
                 <div className="font-mono text-[11px] text-ink-3">{cl.c.client_number}</div>
@@ -302,7 +302,7 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
             const look = MC_LOOK[l.state as McState]
             return (
               <div key={l.key + (flash && flash.key === l.key ? `-${flash.n}` : "")}
-                className={cx("absolute rounded-[20px]", l.state === "reviewing" && "mc-live", flash?.key === l.key && "flash")}
+                className={cx("absolute rounded-xl", l.state === "reviewing" && "mc-live", flash?.key === l.key && "flash")}
                 style={{ left: l.x, top: l.y, width: l.w, height: l.h, background: look.tint }}>
                 <div className="px-3 pt-2.5">
                   <div className="truncate text-[13px] font-semibold text-ink" title={l.sub}>{l.sub || "Unknown type"}</div>
@@ -326,7 +326,7 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
             const verdict = st === "pass" || st === "review" || st === "fail"
             return (
               <div key={c.id} data-card={c.id} onPointerEnter={() => !drag.current && setHover(c.id)} onPointerLeave={() => setHover((h) => (h === c.id ? null : h))}
-                className={cx("absolute flex cursor-pointer items-center gap-3 rounded-2xl bg-surface px-3.5 transition-[opacity,box-shadow] duration-200",
+                className={cx("absolute flex cursor-pointer items-center gap-3 rounded-xl bg-surface px-3.5 transition-[opacity,box-shadow] duration-200",
                   sel === c.id ? "shadow-[0_0_0_2.5px_#d6d3cc,0_12px_30px_-10px_rgb(214_211_204/.45)]" : "shadow-[0_1px_2px_rgb(0_0_0/.06),0_0_0_1px_rgb(255_255_255/.1)] hover:shadow-[0_0_0_1.5px_rgb(214_211_204/.7),0_8px_20px_-8px_rgb(214_211_204/.3)]",
                   st === "held" && "bg-surface/60 shadow-[0_0_0_1px_rgb(255_255_255/.12)]",
                   dim && "opacity-30")}
@@ -343,7 +343,7 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
       </div>
 
       {/* top bar */}
-      <div data-ui className="glass absolute top-5 left-5 right-5 flex h-14 bg-surface/[.88] items-center gap-5 rounded-2xl px-5 shadow-[var(--float)]">
+      <div data-ui className="glass absolute top-5 left-5 right-5 flex h-14 bg-surface/[.88] items-center gap-5 rounded-xl px-5 shadow-[var(--float)]">
         <div className="min-w-0 shrink-0">
           <span className="text-[15px] font-semibold">Documents map</span>
           {run && <span className="ml-2 text-[13px] text-ink-3">{runLabel(run)}</span>}
@@ -354,13 +354,13 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
         {live.length > 0 && (
           <motion.button initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={spring} whileTap={{ scale: 0.97 }}
             onClick={() => showLane(live[0])}
-            className="mc-live relative flex h-9 min-w-0 items-center gap-2 rounded-xl bg-sky/[.12] px-3 text-[13px] font-semibold text-deep">
+            className="mc-live relative flex h-9 min-w-0 items-center gap-2 rounded-lg bg-sky/[.12] px-3 text-[13px] font-semibold text-deep">
             <LiveDot color={MC_LOOK.reviewing.color} live />
             <span className="truncate">In Mission Control: {nameOf(live[0].customer)} · {live[0].sub}</span>
           </motion.button>
         )}
         <div className="relative ml-auto w-72 shrink-0">
-          <label className="flex h-9 items-center gap-2 rounded-xl bg-surface/80 px-3 ring-1 ring-line focus-within:ring-2 focus-within:ring-sky">
+          <label className="flex h-9 items-center gap-2 rounded-lg bg-surface/80 px-3 ring-1 ring-line focus-within:ring-2 focus-within:ring-sky">
             <Search className="h-4 w-4 text-ink-3" />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a customer or account" className="w-full bg-transparent text-[13px] outline-none"
               onKeyDown={(e) => {
@@ -371,7 +371,7 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
           <AnimatePresence>
             {results.length > 0 && (
               <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.15 }}
-                className="absolute top-11 right-0 left-0 overflow-hidden rounded-xl bg-surface p-1 shadow-[var(--float)]">
+                className="absolute top-11 right-0 left-0 overflow-hidden rounded-lg bg-surface p-1 shadow-[var(--float)]">
                 {results.map((c) => (
                   <button key={c.client_number} onClick={() => goTo(c.client_number)}
                     className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-[13px] hover:bg-canvas">
@@ -383,22 +383,22 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
             )}
             {t && !results.length && (
               <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.15 }}
-                className="absolute top-11 right-0 left-0 rounded-xl bg-surface px-4 py-3 text-[13px] text-ink-3 shadow-[var(--float)]">No match</motion.div>
+                className="absolute top-11 right-0 left-0 rounded-lg bg-surface px-4 py-3 text-[13px] text-ink-3 shadow-[var(--float)]">No match</motion.div>
             )}
           </AnimatePresence>
         </div>
-        <button onClick={onClose} aria-label="Close the map" title="Close (Esc)" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl hover:bg-ink/5"><X className="h-5 w-5" /></button>
+        <button onClick={onClose} aria-label="Close the map" title="Close (Esc)" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg hover:bg-ink/5"><X className="h-5 w-5" /></button>
       </div>
 
       {/* what the colours mean */}
-      <div data-ui className="glass absolute bottom-6 left-6 flex items-center gap-4 rounded-2xl px-4 py-2.5 text-[12.5px] text-ink-2 shadow-[var(--float)]">
+      <div data-ui className="glass absolute bottom-6 left-6 flex items-center gap-4 rounded-xl px-4 py-2.5 text-[12.5px] text-ink-2 shadow-[var(--float)]">
         {LEGEND.map((st) => (
           <span key={st} className="flex items-center gap-1.5 whitespace-nowrap"><LiveDot color={MC_LOOK[st].color} live={st === "reviewing"} />{MC_LOOK[st].label}</span>
         ))}
       </div>
 
       {/* zoom */}
-      <div data-ui className={cx("glass absolute bottom-6 flex items-center gap-1 rounded-2xl p-1.5 shadow-[var(--float)] transition-[right] duration-300", sel ? "right-[404px]" : "right-6")}>
+      <div data-ui className={cx("glass absolute bottom-6 flex items-center gap-1 rounded-xl p-1.5 shadow-[var(--float)] transition-[right] duration-300", sel ? "right-[404px]" : "right-6")}>
         <ZoomBtn label="Zoom out" onClick={() => zoomBy(0.8)}><Minus className="h-4 w-4" /></ZoomBtn>
         <span className="tabular w-12 text-center text-[12px] text-ink-2">{zoom}%</span>
         <ZoomBtn label="Zoom in" onClick={() => zoomBy(1.25)}><Plus className="h-4 w-4" /></ZoomBtn>
@@ -409,7 +409,7 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
       <AnimatePresence>
         {!touched && (
           <motion.div data-ui initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0, transition: { delay: 0.8 } }} exit={{ opacity: 0 }}
-            className="glass pointer-events-none absolute bottom-20 left-6 rounded-xl px-4 py-2.5 text-[13px] text-ink-2 shadow-[var(--float)]">
+            className="glass pointer-events-none absolute bottom-20 left-6 rounded-lg px-4 py-2.5 text-[13px] text-ink-2 shadow-[var(--float)]">
             Drag to move · scroll to zoom · click an instruction
           </motion.div>
         )}
@@ -420,7 +420,7 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
       <AnimatePresence>
         {s && sel && (
           <motion.aside data-ui key="panel" initial={{ x: 420 }} animate={{ x: 0 }} exit={{ x: 420 }} transition={{ type: "spring", bounce: 0, duration: 0.4 }}
-            className="absolute top-24 right-5 bottom-5 flex w-[372px] flex-col overflow-hidden rounded-3xl bg-surface shadow-[var(--float)]">
+            className="absolute top-24 right-5 bottom-5 flex w-[372px] flex-col overflow-hidden rounded-2xl bg-surface shadow-[var(--float)]">
             <div className="border-b border-line p-6">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -441,7 +441,7 @@ export function MapExplorer({ map, run, focus, mc, onClose }: { map: any; run?: 
                 {related.map((r: any) => {
                   const rs = instructionState(mc ?? null, r.instruction_id, r.status)
                   return (
-                    <button key={r.instruction_id} onClick={() => pick(r.instruction_id)} className="block w-full rounded-2xl bg-canvas p-3.5 text-left transition-colors hover:bg-sky/10">
+                    <button key={r.instruction_id} onClick={() => pick(r.instruction_id)} className="block w-full rounded-xl bg-canvas p-3.5 text-left transition-colors hover:bg-sky/10">
                       <div className="flex items-center gap-2.5">
                         <LinkSample s={r.strength} w={22} />
                         <span className="font-mono text-[13px] font-medium">{r.client_account_number}</span>

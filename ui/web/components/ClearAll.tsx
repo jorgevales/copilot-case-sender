@@ -43,7 +43,7 @@ export function ClearAll({ job, onNewRun }: { job: any; onNewRun: () => void }) 
     <section className="card max-w-3xl space-y-4 p-6">
       <p className="text-sm text-ink-2">Permanently delete the saved output listed below, including case files, bundles, run history and generated reports.</p>
       {error && <p role="alert" className="text-sm text-fail">Could not check which files can be cleared.</p>}
-      {data?.count ? <ul className="max-h-64 space-y-2 overflow-auto rounded-xl bg-canvas px-4 py-3 text-sm">
+      {data?.count ? <ul className="max-h-64 space-y-2 overflow-auto rounded-lg bg-canvas px-4 py-3 text-sm">
         {!!data.caseFolders && <li>{data.caseFolders} case {data.caseFolders === 1 ? "folder" : "folders"}</li>}
         {data.locations.map((location) => <li key={location} className="break-all font-mono text-xs">{location}</li>)}
       </ul> : data ? <p className="text-sm text-ink-3">There is no saved output to clear.</p> :

@@ -49,7 +49,7 @@ export function QuestionCard({ job }: { job: any }) {
             animate={{ opacity: 1, scale: 1, y: 0, filter: "blur(0px)" }}
             exit={{ opacity: 0, scale: 0.97, y: 8, filter: "blur(6px)" }}
             transition={{ type: "spring", bounce: 0, duration: 0.42 }}
-            className="relative w-full max-w-[620px] overflow-hidden rounded-[28px] bg-surface p-8 shadow-[var(--float)]"
+            className="relative w-full max-w-[620px] overflow-hidden rounded-2xl bg-surface p-8 shadow-[var(--float)]"
           >
             <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-deep via-sky to-mist" />
             <div className="flex items-center gap-2 text-deep">
@@ -57,7 +57,7 @@ export function QuestionCard({ job }: { job: any }) {
               <span className="eyebrow">The pipeline is asking</span>
             </div>
             {q.context?.length > 0 && (
-              <div className="mt-5 space-y-1 rounded-2xl bg-canvas px-4 py-3 font-mono text-[12.5px] leading-relaxed text-ink-2">
+              <div className="mt-5 space-y-1 rounded-xl bg-canvas px-4 py-3 font-mono text-[12.5px] leading-relaxed text-ink-2">
                 {q.context.map((l: string, i: number) => <div key={i} className="whitespace-pre-wrap">{l}</div>)}
               </div>
             )}
@@ -66,7 +66,7 @@ export function QuestionCard({ job }: { job: any }) {
               ref={input} value={text} onChange={(e) => setText(e.target.value)}
               placeholder="Type an answer, or just press Continue (= Enter)"
               autoComplete="off" spellCheck={false}
-              className="mt-5 h-12 w-full rounded-2xl bg-canvas px-4 font-mono text-[14px] outline-none ring-1 ring-line transition focus:bg-surface focus:ring-2 focus:ring-sky"
+              className="mt-5 h-12 w-full rounded-xl bg-canvas px-4 font-mono text-[14px] outline-none ring-1 ring-line transition focus:bg-surface focus:ring-2 focus:ring-sky"
             />
             {err && <p className="mt-3 text-[13px] text-fail">{err}</p>}
             <div className="mt-6 flex flex-wrap items-start justify-between gap-2">
