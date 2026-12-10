@@ -8,7 +8,8 @@ import { createPortal } from "react-dom"
  *  - a soft RING trails it on a critically damped spring (Apple: damping 1.0, response 0.15 s)
  *  - over anything clickable the ring grows a little (response 0.28 s); it never fills or covers the control
  *  - small controls lean towards the mouse by a few pixels and settle back when it leaves (interruptible)
- *  - over a text field the dot becomes a text bar, so you still see where you will type
+ *  - over a text field the dot becomes a text bar inside the ring, so you still see where you will type
+ *    (a native scrollbar always shows the system arrow - the paste boxes hide theirs; the wheel still scrolls)
  *  - cards and `.spot` surfaces light up from where the mouse is (CSS --mx / --my / --spot)
  * Mouse only (touch keeps the system behaviour).  The system arrow is hidden only while this layer runs
  * (`html.own-cursor`), so if the script never starts the arrow stays.  Reduced motion: the ring follows

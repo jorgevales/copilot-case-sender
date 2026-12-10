@@ -57,14 +57,15 @@ function frontEnd(text: string): Table {
   return { headers: t.headers, rows: t.rows.filter((r) => r[s] && r[s].toLowerCase() !== "static") }
 }
 
-/** Statics come from "All Statics", dealing from "QC Dealing"; either may still be empty. */
-export function fromFrontEnd(staticsText: string, dealingText: string): Population {
+/** Statics come from "All Statics", dealing from the QC Dealing pastes (Repurchases, Purchases, Transfers: same
+ *  headers, one paste each); any of them may be empty. */
+export function fromFrontEnd(staticsText: string, dealingTexts: string[]): Population {
   const st = staticsText.trim() ? frontEnd(staticsText) : null
-  const dl = dealingText.trim() ? frontEnd(dealingText) : null
+  const dl = dealingTexts.filter((t) => t.trim()).map(frontEnd)
   return {
-    headers: dl?.headers ?? st?.headers ?? [],
+    headers: dl[0]?.headers ?? st?.headers ?? [],
     statics: st ? read(st, "Instruction ID", "Type", "Sub WorkType").filter((x) => !x.dealing) : [],
-    dealing: dl ? read(dl, "Instruction ID", "Type", "Sub WorkType").filter((x) => x.dealing) : [],
+    dealing: dl.flatMap((t) => read(t, "Instruction ID", "Type", "Sub WorkType").filter((x) => x.dealing)),
   }
 }
 
@@ -98,6 +99,14 @@ export function exportRows(p: Population, groups: Group[]) {
     return g.dealing.map((d) => [...p.headers.map((_, i) => d.values[i] ?? ""), link])
   })
   return { headers, rows }
+}
+
+/** An HTML table with grid lines: Teams (and Outlook, Word, Excel) paste it as a real table. */
+export function toHtml(headers: string[], rows: string[][]) {
+  const esc = (s: string) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  const cell = (tag: string, c: string) => `<${tag} style="border:1px solid #8a94a6;padding:4px 8px;text-align:left${tag === "th" ? ";background:#e7eff6" : ""}">${esc(c)}</${tag}>`
+  return `<table style="border-collapse:collapse"><tr>${headers.map((h) => cell("th", h)).join("")}</tr>`
+    + rows.map((r) => `<tr>${r.map((c) => cell("td", c)).join("")}</tr>`).join("") + "</table>"
 }
 
 /** Tab-separated, so a paste into Excel lands in columns. */

@@ -63,11 +63,12 @@ published from inside the VDI; changes are made outside and pushed):
 
 **Explore the BAM report** (Population, 2026-12-10). Drop the BAM report (.xlsx; read in memory, never saved: every
 row, any Process Status; dealing = Worktype REPURCHASE / PURCHASE / TRANSFER, the rest static), or paste the two
-FrontEnd reports as comma-separated text: **All Statics** (gives the statics) and **QC Dealing** (gives the dealing,
-Type REPURCHASE / PURCHASE / TRANSFER); rows with a blank Stage or Stage "Static" are dropped. **Dealing related to
+FrontEnd reports as comma-separated text: **All Statics** (gives the statics) and the QC Dealing report pasted once
+per type into **Repurchases**, **Purchases**, **Transfers** (any of them may be left empty; together they give the
+dealing, Type REPURCHASE / PURCHASE / TRANSFER); rows with a blank Stage or Stage "Static" are dropped. **Dealing related to
 statics** = every dealing case whose Client Number also has a static case (any Sub WorkType), one block per client.
 **Link map** = static Sub WorkTypes -> clients -> dealing Types; click a box to follow it and get that selection's own
-list. **Copy all** (tab-separated, pastes into Excel as columns) / **Download Excel** export the list shown (a selection
+list. **Copy all** (a table with grid lines for Teams / Outlook, columns for Excel) / **Download Excel** export the list shown (a selection
 exports only itself; a dealing Type only its cases): every column of the report + "Linked static Sub WorkTypes".
 Each client's table has its own **Copy**. Code: `web/components/explore/`, `web/lib/explore.ts` (self-check
 `web/tests/explore.check.ts`, run by `tests/test_ui.py` when Node is installed). *Locally verified* (synthetic data).

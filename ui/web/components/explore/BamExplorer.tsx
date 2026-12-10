@@ -3,11 +3,13 @@ import { AnimatePresence, motion } from "framer-motion"
 import { Check, ClipboardCopy, Download, FileSpreadsheet, UploadCloud } from "lucide-react"
 import { useMemo, useRef, useState } from "react"
 import { post, spring } from "@/lib/api"
-import { col, countBy, exportRows, fromBam, fromFrontEnd, Group, linked, Population, Table, toTsv } from "@/lib/explore"
+import { col, countBy, exportRows, fromBam, fromFrontEnd, Group, linked, Population, Table, toHtml, toTsv } from "@/lib/explore"
 import { Button, Chip, cx, Empty, PageHead, Spinner } from "../ui"
 
-type Source = { bam?: { name: string; table: Table }; statics: string; dealing: string }
-let kept: Source = { statics: "", dealing: "" }          // survives switching screens (the page unmounts this one)
+type Source = { bam?: { name: string; table: Table }; statics: string; dealing: string[] }
+const NONE = ["", "", ""]                                // the QC Dealing pastes: Repurchases, Purchases, Transfers
+const PASTES: [("statics" | number), string][] = [["statics", "All Statics"], [0, "Repurchases"], [1, "Purchases"], [2, "Transfers"]]
+let kept: Source = { statics: "", dealing: NONE }        // survives switching screens (the page unmounts this one)
 
 // Columns shown for each dealing case, whichever report it came from (all columns go to the export)
 const SHOWN = ["Instruction ID", "RequestId", "Type", "Worktype", "Sub WorkType", "Account Number", "Client Account Number",
@@ -19,7 +21,7 @@ export function BamExplorer() {
   const [tab, setTab] = useState<"list" | "map">("list")
   const result = useMemo(() => {
     try {
-      const p = src.bam ? fromBam(src.bam.table) : src.statics.trim() || src.dealing.trim() ? fromFrontEnd(src.statics, src.dealing) : null
+      const p = src.bam ? fromBam(src.bam.table) : [src.statics, ...src.dealing].some((t) => t.trim()) ? fromFrontEnd(src.statics, src.dealing) : null
       return { p, groups: p ? linked(p) : [], error: "" }
     } catch (e: any) {
       return { p: null, groups: [], error: e.message as string }
@@ -30,7 +32,7 @@ export function BamExplorer() {
   return (
     <div>
       <PageHead eyebrow="Population" title="Explore the BAM report"
-        sub="Drop the BAM report, or paste the two FrontEnd reports, to see every dealing case whose client also has a static case." />
+        sub="Drop the BAM report, or paste the FrontEnd reports, to see every dealing case whose client also has a static case." />
       <Sources src={src} set={set} />
       {error && <p role="alert" className="mt-4 text-[14px] text-fail">{error}</p>}
       {p && <>
@@ -69,7 +71,7 @@ function Sources({ src, set }: { src: Source; set: (s: Source) => void }) {
     setBusy(true)
     setErr("")
     try {
-      set({ bam: { name: f.name, table: await post<Table>("explore/bam", undefined, f) }, statics: "", dealing: "" })
+      set({ bam: { name: f.name, table: await post<Table>("explore/bam", undefined, f) }, statics: "", dealing: NONE })
     } catch (e: any) {
       setErr(e.message)
     } finally {
@@ -77,7 +79,7 @@ function Sources({ src, set }: { src: Source; set: (s: Source) => void }) {
     }
   }
   return (
-    <div className="grid grid-cols-[1fr_1.4fr] gap-4">
+    <div className="grid grid-cols-[1fr_2.4fr] gap-4">
       <label onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
         onDrop={(e) => { e.preventDefault(); setDrag(false); load(e.dataTransfer.files?.[0]) }}
         className={cx("card flex min-h-44 flex-col items-center justify-center p-6 text-center transition-shadow",
@@ -90,16 +92,24 @@ function Sources({ src, set }: { src: Source; set: (s: Source) => void }) {
         {err && <span className="mt-2 text-[13px] text-fail">{err}</span>}
       </label>
       <div className="card p-5">
-        <div className="mb-3 text-[13px] text-ink-2">Or paste the two FrontEnd reports (click a box, then Ctrl+V)</div>
-        <div className="grid grid-cols-2 gap-3">
-          {(["statics", "dealing"] as const).map((k) => (
-            <label key={k} className="grid gap-1.5">
-              <span className="flex items-center gap-2 text-[13px] font-semibold">{k === "statics" ? "All Statics" : "QC Dealing"}
-                {src[k].trim() && <Check className="h-3.5 w-3.5 text-pass" strokeWidth={3} />}</span>
-              <textarea value={src[k]} onChange={(e) => set({ ...src, bam: undefined, [k]: e.target.value })} spellCheck={false}
-                placeholder="Paste here" className="field h-28 resize-none py-2.5 font-mono text-[11.5px] leading-snug" />
-            </label>
-          ))}
+        <div className="mb-3 flex text-[13px] text-ink-2">
+          <span className="w-1/4">Or paste the FrontEnd reports (click a box, then Ctrl+V)</span>
+          <span className="flex-1 pl-3 text-ink-3">QC Dealing - paste the ones you have</span>
+        </div>
+        <div className="grid grid-cols-4 gap-3">
+          {PASTES.map(([k, label]) => {
+            const text = k === "statics" ? src.statics : src.dealing[k]
+            const change = (v: string) => set(k === "statics" ? { ...src, bam: undefined, statics: v }
+              : { ...src, bam: undefined, dealing: src.dealing.map((d, i) => (i === k ? v : d)) })
+            return (
+              <label key={label} className="grid gap-1.5">
+                <span className="flex items-center gap-2 text-[13px] font-semibold">{label}
+                  {text.trim() && <Check className="h-3.5 w-3.5 text-pass" strokeWidth={3} />}</span>
+                <textarea value={text} onChange={(e) => change(e.target.value)} spellCheck={false}
+                  placeholder="Paste here" className="field h-28 resize-none py-2.5 font-mono text-[11.5px] leading-snug [scrollbar-width:none]" />
+              </label>
+            )
+          })}
         </div>
       </div>
     </div>
@@ -122,7 +132,7 @@ function Totals({ p, groups }: { p: Population; groups: Group[] }) {
   )
 }
 
-/** Copies the given dealing cases tab-separated, so a paste into Excel lands in columns. */
+/** Copies the given dealing cases as a table with grid lines (Teams, Outlook) and as columns (Excel, plain text). */
 function CopyButton({ p, groups, size = "md", label = "Copy" }: { p: Population; groups: Group[]; size?: "sm" | "md"; label?: string }) {
   const [copied, setCopied] = useState(false)
   const [err, setErr] = useState("")
@@ -130,7 +140,10 @@ function CopyButton({ p, groups, size = "md", label = "Copy" }: { p: Population;
     const { headers, rows } = exportRows(p, groups)
     setErr("")
     try {
-      await navigator.clipboard.writeText(toTsv(headers, rows))
+      await navigator.clipboard.write([new ClipboardItem({
+        "text/html": new Blob([toHtml(headers, rows)], { type: "text/html" }),
+        "text/plain": new Blob([toTsv(headers, rows)], { type: "text/plain" }),
+      })])
     } catch {
       return setErr("The browser blocked copying - use Download Excel.")
     }

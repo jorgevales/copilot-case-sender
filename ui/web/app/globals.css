@@ -146,7 +146,6 @@ html.own-cursor * {
 [data-mode="hover"] .pointer-ring-body {
   border-color: rgb(17 26 74 / 0.45);
 }
-[data-mode="text"] .pointer-ring,
 [data-mode="away"] .pointer-ring,
 [data-mode="away"] .pointer-dot {
   opacity: 0;
