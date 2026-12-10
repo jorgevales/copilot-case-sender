@@ -197,6 +197,27 @@ def test_explore_reads_a_dropped_bam_report_in_memory_and_returns_a_small_workbo
         httpd.shutdown()
 
 
+def test_a_checkout_of_the_live_branch_is_live_and_serves_only_the_approved_modules(tmp_path, monkeypatch):
+    assert UI.environment(tmp_path) == "test"                        # not a git checkout
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    assert UI.environment(tmp_path) == "test"
+    (tmp_path / ".git" / "HEAD").write_text("ref: refs/heads/live\n")
+    assert UI.environment(tmp_path) == "live"
+    monkeypatch.setattr(UI, "ENV", "live")
+    httpd = UI.ThreadingHTTPServer(("127.0.0.1", 0), UI.Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    api = f"http://127.0.0.1:{httpd.server_address[1]}/api/"
+    try:
+        assert json.loads(urllib.request.urlopen(api + "env", timeout=5).read()) == {"env": "live"}
+        for req in (api + "overview", urllib.request.Request(api + "start", data=b"{}", method="POST", headers={"X-CCLA": "1"})):
+            with pytest.raises(urllib.error.HTTPError) as refused:
+                urllib.request.urlopen(req, timeout=5)
+            assert refused.value.code == 404
+    finally:
+        httpd.shutdown()
+
+
 def test_explore_page_logic_self_check():
     import shutil
     import subprocess

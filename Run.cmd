@@ -17,6 +17,8 @@ if /i "%~1"=="setup" set "TARGET=%~dp0shared\core.py"
 if /i "%~1"=="check" set "TARGET=%~dp0shared\core.py"
 if /i "%~1"=="test-bundle" set "TARGET=%~dp03_mission_control\mission_control.py"
 if /i "%~1"=="ui" set "TARGET=%~dp0ui\server.py"
+rem The Live folder (a checkout of the approved 'live' branch) only ever opens the app.
+findstr /x /c:"ref: refs/heads/live" "%~dp0.git\HEAD" >nul 2>&1 && set "TARGET=%~dp0ui\server.py"
 
 rem Let the supported choices continue to the Python lookup and explain how to start if the choice is unknown.
 if not "%TARGET%"=="%MENU_TARGET%" goto findpython

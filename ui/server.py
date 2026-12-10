@@ -58,6 +58,18 @@ QUIET = 0.4                                         # seconds without output bef
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 ASKS = re.compile(r"press enter|enter = |paste |type clean|your choice|which ones\?", re.I)
 RUN_MODES = ("full", "s1", "s2", "s12")
+
+
+# Test or live: a checkout of the 'live' branch (the approved version, S:\...\Live) is live; anything else is test.
+def environment(project: Path = PROJECT) -> str:
+    try:
+        return "live" if (project / ".git" / "HEAD").read_text("utf-8").strip() == "ref: refs/heads/live" else "test"
+    except OSError:
+        return "test"
+
+
+ENV = environment()
+LIVE_ROUTES = ("env", "explore/")                   # live serves only the approved modules (keep in step with page.tsx LIVE)
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("image/svg+xml", ".svg")
@@ -652,6 +664,8 @@ def doc_file(c, name: str, did: str, customer: str) -> Path:
 
 # Answer requests from the app for settings, run progress, maps and available files.
 def api_get(route: str, q: dict):
+    if route == "env":
+        return {"env": ENV}
     c = cfg()
     arg = lambda k: (q.get(k) or [""])[0]
     if route == "overview":
@@ -839,6 +853,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._send(403, b"forbidden", "text/plain")
         url = urlsplit(self.path)
+        if ENV == "live" and url.path.startswith("/api/") and not url.path[5:].startswith(LIVE_ROUTES):
+            return self._json(404, {"error": "not found"})
         if url.path == "/api/mc/workbook":
             try:
                 q = parse_qs(url.query, keep_blank_values=True)
@@ -903,6 +919,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(413, {"error": "that file is too big"})
         raw = self.rfile.read(size) if size else b""
         route = urlsplit(self.path).path[5:]
+        if ENV == "live" and not route.startswith(LIVE_ROUTES):
+            return self._json(404, {"error": "not found"})
         body = {}
         if route not in ("upload", "explore/bam") and raw:
             try:
