@@ -1,13 +1,10 @@
 "use client"
-import { AnimatePresence, LayoutGroup, motion } from "framer-motion"
-import { ArrowRight, CheckCircle2, FileSpreadsheet, FolderInput, Layers, ScanSearch, Send } from "lucide-react"
+import { motion } from "framer-motion"
+import { ArrowRight } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
-import { get, runLabel, spring } from "@/lib/api"
-import { Button, cx, Dot, Eyebrow } from "./ui"
-import { CustomerCard } from "./MapView"
-import { laneState } from "./MapExplorer"
-import { TimelineExplorer, TimelineFocus } from "./DocumentsTimeline"
-import { mcIndex, NowCard, useMcRun } from "./McProgress"
+import { spring } from "@/lib/api"
+import { cx, Eyebrow } from "./ui"
+import { mcIndex, useMcRun } from "./McProgress"
 
 type State = "idle" | "work" | "wait" | "done" | "off"
 
@@ -34,179 +31,162 @@ function states(live: any, overview: any, mcBusy = false): Record<string, State>
 }
 
 const NODES = [
-  { id: "bam", x: 8, y: 50, icon: FileSpreadsheet, title: "BAM Report", sub: "Cases with Process Status Ended" },
-  { id: "s1", x: 31, y: 22, icon: FolderInput, title: "{s1}", sub: "Documents + Audit Trail" },
-  { id: "s2", x: 31, y: 78, icon: ScanSearch, title: "{s2}", sub: "Account snapshots" },
-  { id: "hand", x: 53.5, y: 50, icon: Layers, title: "Complete cases", sub: "Handed over only when whole" },
-  { id: "mc", x: 75, y: 50, icon: Send, title: "Mission Control", sub: "Bundles, 2 runs at a time" },
-  { id: "out", x: 93, y: 50, icon: CheckCircle2, title: "Results", sub: "Pass · Review · Fail" },
+  { id: "bam", x: 7, y: 50, title: "BAM Report", sub: "Cases with Process Status Ended" },
+  { id: "s1", x: 29, y: 18, title: "{s1}", sub: "Documents + Audit Trail" },
+  { id: "s2", x: 29, y: 82, title: "{s2}", sub: "Account snapshots" },
+  { id: "hand", x: 51, y: 50, title: "Complete cases", sub: "Handed over only when whole" },
+  { id: "mc", x: 73, y: 50, title: "Mission Control", sub: "Bundles, 2 runs at a time" },
+  { id: "out", x: 93, y: 50, title: "Results", sub: "Pass · Review · Fail" },
 ]
 const EDGES: [string, string][] = [["bam", "s1"], ["bam", "s2"], ["s1", "hand"], ["s2", "hand"], ["hand", "mc"], ["mc", "out"]]
 const W = 1000
-const H = 360
+const H = 300
+const GAP = 16                                          // the wire stops just short of each status circle
 
 function path(a: any, b: any) {
-  const ax = (a.x / 100) * W + 70, ay = (a.y / 100) * H
-  const bx = (b.x / 100) * W - 70, by = (b.y / 100) * H
+  const ax = (a.x / 100) * W + GAP, ay = (a.y / 100) * H
+  const bx = (b.x / 100) * W - GAP, by = (b.y / 100) * H
   const mx = (ax + bx) / 2
   return `M${ax},${ay} C${mx},${ay} ${mx},${by} ${bx},${by}`
 }
 
-// Draw the overview of the systems and how the review moves between them.
-export function SystemsDiagram({ live, overview, mcBusy }: { live: any; overview: any; mcBusy?: boolean }) {
+// The run's flow: each system is a status circle on the wire with its number, name and one line - no boxes, no icons.
+function SystemsDiagram({ live, overview, mcBusy }: { live: any; overview: any; mcBusy?: boolean }) {
   const st = states(live, overview, mcBusy)
   const names = overview?.names
   const [reduced, setReduced] = useState(false)
   useEffect(() => setReduced(matchMedia("(prefers-reduced-motion: reduce)").matches), [])
   const byId = Object.fromEntries(NODES.map((n) => [n.id, n]))
   return (
-    <div className="relative w-full" style={{ aspectRatio: `${W} / ${H}` }}>
-      <svg viewBox={`0 0 ${W} ${H}`} className="absolute inset-0 h-full w-full overflow-visible">
-        <defs>
-          <linearGradient id="wire" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={W} y2="0">
-            <stop offset="0" stopColor="#8a8780" stopOpacity=".35" />
-            <stop offset="1" stopColor="#d6d3cc" stopOpacity=".35" />
-          </linearGradient>
-          <radialGradient id="pulse">
-            <stop offset="0" stopColor="#d6d3cc" stopOpacity="1" />
-            <stop offset="1" stopColor="#d6d3cc" stopOpacity="0" />
-          </radialGradient>
-        </defs>
-        {EDGES.map(([a, b], i) => {
-          const d = path(byId[a], byId[b])
-          const hot = st[b] === "work" || st[a] === "work"
+    <div className="relative w-full pb-24" >
+      <div className="relative w-full" style={{ aspectRatio: `${W} / ${H}` }}>
+        <svg viewBox={`0 0 ${W} ${H}`} className="absolute inset-0 h-full w-full overflow-visible">
+          <defs>
+            <radialGradient id="pulse">
+              <stop offset="0" stopColor="#f5f4f0" stopOpacity="1" />
+              <stop offset="1" stopColor="#f5f4f0" stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          {EDGES.map(([a, b], i) => {
+            const d = path(byId[a], byId[b])
+            const hot = st[b] === "work" || st[a] === "work"
+            return (
+              <g key={a + b}>
+                <motion.path d={d} fill="none" stroke="#f5f4f0" strokeOpacity={hot ? 0.55 : 0.22} strokeWidth={hot ? 1.6 : 1.1} strokeLinecap="round"
+                  initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 1.1, delay: 0.15 + i * 0.12, ease: [0.22, 1, 0.36, 1] }} />
+                {!reduced && st[b] !== "off" && (
+                  <motion.g key={hot ? "hot" : "calm"} initial={{ opacity: 0 }} animate={{ opacity: hot ? 1 : 0.5 }} transition={{ duration: 0.6, delay: 1.1 }}>
+                    {[0, 1, 2].map((k) => (
+                      <circle key={k} r={hot ? 4.5 : 3} fill="url(#pulse)">
+                        {/* negative begin: every pulse is already on its way, none waits at the corner */}
+                        <animateMotion dur={hot ? "1.8s" : "4.6s"} begin={`-${k * (hot ? 0.6 : 1.53) + i * 0.37}s`} repeatCount="indefinite" path={d}
+                          keyPoints="0;1" keyTimes="0;1" calcMode="spline" keySplines="0.45 0 0.55 1" />
+                      </circle>
+                    ))}
+                  </motion.g>
+                )}
+              </g>
+            )
+          })}
+        </svg>
+        {NODES.map((n, i) => {
+          const s = st[n.id]
+          const ring = { work: "bg-ink shadow-[0_0_0_6px_rgb(245_244_240/.12),0_0_24px_rgb(245_244_240/.5)]", done: "bg-pass shadow-[0_0_0_5px_rgb(60_207_145/.14)]",
+            wait: "bg-review shadow-[0_0_0_5px_rgb(232_169_58/.16)]", off: "border border-dashed border-ink/30", idle: "border-[1.5px] border-ink/55 bg-night" }[s]
           return (
-            <g key={a + b}>
-              <motion.path d={d} fill="none" stroke="url(#wire)" strokeWidth={hot ? 2 : 1.4} strokeLinecap="round"
-                initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 1.1, delay: 0.15 + i * 0.12, ease: [0.22, 1, 0.36, 1] }} />
-              {!reduced && st[b] !== "off" && (
-                <motion.g key={hot ? "hot" : "calm"} initial={{ opacity: 0 }} animate={{ opacity: hot ? 1 : 0.55 }} transition={{ duration: 0.6, delay: 1.1 }}>
-                  {[0, 1, 2].map((k) => (
-                    <circle key={k} r={hot ? 5 : 3.5} fill="url(#pulse)">
-                      {/* negative begin: every pulse is already on its way, none waits at the corner */}
-                      <animateMotion dur={hot ? "1.8s" : "4.6s"} begin={`-${k * (hot ? 0.6 : 1.53) + i * 0.37}s`} repeatCount="indefinite" path={d}
-                        keyPoints="0;1" keyTimes="0;1" calcMode="spline" keySplines="0.45 0 0.55 1" />
-                    </circle>
-                  ))}
-                </motion.g>
-              )}
-            </g>
+            <motion.div key={n.id} className="absolute w-[180px] -translate-x-1/2" style={{ left: `${n.x}%`, top: `${n.y}%` }}
+              initial={{ opacity: 0, y: 8, filter: "blur(6px)" }} animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+              transition={{ ...spring, delay: 0.05 + i * 0.07 }}>
+              <span className={cx("absolute left-1/2 top-0 block h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full transition-[background-color,box-shadow] duration-500", ring)}>
+                {(s === "work" || s === "wait") && <span className={cx("absolute inset-0 animate-ping rounded-full opacity-50 motion-reduce:hidden", s === "work" ? "bg-ink" : "bg-review")} />}
+              </span>
+              <div className="pt-6 text-center">
+                <div className="eyebrow text-ink-3">{String(i + 1).padStart(2, "0")}</div>
+                <div className="mt-1.5 truncate text-[16px] font-light tracking-[-0.01em]">{n.title.replace("{s1}", names?.system1 || "System 1").replace("{s2}", names?.system2 || "System 2")}</div>
+                <div className="mt-1 text-[12.5px] leading-snug text-ink-3">{s === "wait" ? "Waiting for sign-in" : s === "off" ? "Not set up" : s === "work" ? "Working now" : n.sub}</div>
+              </div>
+            </motion.div>
           )
         })}
-      </svg>
-      {NODES.map((n, i) => {
-        const s = st[n.id]
-        const Icon = n.icon
-        return (
-          <motion.div key={n.id}
-            initial={{ opacity: 0, scale: 0.92, filter: "blur(6px)" }} animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
-            transition={{ ...spring, delay: 0.05 + i * 0.07 }}
-            className="absolute w-[148px] -translate-x-1/2 -translate-y-1/2" style={{ left: `${n.x}%`, top: `${n.y}%` }}>
-            <div className={cx("glass spot rounded-xl p-3.5 shadow-[var(--float)] transition-[box-shadow,translate] duration-500 ease-[cubic-bezier(.22,1,.36,1)] hover:-translate-y-0.5 hover:shadow-[0_18px_44px_-14px_rgb(0_0_0/.28),0_0_0_1px_rgb(255_255_255/.06)]",
-              s === "work" && "shadow-[0_0_0_1.5px_rgb(214_211_204/.7),0_16px_40px_-14px_rgb(214_211_204/.45)]")}>
-              <div className="flex items-center justify-between">
-                <div className={cx("grid h-9 w-9 place-items-center rounded-lg text-ink-2",
-                  s === "off" ? "bg-ink/20" : "bg-white/[.04] text-mist shadow-[inset_0_0_0_1px_rgb(255_255_255/.1)]")}>
-                  <Icon className="h-[18px] w-[18px]" strokeWidth={1.9} />
-                </div>
-                <Dot tone={s === "work" ? "work" : s === "done" ? "ok" : s === "wait" ? "warn" : s === "off" ? "off" : "idle"} pulse={s === "work" || s === "wait"} />
-              </div>
-              <div className="mt-3 truncate text-[14px] font-semibold tracking-[-0.01em]">{n.title.replace("{s1}", names?.system1 || "System 1").replace("{s2}", names?.system2 || "System 2")}</div>
-              <div className="mt-0.5 text-[11.5px] leading-snug text-ink-3">
-                {s === "wait" ? "Waiting for sign-in" : s === "off" ? "Not set up" : n.sub}
-              </div>
-            </div>
-          </motion.div>
-        )
-      })}
+      </div>
     </div>
   )
 }
 
-// Show the most recent run, customer activity and shortcuts into the rest of the app.
+const EASE = [0.16, 1, 0.3, 1] as const
+const inView = (delay = 0) => ({
+  initial: { opacity: 0, y: 24, filter: "blur(8px)" },
+  whileInView: { opacity: 1, y: 0, filter: "blur(0px)", transitionEnd: { filter: "none" } },
+  viewport: { once: true, amount: 0.2 },
+  transition: { duration: 0.8, ease: EASE, delay },
+})
+const SCREENS = [
+  { id: "run", title: "New run", text: "Pick the BAM Report and the cases, then start. Nothing runs until you press Start." },
+  { id: "live", title: "Live run", text: "Follow each case as its documents and snapshots arrive." },
+  { id: "mc", title: "Mission Control", text: "Choose the bundles to send for review and read the results." },
+  { id: "map", title: "Documents map", text: "See how each client's instructions and documents fit together." },
+  { id: "report", title: "Daily report", text: "The day's summary: what was checked, held and sent." },
+  { id: "clean", title: "Clear all", text: "Remove this tool's output when you want a fresh start." },
+]
+
+// The tool's own landing page: a full-width hero with one clear action, the run's live flow, then what is inside.
 export function Home({ overview, live, go }: { overview: any; live: any; go: (v: any, run?: string | null) => void }) {
   const mapRun = (overview?.runs || []).find((r: any) => r.hasMap)
-  const [map, setMap] = useState<any>(null)
-  const [open, setOpen] = useState<TimelineFocus | null>(null)
-  useEffect(() => {
-    let alive = true
-    if (mapRun) get(`map?run=${mapRun.name}`).then((m) => alive && setMap(m)).catch(() => alive && setMap(null))
-    return () => { alive = false }
-  }, [mapRun?.name])
-  const mcData = useMcRun(mapRun?.name)
+  const mcData = useMcRun(mapRun?.name)                 // a send started from the console still lights Mission Control
   const ix = useMemo(() => (mcData ? mcIndex(mcData) : null), [mcData])
-  // the customers Mission Control is working on come first, then the biggest
-  const customers = useMemo(() => {
-    const busy = (c: any) => (c.sub_worktypes || []).some((t: any) => laneState((t.time_clusters || []).flatMap((k: any) => k.instructions || []), ix, map?.instructions || {}).state === "reviewing")
-    return (map?.customers || []).filter((c: any) => c.instructions > 1)
-      .map((c: any) => ({ c, busy: busy(c) }))
-      .sort((a: any, b: any) => (b.busy ? 1 : 0) - (a.busy ? 1 : 0) || b.c.instructions - a.c.instructions)
-      .slice(0, 6).map((e: any) => e.c)
-  }, [map, ix])
-  const nameOf = (cust: string) => (map?.customers || []).find((c: any) => c.client_number === cust)?.client_names?.[0]
   const running = live?.job && live.job.code === null
 
   return (
     <div>
-      <section className="spot relative overflow-hidden rounded-2xl bg-surface px-12 pt-12 pb-8 shadow-[var(--lift)]">
-        <div className="pointer-events-none absolute -top-40 -right-24 h-[420px] w-[620px] rounded-full bg-[radial-gradient(closest-side,rgb(255_255_255/.05),transparent)]" />
-        <div className="relative flex items-start justify-between gap-10">
-          <div className="max-w-[620px]">
-            <Eyebrow caret>Statics daily oversight</Eyebrow>
-            <h1 className="display mt-5 text-[46px] font-normal">
-              Every instruction, checked end to end.{" "}
-              <span className="text-ink/35">Documents, snapshots and review in one connected flow.</span>
-            </h1>
+      <section className="relative flex min-h-[560px] h-[calc(100vh-56px)] items-end overflow-hidden">
+        <motion.img src="/art/step-review.webp" alt="" aria-hidden className="absolute inset-0 h-full w-full object-cover object-[50%_30%]"
+          initial={{ scale: 0.94, opacity: 0 }} animate={{ scale: 1.03, opacity: 1 }} transition={{ duration: 2, ease: EASE }} />
+        <div className="absolute inset-0 bg-[linear-gradient(to_top,var(--color-night)_4%,rgb(10_10_10/.8)_34%,rgb(10_10_10/.25)_70%,transparent)]" />
+        <div className="relative mx-auto flex w-full max-w-[1280px] flex-wrap items-end justify-between gap-10 px-10 pb-16">
+          <div className="max-w-3xl">
+            <motion.div {...inView()}><Eyebrow>AI Statics Review</Eyebrow></motion.div>
+            <motion.h1 {...inView(0.05)} className="display mt-6 text-[clamp(44px,5.6vw,84px)]">
+              Every instruction,<br />checked end to end.
+            </motion.h1>
+            <motion.p {...inView(0.12)} className="mt-6 max-w-xl text-[17px] leading-relaxed text-ink-2">
+              Documents, account snapshots and the Mission Control review, in one connected flow.
+            </motion.p>
           </div>
-          <div className="flex shrink-0 flex-col items-end gap-2 pt-2">
-            <Button size="lg" onClick={() => go(running ? "live" : "run")}>
-              {running ? "Open the live run" : "Start a run"} <ArrowRight className="h-4 w-4" />
-            </Button>
-            <span className="text-[12px] text-ink-3">{running ? live.job.label : "Choose the BAM Report and the cases"}</span>
-          </div>
-        </div>
-        <div className="relative mt-6 -mx-2">
-          <SystemsDiagram live={live} overview={overview} mcBusy={!!ix?.live.length} />
+          <motion.button {...inView(0.2)} onClick={() => go(running ? "live" : "run")} whileTap={{ scale: 0.97 }}
+            className="inline-flex h-16 shrink-0 items-center gap-3 rounded-full bg-ink px-10 text-[18px] font-medium text-night shadow-[0_14px_40px_-14px_rgb(245_244_240/.55)] transition-colors hover:bg-[#fbfaf7]">
+            {running ? "Open the live run" : "Start a run"} <ArrowRight className="h-5 w-5" />
+          </motion.button>
         </div>
       </section>
 
-      <section className="mt-10">
-        <div className="mb-5 flex items-end justify-between">
+      <section className="mx-auto max-w-[1280px] border-t border-line px-10 pt-24">
+        <div className="mb-14 flex flex-wrap items-end justify-between gap-6">
           <div>
-            <Eyebrow>Documents map</Eyebrow>
-            <h2 className="title mt-2 text-[24px] font-medium">
-              How the instructions fit together
-              {mapRun && <span className="text-ink-3"> · {runLabel(mapRun.name)}</span>}
-            </h2>
+            <motion.div {...inView()}><Eyebrow>How a run works</Eyebrow></motion.div>
+            <motion.h2 {...inView(0.05)} className="display mt-5 text-[clamp(32px,3.6vw,48px)]">From the BAM Report<br />to a checked result.</motion.h2>
           </div>
-          {mapRun && <Button kind="ghost" onClick={() => go("map", mapRun.name)}>Open the documents map <ArrowRight className="h-4 w-4" /></Button>}
+          <motion.p {...inView(0.1)} className="max-w-xs text-[15px] leading-relaxed text-ink-2">The circles light up live while a run is going.</motion.p>
         </div>
-        <AnimatePresence initial={false}>
-          {ix?.live.map((b) => (
-            <motion.div key={b.gid} initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={spring} className="mb-4">
-              <NowCard b={b} client={nameOf(b.client)} onMap={map ? () => setOpen({ gid: b.gid }) : undefined}
-                account={(iid) => map?.instructions?.[iid]?.client_account_number} />
-            </motion.div>
-          ))}
-        </AnimatePresence>
-        {customers.length ? (
-          <LayoutGroup id="home-map">
-            <div className="grid grid-cols-3 items-start gap-4">
-              {customers.map((c: any, i: number) => (
-                <CustomerCard key={c.client_number} customer={c} instructions={map.instructions} mc={ix} index={i}
-                  onOpen={(f) => setOpen({ customer: c.client_number, ...f })} />
-              ))}
-            </div>
-          </LayoutGroup>
-        ) : (
-          <div className="card px-8 py-10 text-[15px] text-ink-2">
-            {mapRun ? "The latest run has no customer with more than one instruction." :
-              "The mapping appears here after the first run has downloaded its cases (the coordinator writes it once every case is settled)."}
-          </div>
-        )}
+        <SystemsDiagram live={live} overview={overview} mcBusy={!!ix?.live.length} />
       </section>
-      {open && mapRun && <TimelineExplorer run={mapRun.name} system1={overview?.names?.system1 || "System 1"}
-        focus={open} mc={ix} onClose={() => setOpen(null)} />}
+
+      <section className="mx-auto max-w-[1280px] border-t border-line px-10 py-24">
+        <motion.div {...inView()}><Eyebrow>Inside this tool</Eyebrow></motion.div>
+        <motion.h2 {...inView(0.05)} className="display mt-5 mb-14 text-[clamp(32px,3.6vw,48px)]">Everything for the daily review.</motion.h2>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          {SCREENS.map((s, i) => (
+            <motion.button key={s.id} {...inView(0.04 * i)} onClick={() => go(s.id)} whileTap={{ scale: 0.985 }}
+              className="card spot group flex min-h-[190px] flex-col p-7 text-left transition-shadow duration-500 hover:shadow-[0_0_0_1px_rgb(255_255_255/.16)]">
+              <div className="flex items-center justify-between">
+                <span className="eyebrow text-ink-3">{String(i + 1).padStart(2, "0")}</span>
+                <ArrowRight className="h-4 w-4 text-ink-3 transition-transform duration-300 group-hover:translate-x-0.5 group-hover:text-ink" />
+              </div>
+              <h3 className="title mt-auto text-[22px] font-light">{s.title}</h3>
+              <p className="mt-2 text-[14px] leading-relaxed text-ink-2">{s.text}</p>
+            </motion.button>
+          ))}
+        </div>
+      </section>
     </div>
   )
 }

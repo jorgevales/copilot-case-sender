@@ -1,6 +1,6 @@
 "use client"
 import { AnimatePresence, LayoutGroup, motion, MotionConfig } from "framer-motion"
-import { Activity, FileText, LayoutGrid, Network, Play, Send, Settings2, Telescope, Trash2 } from "lucide-react"
+import { Settings2 } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { get, spring, usePoll } from "@/lib/api"
 import { cx, Dot } from "@/components/ui"
@@ -24,24 +24,24 @@ type Names = { system1: string; system2: string }
 // Each module is a card on the tools page; its screens become the tabs of the top bar once it is open.
 // A new module adds its own entry here (group = the name LIVE and the server's LIVE_ROUTES know it by).
 const MODULES: { group: string; title: (n: Names) => string; text: (n: Names) => string; art: string
-  screens: { id: View; label: string; icon: any }[] }[] = [
+  screens: { id: View; label: string }[] }[] = [
   {
     group: "AI Statics Review", title: () => "AI Statics Review", art: "/art/step-report.webp",
     text: (n) => `Checks each day's static changes end to end: ${n.system1} documents, ${n.system2} snapshots and the Mission Control review.`,
     screens: [
-      { id: "home", label: "Overview", icon: LayoutGrid },
-      { id: "run", label: "New run", icon: Play },
-      { id: "live", label: "Live run", icon: Activity },
-      { id: "mc", label: "Mission Control", icon: Send },
-      { id: "map", label: "Documents map", icon: Network },
-      { id: "report", label: "Daily report", icon: FileText },
-      { id: "clean", label: "Clear all", icon: Trash2 },
+      { id: "home", label: "Overview" },
+      { id: "run", label: "New run" },
+      { id: "live", label: "Live run" },
+      { id: "mc", label: "Mission Control" },
+      { id: "map", label: "Documents map" },
+      { id: "report", label: "Daily report" },
+      { id: "clean", label: "Clear all" },
     ],
   },
   {
     group: "Population", title: (n) => `Explore ${n.system1} queues`, art: "/art/step-gather.webp",
     text: (n) => `Drop the BAM report or paste the ${n.system1} reports to see every dealing case whose client also has a static case.`,
-    screens: [{ id: "explore", label: "Explore queues", icon: Telescope }],
+    screens: [{ id: "explore", label: "Explore queues" }],
   },
 ]
 // The modules approved for live (the S:\...\Live checkout of the 'live' branch); test shows them all.
@@ -98,7 +98,7 @@ export default function Page() {
                       screens: m.screens.map((s) => s.label), open: () => go(m.screens[0].id),
                     }))} />
                   ) : (
-                    <div className="mx-auto max-w-[1280px] px-10 py-10">
+                    <div className={view === "home" ? "" : "mx-auto max-w-[1280px] px-10 py-10"}>   {/* the Overview is a full-width landing */}
                       {view === "home" && <Home overview={overview.data} live={live.data} go={go} />}
                       {view === "run" && <NewRun overview={overview.data} busy={!!running} onStarted={() => go("live")} />}
                       {view === "live" && <LiveRun live={live.data} overview={overview.data} go={go} />}
@@ -139,13 +139,12 @@ function TopBar({ module: mod, view, go, test, job, running, lost }: {
         <span className="text-[13px] text-ink-3">/</span>
         <LayoutGroup id="tabs">
           <nav className="scroll-thin flex min-w-0 items-center gap-0.5 overflow-x-auto">
-            {mod.screens.map(({ id, label, icon: Icon }) => {
+            {mod.screens.map(({ id, label }) => {
               const on = view === id
               return (
                 <motion.button key={id} onClick={() => go(id)} whileTap={{ scale: 0.97 }} aria-current={on ? "page" : undefined}
                   className={cx("relative flex h-8 shrink-0 items-center gap-2 rounded-full px-3 text-[13px] font-medium transition-colors", on ? "text-ink" : "text-ink-2 hover:text-ink")}>
                   {on && <motion.span layoutId="tab-pill" className="absolute inset-0 rounded-full bg-white/[.09] shadow-[inset_0_0_0_1px_rgb(255_255_255/.08)]" />}
-                  <Icon className={cx("relative h-[15px] w-[15px]", on ? "text-sky" : "text-ink-3")} strokeWidth={1.8} />
                   <span className="relative whitespace-nowrap">{label}</span>
                   {((id === "live" && job?.kind === "run") || (id === "mc" && job?.kind === "send")) && running && <span className="relative"><Dot tone="work" pulse /></span>}
                 </motion.button>

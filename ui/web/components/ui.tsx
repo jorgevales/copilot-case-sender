@@ -228,7 +228,7 @@ export function Empty({ icon, title, text, action }: { icon: ReactNode; title: s
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={spring}
       className="card flex flex-col items-center px-10 py-16 text-center">
-      <div className="mb-5 grid h-14 w-14 place-items-center rounded-xl bg-white/[.04] text-mist shadow-[inset_0_0_0_1px_rgb(255_255_255/.1)]">{icon}</div>
+      <div className="mb-5 grid place-items-center text-ink-3 [&_svg]:h-8 [&_svg]:w-8 [&_svg]:stroke-[1.4]">{icon}</div>
       <div className="title text-[20px] font-semibold">{title}</div>
       <p className="mt-2 max-w-md text-[15px] text-ink-2">{text}</p>
       {action && <div className="mt-6">{action}</div>}
