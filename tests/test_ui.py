@@ -1,6 +1,7 @@
 """The UI's server (ui/server.py): questions are found in the output and answered through stdin, uploads are checked,
 and the server refuses other host names and POSTs without its header.  Synthetic data only."""
 import json
+import re
 import sys
 import threading
 import time
@@ -419,9 +420,46 @@ def test_the_side_bar_plans_one_system2_case_per_account_with_its_client_number(
     assert plan["mode"] == "s2" and plan["day"]
 
 
-def test_the_side_bar_runs_part2_and_reports_completed(base, monkeypatch):
-    """Sign-in check answered -> go -> Part 2 finishes -> the panel's status says Completed."""
-    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"))
+def snapshot(path, customer="CUST-1", instrument="Fund A", account="PS7", company=True):
+    """A System 2 snapshot with only the parts Fill capture reads (synthetic)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sections = {"Account header": {"Account Name": "NAME", "Account Code": {"value": account},
+                                   "Instrument": instrument if isinstance(instrument, dict) else {"value": instrument}}}
+    if company:
+        sections["Company Details"] = {"fields": {"Customer ID": {"value": customer}}}
+    path.write_text(json.dumps({"Account Summary": {"metadata": {"csvMatches": [{"Client Number": "FROM-S1"}]}, "sections": sections}}), "utf-8")
+    return path
+
+
+def test_fill_capture_takes_customer_id_fund_and_account_only_from_system2(base):
+    cap, why = QB.capture_of(snapshot(base / "a.json"))
+    assert cap == {"customer": "CUST-1", "account": "PS7", "fund": "Fund A", "funds": ["Fund A"]} and not why
+    cap, why = QB.capture_of(snapshot(base / "b.json", company=False))      # never the System 1 Client Number instead
+    assert cap is None and "Customer ID (Company Details)" in why
+    two = {"value": "Fund A Fund B", "links": [{"text": "Fund A"}, {"text": "Fund B"}]}
+    cap, _ = QB.capture_of(snapshot(base / "c.json", instrument=two))
+    assert cap["fund"] == "Fund A" and cap["funds"] == ["Fund A", "Fund B"]       # first one used, the bar warns softly
+    assert QB.capture_of(base / "missing.json")[0] is None
+
+
+def test_each_extraction_replaces_its_own_category_and_a_new_day_starts_empty(base, monkeypatch):
+    folder = base / "bar"
+    row = lambda iid, typ, stage="QC": {"Instruction ID": iid, "Type": typ, "Stage": stage, "Account Number": "A" + iid}
+    assert QB.keep_extraction(folder, [row("S1", "Static", "Review"), row("R1", "Repurchase")]) == "every category"
+    assert QB.keep_extraction(folder, [row("R2", "REPURCHASE")]) == "Repurchases"          # only Repurchases replaced
+    slots = QB.read_extraction(folder)["slots"]
+    assert [r["Instruction ID"] for r in slots["statics"]] == ["S1"] and [r["Instruction ID"] for r in slots["REPURCHASE"]] == ["R2"]
+    csv = QB.extracted_csv(folder)
+    assert csv["statics"].startswith("Stage,Assigned_to,Type") and '"R2"' in csv["dealing"][0] and csv["dealing"][1] == ""
+    monkeypatch.setattr(QB.P, "today", lambda: "2099-01-01")
+    assert QB.read_extraction(folder)["slots"]["statics"] == []
+
+
+def test_assign_to_me_runs_the_snapshots_then_case_ended_fills_todays_table(base, monkeypatch):
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
+    bar = QB.Bar(cfg, None)
+    QB.keep_extraction(bar.folder, [{"Instruction ID": "Q1", "Type": "PURCHASE", "Stage": "QC", "Account Number": "PS7", "Client Number": "C2"},
+                                    {"Instruction ID": "S1", "Type": "Static", "Stage": "Review", "Account Number": "A1"}])
 
     class Proc:
         def poll(self):
@@ -430,48 +468,74 @@ def test_the_side_bar_runs_part2_and_reports_completed(base, monkeypatch):
     def fake_part(part, paths, rt):
         def work():
             c = TP.P.Control(paths)
-            seq = wait_for(c.check_seq)
-            c.answer_check("part2", seq, True)
+            c.answer_check("part2", wait_for(c.check_seq), True)
             wait_for(c.is_go)
+            snapshot(paths.snapshot("PS7", TP.P.today()))
             c.finished("part2", saved=1, failed=0)
         threading.Thread(target=work, daemon=True).start()
         return Proc()
 
     monkeypatch.setattr(QB.RP, "start_part", fake_part)
-    bar = QB.Bar(cfg, None)
+    import asyncio
 
     async def go():
-        import asyncio
-        status = await bar.handle(None, "run", {"rows": [{"id": "Q1", "account": "PS7", "client": "C2"}]})
-        assert status["state"] == "checking"
-        for _ in range(200):
-            if bar.status["state"] in ("done", "failed"):
-                break
-            await asyncio.sleep(0.05)
-    import asyncio
+        listed = await bar.handle(None, "list")
+        assert sorted(r["id"] for r in listed["rows"]) == ["Q1", "S1"]
+        after = await bar.handle(None, "assign", {"rows": [r for r in listed["rows"] if r["id"] == "Q1"]})
+        assert [r["id"] for r in after["rows"]] == ["S1"] and after["mine"][0]["state"] == "queued"   # moved to My cases
+        await bar.run_batch([c for c in bar.mine() if c["state"] == "queued"])
     asyncio.run(go())
-    assert bar.status["state"] == "done" and "1 of 1 account snapshot ready" in bar.status["text"], bar.status
+    mine = bar.mine()[0]
+    assert mine["state"] == "ready" and mine["capture"]["customer"] == "CUST-1", mine
+    asyncio.run(bar.handle(None, "name", {"name": "Jo Bloggs"}))
+    out = asyncio.run(bar.handle(None, "ended", {"id": "Q1"}))
+    assert out["mine"] == [] and out["ended"][0] | {"at": ""} == {"id": "Q1", "account": "PS7", "worktype": "Purchase", "completed": "Jo Bloggs",
+                                                                  "referred": "No", "status": "End", "copied": False, "at": ""}
+    assert "Q1" not in [r["id"] for r in out["rows"]]                                   # an ended case never comes back
+    assert asyncio.run(bar.handle(None, "copied", {"ids": ["Q1"]}))["ended"][0]["copied"] is True
 
 
-def test_the_side_bar_refuses_a_second_run_while_one_is_going(base):
-    bar = QB.Bar(types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases")), None)
-    bar.status = {"state": "running", "text": "x"}
+def test_extract_redoes_a_step_whose_page_went_away_but_never_clicks_next_twice():
     import asyncio
-    assert asyncio.run(bar.handle(None, "run", {"rows": [{"id": "Q", "account": "A"}]}))["state"] == "running"
+    calls = []
+
+    class Page:
+        pages = [[{"Instruction ID": f"A{i}"} for i in range(40)], [{"Instruction ID": "B1"}]]
+        at, broke = 0, False
+
+        def is_closed(self):
+            return False
+
+        async def wait_for_load_state(self, *a, **k):
+            pass
+
+        async def evaluate(self, _js, step):
+            calls.append(step)
+            if step == "pages":
+                return 2
+            if step == "scrape":
+                if self.at == 0 and not self.broke:
+                    self.broke = True
+                    raise RuntimeError("Execution context was destroyed, most likely because of a navigation")
+                return self.pages[self.at]
+            if step == "next":
+                self.at += 1
+                raise RuntimeError("Execution context was destroyed")      # the click reloaded the page
+            return None
+
+    rows = asyncio.run(QB.extract(Page(), lambda t: None))
+    assert len(rows) == 41 and calls.count("next") == 1 and calls.count("scrape") == 3
 
 
-def test_the_app_saves_only_the_side_bar_fields_and_reuses_a_running_bar(base, monkeypatch):
+def test_the_assistant_is_not_started_twice_on_the_same_port(base, monkeypatch):
     c = types.SimpleNamespace(runtime_root=str(base / "rt"), systems_cdp_port=9224)
-    (base / "rt" / "qc-bar").mkdir(parents=True)
-    TP.P.write_json(base / "rt" / "qc-bar" / "state.json", {"state": "ready", "port": 9224, "at": TP.P.now()})   # one running
-    assert UI.start_qc_bar(c, [{"id": "Q1", "account": "PS7", "psdf": True, "secret": "never kept"}]) == {"ok": True, "started": False}
-    saved = TP.P.read_json(base / "rt" / "qc-bar" / "queue.json")
-    assert saved["rows"][0]["account"] == "PS7" and saved["rows"][0]["psdf"] is True and "secret" not in saved["rows"][0]
-    with pytest.raises(ValueError):
-        UI.start_qc_bar(c, "not a list")
-    UI.stop_qc_bar(c)
-    assert (base / "rt" / "qc-bar" / "stop").exists()
-
+    QB.bar_folder(c).mkdir(parents=True)
+    TP.P.write_json(QB.bar_folder(c) / "state.json", {"state": "ready", "port": 9224, "at": TP.P.now()})
+    started = []
+    monkeypatch.setattr(UI.subprocess, "Popen", lambda *a, **k: started.append(a) or types.SimpleNamespace(poll=lambda: None))
+    assert UI.start_qc_bar(c) == {"ok": True, "started": False} and not started
+    TP.P.write_json(QB.bar_folder(c) / "state.json", {"state": "ready", "port": 9223, "at": TP.P.now()})   # port changed
+    assert UI.start_qc_bar(c)["started"] and started
 
 def test_the_side_bar_script_parses(base):
     import shutil
@@ -481,7 +545,7 @@ def test_the_side_bar_script_parses(base):
         pytest.skip("Node is not installed")
     f = base / "bar.js"
     f.write_text(QB.script_for("https://example.invalid", anywhere=True), "utf-8")
-    assert "__ORIGIN__" not in f.read_text("utf-8") and "__ANYWHERE__" not in f.read_text("utf-8")
+    assert not re.search(r"__[A-Z0-9]+__", f.read_text("utf-8").replace("/*__ALLGOOD__*/", ""))
     assert "innerHTML" not in QB.BAR_JS.split("*/")[-1].split("(() =>", 1)[1]   # strict pages (Trusted Types) refuse it
     out = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
@@ -490,7 +554,6 @@ def test_the_side_bar_script_parses(base):
 def test_the_side_bar_report_names_hosts_by_letter_and_counts_tabs(base):
     """The report is for the reviewing Copilot: it never holds a host, address or path; the app gets counts."""
     cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"))
-    (base / "rt" / "qc-bar").mkdir(parents=True)
     r = QB.Report(cfg, "s1.example.internal")
     rows = [{"host": r.host("https://s1.example.internal/app/inbox?id=1"), "system1": True, "framed": False, "bar": False, "note": "x"},
             {"host": r.host("https://portal.example.internal/home"), "system1": False, "framed": True, "bar": True, "note": ""}]
@@ -499,7 +562,7 @@ def test_the_side_bar_report_names_hosts_by_letter_and_counts_tabs(base):
     text = r.file.read_text("utf-8")
     assert "example.internal" not in text and "C:\\Users" not in text and "/app/" not in text
     assert "host A (the System 1 address in setup)" in text and "host B" in text and "inside a frame" in text
-    state = TP.P.read_json(base / "rt" / "qc-bar" / "state.json")
+    state = TP.P.read_json(QB.bar_folder(cfg) / "state.json")
     assert state["tabs"] == {"tabs": 2, "system1": 1, "withBar": 1} and state["state"] == "failed"
     assert "example.internal" not in json.dumps(state)
 
@@ -549,7 +612,7 @@ def test_a_port_that_is_not_open_is_opened_with_its_own_remembered_profile(base,
     def popen(flags, **k):
         started.append(flags); up["v"] = True
     monkeypatch.setattr(RP.subprocess, "Popen", popen)
-    for port, name in ((9224, "profile-systems-9224"), (9223, "profile-systems")):
+    for port, name in ((9224, f"profile-systems-9224-{RP.USER}"), (9223, f"profile-systems-9223-{RP.USER}")):
         up["v"] = False
         cfg = types.SimpleNamespace(systems_cdp_port=port, system1_url="https://a/x/", system2_url="", edge_executable="msedge.exe",
                                     runtime_root=str(base / "rt"))

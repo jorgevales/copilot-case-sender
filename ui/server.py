@@ -215,28 +215,27 @@ def start_job(kind, cmd, label, groups=(), *, config=None, run_dir=None):
         return JOB
 
 
-# ---------------------------------------------------------------------------------------------- the System 1 side bar
+# ---------------------------------------------------------------------------------------------- the assistant (System 1 side bar)
 
 QC_BAR_SCRIPT = PROJECT / "orchestrator" / "qc_bar.py"
 QC_BAR: subprocess.Popen | None = None
-QC_FIELDS = ("id", "account", "amount", "client", "name", "type", "fund", "fundType")
-
-
 APP_URL = ""                                        # this window's own address (set when the server starts)
+KEEP_EVERY = 20                                     # seconds between the looks that keep the assistant running
 
 
-def start_qc_bar(c, rows) -> dict:
-    """Save the QC Dealing list for the side bar (it reads it again every 2 s) and start the bar unless one is already
-    running on the port in Settings (the bar opens that Edge itself when the port is not open yet)."""
+def qb():
+    import qc_bar as QB                             # noqa: E402  (the assistant's own files: per Windows user)
+    return QB
+
+
+def start_qc_bar(c) -> dict:
+    """Start the assistant unless one is already running on the port in Settings (it opens that Edge itself, with the
+    app and the System 1 / System 2 tabs that are not open yet)."""
     global QC_BAR
-    if not isinstance(rows, list) or len(rows) > 5000:
-        raise ValueError("no QC Dealing list was sent")
-    clean = [{**{k: str(r.get(k) or "")[:200] for k in QC_FIELDS}, "psdf": bool(r.get("psdf"))} for r in rows if isinstance(r, dict)]
-    folder = Path(c.runtime_root) / "qc-bar"
+    folder = qb().bar_folder(c)
     folder.mkdir(parents=True, exist_ok=True)
-    P.write_json(folder / "queue.json", {"rows": clean, "at": P.now()})
-    port = int(c.systems_cdp_port)
-    if qc_bar_status(c)["running"] and qc_bar_status(c).get("port") == port:
+    st = qc_bar_status(c)
+    if st["running"] and st.get("port") == int(c.systems_cdp_port):
         return {"ok": True, "started": False}
     (folder / "stop").unlink(missing_ok=True)
     log = open(folder / "qc-bar.log", "ab")
@@ -244,18 +243,26 @@ def start_qc_bar(c, rows) -> dict:
                                *([f"--app={APP_URL}"] if APP_URL else [])], cwd=str(PROJECT),
                               stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    try:                                            # a bar that cannot start says why at once
-        QC_BAR.wait(3)
-        tail = (folder / "qc-bar.log").read_text("utf-8", "replace").strip().splitlines()[-1:]
-        raise RuntimeError("the side bar could not start: " + (tail[0] if tail else "see qc-bar.log"))
-    except subprocess.TimeoutExpired:
-        return {"ok": True, "started": True}
+    return {"ok": True, "started": True}
+
+
+def keep_qc_bar() -> None:
+    """While the app is open the assistant is always there (user, 2026-12-11): started with the app, started again if
+    it stopped - except while a review run drives System 1 itself."""
+    while True:
+        try:
+            c = sender.load_config()
+            if JOB is None or JOB.code() is not None or JOB.kind != "run":
+                start_qc_bar(c)
+        except Exception:                           # noqa: BLE001 - no settings yet: nothing to start
+            pass
+        time.sleep(KEEP_EVERY)
 
 
 def qc_bar_status(c) -> dict:
-    """What the side bar last saw (counts and steps only; qc_bar.py writes it every 3 s) + whether one is running now:
-    its status is fresh - also a side bar started by an earlier window of this app."""
-    state = P.read_json(Path(c.runtime_root) / "qc-bar" / "state.json", {}) or {}
+    """What the assistant last saw (counts and steps only; qc_bar.py writes it every 3 s) + whether one is running now:
+    its status is fresh - also an assistant started by an earlier window of this app."""
+    state = P.read_json(qb().bar_folder(c) / "state.json", {}) or {}
     try:
         age = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(state.get("at", ""))).total_seconds()
     except (TypeError, ValueError):
@@ -264,12 +271,13 @@ def qc_bar_status(c) -> dict:
 
 
 def open_app(url: str) -> None:
-    """In the systems Edge - the one with the debugging port from Settings, opened on that port when it is not open yet
-    (one Edge for the app, System 1, System 2 and the side bar - user, 2026-12-11).  Your default browser only when
-    there are no settings yet or that Edge cannot be opened (the console says why)."""
+    """In the systems Edge - the one with the debugging port from Settings, opened on that port when it is not open yet,
+    with the System 1 and System 2 tabs that are not open there yet (one Edge for the app, System 1, System 2 and the
+    assistant - user, 2026-12-11).  Your default browser only when there are no settings yet or that Edge cannot be
+    opened (the console says why)."""
     try:
         import run_pipeline as RP                   # noqa: E402  (the menu's Edge opener)
-        RP.open_systems_edge(sender.load_config(), None, "", extra=[url])
+        RP.open_systems_edge(sender.load_config(), None, "12", extra=[url])
         return
     except Exception as exc:                        # noqa: BLE001
         print(f"The systems Edge could not be opened ({exc}) - opening the app in your default browser", flush=True)
@@ -278,8 +286,7 @@ def open_app(url: str) -> None:
 
 def stop_qc_bar(c) -> None:
     if qc_bar_status(c)["running"]:
-        P.write_json(Path(c.runtime_root) / "qc-bar" / "stop", {"at": P.now()})
-
+        P.write_json(qb().bar_folder(c) / "stop", {"at": P.now()})
 
 # ---------------------------------------------------------------------------------------------- reading the files
 
@@ -804,7 +811,9 @@ def api_get(route: str, q: dict):
     c = cfg()
     arg = lambda k: (q.get(k) or [""])[0]
     if route == "qc-bar/status":
-        return qc_bar_status(cfg())
+        return qc_bar_status(c)
+    if route == "explore/extracted":                # the assistant's Extract all cases, for the paste boxes
+        return qb().extracted_csv(qb().bar_folder(c))
     if route == "overview":
         folder = reports_folder(c)
         reports = sorted(({"name": n, "mtime": t} for n, t in names_in(folder).items()
@@ -917,8 +926,6 @@ def api_post(route: str, body: dict, raw: bytes, headers):
         start_job("run", cmd, body.get("label") or mode, config=c, run_dir=paths.run)
         stop_qc_bar(c)                                  # a review run drives System 1 itself: the side bar steps aside
         return {"ok": True}
-    if route == "qc-bar/start":                     # Explore queues -> the System 1 side bar (QC Dealing)
-        return start_qc_bar(c, body.get("rows"))
     if route == "clean":
         if body.get("confirmation") != "CLEAN":
             raise ValueError("type CLEAN to confirm")
@@ -1108,11 +1115,18 @@ def serve(port: int | None = None, open_browser: bool = True):
     print(f"CCLA AI - Statics Daily Oversight is open at {url}\nKeep this window open while you use it: closing it "
           "closes the UI and ends a run it started.", flush=True)
     if open_browser:
-        open_app(url)
+        open_app(url)                               # the app + System 1 + System 2 tabs in the systems Edge
+        threading.Thread(target=keep_qc_bar, daemon=True).start()   # the assistant starts at once, beside the intro
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        if open_browser:                            # the assistant lives as long as the app
+            try:
+                stop_qc_bar(sender.load_config())
+            except Exception:                       # noqa: BLE001
+                pass
     return 0
 
 

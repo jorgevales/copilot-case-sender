@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -256,11 +257,15 @@ def open_missing_tabs(port: int, urls) -> None:
             sender.cdp_http(port, "/json/new?" + quote(url, safe=":/?&=%#"), 3, method="PUT")
 
 
+USER = re.sub(r"[^A-Za-z0-9._-]", "_", os.environ.get("USERNAME") or os.environ.get("USER") or "user")
+
+
 def edge_profile(cfg, port: int) -> Path:
-    """The systems Edge's own remembered profile for this port (sign in once, it is remembered): a separate profile is
-    what lets it open its debugging port while your normal Edge is open (user, 2026-12-11: it must always open, as the
-    AI review's did).  Port 9223 keeps the AI review's existing profile, so its sign-ins stay."""
-    return Path(cfg.runtime_root) / ("profile-systems" if port == 9223 else f"profile-systems-{port}")
+    """The systems Edge's own remembered profile, per port and per Windows user (sign in once, it is remembered): a
+    separate profile is what lets it open its debugging port while your normal Edge is open (user, 2026-12-11: it must
+    always open, as the AI review's did), and one per person because several people start the tool from the same
+    folder on S: (two Edges cannot share a profile, nor should they share sign-ins)."""
+    return Path(cfg.runtime_root) / f"profile-systems-{port}-{USER}"
 
 
 def open_systems_edge(cfg, rt=None, systems: str = "12", extra=()) -> str:

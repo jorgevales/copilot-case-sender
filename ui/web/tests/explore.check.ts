@@ -1,6 +1,6 @@
 // Self-check for lib/explore.ts (run: node ui/web/tests/explore.check.ts - Node 22.18+ reads TypeScript; run by tests/test_ui.py)
 import assert from "node:assert/strict"
-import { allCases, barRows, caseTable, exportRows, filterRows, fromBam, fromFrontEnd, fundType, linked, NO_FILTERS, parseCsv, QC_DEALING, toHtml } from "../lib/explore.ts"
+import { allCases, caseTable, exportRows, filterRows, fromBam, fromFrontEnd, fundType, linked, NO_FILTERS, parseCsv, QC_DEALING, toHtml } from "../lib/explore.ts"
 
 const head = "Stage,Assigned_to,Type,Account Number,Client Number,Received Date,Due Date,Pended Until,Creation Date,Amount,Instruction ID,Fund Name,Client Name,Sub WorkType"
 const statics = [head,
@@ -53,5 +53,4 @@ assert.deepEqual(["CBF Church of England Deposit Fund", "Public Sector Deposit F
 const qc = allCases(fromFrontEnd(statics, ["", [head, "QC,ROLE:QCOfficer,PURCHASE,PS7,C2,,,,,1,Q1,COIF Charities Investment Fund,x,",
   "QC,ROLE:QCOfficer,PURCHASE,A1,C1,,,,,1,Q2,F,x,", "QC,cat,PURCHASE,A5,C5,,,,,1,Q3,F,x,"].join("\n"), ""]))
 assert.deepEqual(filterRows(qc, QC_DEALING).map((r) => r.id), ["Q1"])
-assert.deepEqual(barRows(qc), [{ id: "Q1", account: "PS7", amount: "1", client: "C2", name: "x", type: "PURCHASE", fund: "COIF Charities Investment Fund", fundType: "Investment", psdf: true }])
 console.log("explore checks passed")

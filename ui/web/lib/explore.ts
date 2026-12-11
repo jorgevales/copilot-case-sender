@@ -142,9 +142,6 @@ export function caseTable(rows: Row[]) {
   }
 }
 
-/** What the System 1 side bar gets: the QC Dealing cases, only the fields it shows and System 2 needs. */
-export const barRows = (rows: Row[]) => filterRows(rows, QC_DEALING).map((r) => ({
-  id: r.id, account: r.f.account, amount: r.f.amount, client: r.client, name: r.name, type: r.f.type, fund: r.f.fund, fundType: r.fundType, psdf: r.psdf }))
 
 /** [label, count] by kind, biggest first. */
 export function countBy(cases: Case[]): [string, number][] {

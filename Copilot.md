@@ -83,7 +83,11 @@ them; a stash `azure-reviewer-wip` is parked). The shared core moved from `3_cop
   Systems Edge on `systems_cdp_port` always opens (user, 2026-12-11) with a remembered profile per port
   (`edge_profile`: 9223 = `profile-systems`, else `profile-systems-<port>`); the app opens there too (`server.open_app`).
   Using the user's own profile was tried and dropped: Edge cannot open a port while the normal Edge runs.
-  One side bar at a time (`qc-bar\owner`).
+  One side bar at a time (`qc-bar\<user>\owner`). The side bar = the **assistant** (2026-12-11): Extract all cases
+  (`qc_extract.js` steps), All good Repo/Purchase (`qc_allgood.js`), Assign to me -> My cases -> background Part 2 ->
+  Fill capture (System 2 only: Company Details > Customer ID, Account header > Instrument / Account Code), Case ended ->
+  ended table (Copy new). Panel <-> qc_bar.py via console.debug + page.evaluate (bindings do not reach foreign tabs).
+  Never commit the user's `Combined JavaScript file (.js).js` (real hosts; the repo is public).
   **Settings screen** = the setup as a form (`settings_view` / `save_settings_form`: only NEW problems block).
 - **Site redesign** (2026-12-10, user): black/grey + the template's cream type (no navy/purple/pink), CCLA × FNZ logo
   intro on every open (`Intro.tsx`), landing page (`Landing.tsx`, plain internal wording) -> "Open the tools" -> one

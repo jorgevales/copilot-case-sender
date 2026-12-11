@@ -1,13 +1,13 @@
 "use client"
 import { AnimatePresence, motion } from "framer-motion"
 import { Check, ClipboardCopy, Download, FileSpreadsheet, UploadCloud } from "lucide-react"
-import { useMemo, useRef, useState } from "react"
-import { post, spring } from "@/lib/api"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { get, post, spring, usePoll } from "@/lib/api"
 import { col, countBy, exportRows, fromBam, fromFrontEnd, Group, linked, Population, Table, toHtml, toTsv } from "@/lib/explore"
 import { Button, Chip, cx, Empty, PageHead, Spinner } from "../ui"
 import { CasesTable } from "./CasesTable"
 
-type Source = { bam?: { name: string; table: Table }; statics: string; dealing: string[] }
+type Source = { bam?: { name: string; table: Table }; statics: string; dealing: string[]; extracted?: string }   // extracted = when the assistant read them
 const NONE = ["", "", ""]                                // the QC Dealing pastes: Repurchases, Purchases, Transfers
 const PASTES: [("statics" | number), string][] = [["statics", "All Statics"], [0, "Repurchases"], [1, "Purchases"], [2, "Transfers"]]
 let kept: Source = { statics: "", dealing: NONE }        // survives switching screens (the page unmounts this one)
@@ -16,9 +16,14 @@ let kept: Source = { statics: "", dealing: NONE }        // survives switching s
 const SHOWN = ["Instruction ID", "RequestId", "Type", "Worktype", "Sub WorkType", "Account Number", "Client Account Number",
   "Amount", "Fund Name", "Fund", "Stage", "Process Status", "Assigned_to", "Received Date", "Due Date"]
 
-export function BamExplorer({ system1, system2 }: { system1: string; system2: string }) {
+export function BamExplorer({ system1 }: { system1: string; system2?: string }) {
   const [src, setSrc] = useState<Source>(kept)
   const set = (s: Source) => { kept = s; setSrc(s) }
+  // the assistant's "Extract all cases" fills the paste boxes by itself (each category as it was last extracted today)
+  const extracted = usePoll(() => get<{ at: string; statics: string; dealing: string[] }>("explore/extracted").catch(() => null), 3000).data
+  useEffect(() => {
+    if (extracted?.at && extracted.at !== kept.extracted) set({ statics: extracted.statics, dealing: extracted.dealing, extracted: extracted.at })
+  }, [extracted?.at])
   const [tab, setTab] = useState<"cases" | "list" | "map">("cases")
   const result = useMemo(() => {
     try {
@@ -35,6 +40,7 @@ export function BamExplorer({ system1, system2 }: { system1: string; system2: st
       <PageHead eyebrow="Population" title={`Explore ${system1} queues`}
         sub={`Drop the BAM report, or paste the ${system1} reports, to see every case with filters, and every dealing case whose client also has a static case.`} />
       <Sources src={src} set={set} system1={system1} />
+      {src.extracted && <p className="mt-3 text-[13px] text-ink-3">Filled from the assistant's Extract all cases in {system1}, last at {new Date(src.extracted).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</p>}
       {error && <p role="alert" className="mt-4 text-[14px] text-fail">{error}</p>}
       {p && <>
         <div className="mt-8 flex flex-wrap items-end justify-between gap-4">
@@ -53,7 +59,7 @@ export function BamExplorer({ system1, system2 }: { system1: string; system2: st
           text="No Client Number has both a static case and a dealing case in this population." /> :
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={tab} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4, transition: { duration: 0.12 } }} transition={spring}>
-              {tab === "cases" ? <CasesTable p={p} names={{ system1, system2 }} actions={(t, n) => <Actions table={() => t} count={n} file="Cases" />} />
+              {tab === "cases" ? <CasesTable p={p} actions={(t, n) => <Actions table={() => t} count={n} file="Cases" />} />
                 : tab === "list" ? <Clients p={p} groups={groups} /> : <LinkMap p={p} groups={groups} />}
             </motion.div>
           </AnimatePresence>}

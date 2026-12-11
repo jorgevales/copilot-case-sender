@@ -1,172 +1,354 @@
-// The System 1 side bar (QC Dealing), drawn by orchestrator/qc_bar.py on every System 1 tab of the systems Edge.
-// Its own closed shadow root: System 1's styles never reach it and it never reads or changes System 1's page.
-// Every value from the reports is set as text, and the panel is built element by element (no innerHTML, no inline
-// <style>): pages with strict security rules (Trusted Types, CSP) would refuse those and the panel would never show.
-// ORIGIN = the start of system1_url (qc_bar.start_of): only pages whose address starts like it get the panel.
-// The ORIGIN / ANYWHERE placeholders are filled in by qc_bar.py (ANYWHERE = System 1 is inside a frame of this page).
+// The assistant: a side bar on every System 1 queue page, drawn by orchestrator/qc_bar.py (user, 2026-12-11).
+// Its own closed shadow root: System 1's styles never reach it, and it reads or clicks System 1 only when YOU press one
+// of its buttons (Extract all cases, All good Repo / Purchase, Fill capture).
+// Built element by element (no innerHTML, no inline <style>): pages with Trusted Types / CSP would refuse those.
+// Placeholders filled by qc_bar.py: ORIGIN (start of system1_url), ANYWHERE (System 1 is in a frame of this page),
+// SYSTEM1 / SYSTEM2 (your names), LOGOS (the CCLA and FNZ logos as element trees) and the ALL_GOOD scripts.
 (() => {
-  const ORIGIN = __ORIGIN__, ANYWHERE = __ANYWHERE__, S2 = __SYSTEM2__, S1 = __SYSTEM1__   // your names (Settings)
+  const ORIGIN = __ORIGIN__, ANYWHERE = __ANYWHERE__, S2 = __SYSTEM2__, S1 = __SYSTEM1__, LOGOS = __LOGOS__
   if (window.top !== window || !(ANYWHERE || location.href.startsWith(ORIGIN))) return
   if (document.getElementById("ccla-qc-bar") || window.__cclaQcBarMounting) return
   if (window.__cclaQcBarRemove) window.__cclaQcBarRemove()        // an earlier panel the page threw away: start clean
   window.__cclaQcBarMounting = true
-  const KEY = "ccla-qc-bar", W = 392
+  /*__ALLGOOD__*/
+  const KEY = "ccla-qc-bar", W = 420, DEALING = ["REPURCHASE", "PURCHASE", "TRANSFER"]
   const CSS = `
     :host { all: initial }
     * { box-sizing: border-box; margin: 0; font-family: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif }
-    .bar { position: fixed; z-index: 2147483647; top: 0; right: 0; height: 100vh; width: ${W}px; display: flex; flex-direction: column;
-      background: rgb(16 16 16 / .94); backdrop-filter: blur(24px) saturate(160%); color: #f5f4f0;
-      box-shadow: -1px 0 0 rgb(255 255 255 / .08), -24px 0 60px -30px rgb(0 0 0 / .8);
-      transform: translateX(0); transition: transform .42s cubic-bezier(.22,1,.36,1); font-size: 13px }
+    .bar, .tab { position: fixed; z-index: 2147483647 }
+    .bar { top: 0; right: 0; height: 100vh; width: ${W}px; display: flex; flex-direction: column; font-size: 13px; color: #f5f4f0;
+      background: rgb(14 14 14 / .96); backdrop-filter: blur(24px) saturate(160%);
+      box-shadow: -1px 0 0 rgb(255 255 255 / .08), -24px 0 60px -30px rgb(0 0 0 / .8); transition: transform .42s cubic-bezier(.22,1,.36,1) }
     .bar.shut { transform: translateX(${W}px) }
-    .tab { position: fixed; z-index: 2147483647; top: 50%; right: 0; transform: translateY(-50%); width: 30px; padding: 14px 0; border: 0;
-      cursor: pointer; background: #f3efe6; color: #1c1b18; border-radius: 8px 0 0 8px; writing-mode: vertical-rl;
-      font: 600 12px/1 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; letter-spacing: .04em;
-      box-shadow: -8px 0 24px -12px rgb(0 0 0 / .6); transition: transform .42s cubic-bezier(.22,1,.36,1), opacity .2s }
+    .tab { top: 50%; right: 0; transform: translateY(-50%); width: 32px; padding: 16px 0; border: 0; cursor: pointer;
+      background: #101010; color: #f5f4f0; border-radius: 8px 0 0 8px; writing-mode: vertical-rl; letter-spacing: .04em;
+      font: 600 12px/1 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+      box-shadow: -1px 0 0 rgb(255 255 255 / .1), -8px 0 24px -12px rgb(0 0 0 / .7); transition: transform .42s cubic-bezier(.22,1,.36,1), opacity .2s }
     .tab:active { transform: translateY(-50%) scale(.96) }
-    .tab.hide { opacity: 0; pointer-events: none; transform: translateY(-50%) translateX(30px) }
-    header { padding: 18px 18px 14px; display: flex; align-items: flex-start; gap: 10px }
-    .eyebrow { font: 500 10.5px/1 "IBM Plex Mono", Consolas, monospace; letter-spacing: .08em; text-transform: uppercase; color: rgb(245 244 240 / .46) }
-    h1 { font-size: 21px; font-weight: 400; letter-spacing: -.02em; margin-top: 7px }
-    h1 b { font-weight: 600 }
-    .icon { margin-left: auto; width: 30px; height: 30px; border: 0; border-radius: 6px; cursor: pointer; background: rgb(255 255 255 / .06);
-      color: #f5f4f0; font-size: 16px; transition: background .15s }
+    .tab.hide { opacity: 0; pointer-events: none; transform: translateY(-50%) translateX(32px) }
+    header { padding: 16px 18px 12px; display: flex; align-items: center; gap: 10px }
+    .brand { display: flex; align-items: center; gap: 8px }
+    .brand svg { height: 18px; width: auto; display: block }
+    .brand svg :is(path, polygon, circle, ellipse, polyline) { fill: #f5f4f0 }
+    .x { font-size: 11px; color: rgb(245 244 240 / .46) }
+    .you { margin-left: auto; border: 0; background: none; color: rgb(245 244 240 / .55); font-size: 12px; cursor: pointer; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+    .you:hover { color: #f5f4f0 }
+    .icon { width: 30px; height: 30px; border: 0; border-radius: 6px; cursor: pointer; background: rgb(255 255 255 / .06); color: #f5f4f0; font-size: 16px; flex: none }
     .icon:hover { background: rgb(255 255 255 / .12) }
-    .tools { display: flex; align-items: center; gap: 10px; padding: 9px 18px; border-block: 1px solid rgb(255 255 255 / .08);
-      color: rgb(245 244 240 / .68); font-size: 12.5px }
-    .tools label { display: flex; align-items: center; gap: 9px; cursor: pointer }
-    .tools span:last-child { margin-left: auto }
+    .intro { position: absolute; inset: 0; z-index: 5; display: grid; place-content: center; justify-items: center; gap: 18px; background: #0e0e0e;
+      animation: curtain .7s cubic-bezier(.4,0,1,1) 1.9s forwards }
+    .intro .brand svg { height: 30px; opacity: 0; animation: rise 1.1s cubic-bezier(.22,1,.36,1) forwards }
+    .intro .brand .x { opacity: 0; animation: rise 1.1s cubic-bezier(.22,1,.36,1) .25s forwards }
+    .intro .brand svg:last-child { animation-delay: .45s }
+    .intro .line { width: 160px; height: 1px; background: linear-gradient(90deg, transparent, #f5f4f0, transparent); transform: scaleX(0); animation: draw 1.2s cubic-bezier(.22,1,.36,1) .6s forwards }
+    @keyframes rise { from { opacity: 0; transform: translateY(14px); filter: blur(10px) } to { opacity: 1; transform: none; filter: none } }
+    @keyframes draw { to { transform: scaleX(1) } }
+    @keyframes curtain { to { opacity: 0; visibility: hidden } }
+    .ask { position: absolute; inset: 0; z-index: 4; display: grid; place-content: center; gap: 12px; padding: 40px; background: #0e0e0e; text-align: center }
+    .ask p { color: rgb(245 244 240 / .6); font-size: 12.5px; line-height: 1.5 }
+    .ask h2 { font-size: 19px; font-weight: 400; letter-spacing: -.02em }
+    .eyebrow { font: 500 10.5px/1 "IBM Plex Mono", Consolas, monospace; letter-spacing: .08em; text-transform: uppercase; color: rgb(245 244 240 / .46) }
+    .body { flex: 1; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .15) transparent; padding-bottom: 8px }
+    .sec { padding: 12px 18px; border-top: 1px solid rgb(255 255 255 / .07) }
+    .head { margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px }
+    .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
+    .act { height: 36px; border: 0; border-radius: 7px; cursor: pointer; background: rgb(255 255 255 / .07); color: #f5f4f0; font-size: 12.5px; font-weight: 600;
+      box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08); transition: background .15s, transform .1s ease-out }
+    .act:hover { background: rgb(255 255 255 / .12) } .act:active { transform: scale(.98) }
+    .act.main { grid-column: span 2; background: #f3efe6; color: #1c1b18; box-shadow: none } .act.main:hover { background: #fbfaf7 }
+    .act:disabled { opacity: .4; pointer-events: none }
+    .note { margin-top: 8px; font-size: 12px; color: rgb(245 244 240 / .6); display: flex; gap: 8px; align-items: center }
+    .msg { margin: 10px 18px 0; padding: 10px 12px; border-radius: 7px; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; display: flex; gap: 10px }
+    .msg.ok { background: rgb(60 207 145 / .12); color: #a6f0cf } .msg.bad { background: rgb(242 107 107 / .13); color: #ffb4b4 }
+    .msg button { margin-left: auto; align-self: flex-start; border: 0; background: none; color: inherit; cursor: pointer; font-size: 14px }
+    .warn { margin: 10px 18px 0; padding: 8px 12px; border-radius: 7px; background: rgb(232 169 58 / .14); color: #f6d39a; font-size: 12.5px; font-weight: 600 }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px }
+    .chip { height: 26px; padding: 0 10px; border: 0; border-radius: 6px; cursor: pointer; background: rgb(255 255 255 / .06); color: rgb(245 244 240 / .7); font-size: 12px; font-weight: 600 }
+    .chip.on { background: #f3efe6; color: #1c1b18 }
+    .field { width: 100%; height: 34px; border: 0; border-radius: 7px; padding: 0 10px; background: rgb(255 255 255 / .06); color: #f5f4f0; font-size: 12.5px; outline: none;
+      box-shadow: inset 0 0 0 1px rgb(255 255 255 / .1) }
+    .field:focus { box-shadow: inset 0 0 0 1.5px #f3efe6 }
+    .tools { display: flex; align-items: center; gap: 10px; padding: 10px 2px 4px; color: rgb(245 244 240 / .68); font-size: 12.5px }
+    .tools label { display: flex; align-items: center; gap: 9px; cursor: pointer } .tools span:last-child { margin-left: auto }
     input[type=checkbox] { appearance: none; width: 16px; height: 16px; border-radius: 4px; flex: none; cursor: pointer; margin: 0;
-      box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .3); display: grid; place-content: center; transition: background .12s, box-shadow .12s }
+      box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .3); display: grid; place-content: center }
     input[type=checkbox]:checked, input[type=checkbox]:indeterminate { background: #f3efe6; box-shadow: none }
     input[type=checkbox]:checked::after { content: ""; width: 8px; height: 4px; border: solid #1c1b18; border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg) }
     input[type=checkbox]:indeterminate::after { content: ""; width: 8px; height: 2px; background: #1c1b18 }
-    ul { list-style: none; padding: 6px 8px; overflow-y: auto; flex: 1; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .15) transparent }
-    li { display: grid; grid-template-columns: 16px 1fr auto; gap: 4px 11px; align-items: center; padding: 10px; border-radius: 6px; cursor: pointer;
-      transition: background .12s }
-    li:hover { background: rgb(255 255 255 / .04) }
-    li.on { background: rgb(243 239 230 / .07) }
-    li > input { grid-row: span 2 }
+    ul { list-style: none; padding: 0 }
+    li.case { display: grid; grid-template-columns: 16px 1fr auto; gap: 5px 11px; align-items: center; padding: 10px; margin: 0 -10px; border-radius: 7px; cursor: pointer }
+    li.case:hover { background: rgb(255 255 255 / .04) } li.case.on { background: rgb(243 239 230 / .07) }
+    li.case > input { grid-row: span 3; align-self: start; margin-top: 2px }
     .top { display: flex; align-items: center; gap: 8px; min-width: 0 }
     .acct { font: 600 12.5px "IBM Plex Mono", Consolas, monospace; padding: 2px 6px; margin-left: -6px; border-radius: 4px }
     .acct.psdf { background: #15234a; color: #bccbff }
-    .amount { font: 500 12.5px "IBM Plex Mono", Consolas, monospace; color: rgb(245 244 240 / .85); font-variant-numeric: tabular-nums }
-    .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-    .type { font-size: 11.5px; font-weight: 600; letter-spacing: .02em; color: rgb(245 244 240 / .68); text-align: right }
-    .meta { grid-column: 2 / 4; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: rgb(245 244 240 / .46); font-size: 11.5px }
-    .chip { font: 500 11px "IBM Plex Mono", Consolas, monospace; padding: 2px 6px; border-radius: 4px; background: rgb(255 255 255 / .06); color: rgb(245 244 240 / .8) }
-    .psdf { background: #15234a; color: #bccbff }
-    .inv { background: rgb(240 200 80 / .14); color: #f3dc8a; font-family: inherit }
-    .empty { padding: 40px 24px; text-align: center; color: rgb(245 244 240 / .46); line-height: 1.5 }
-    footer { padding: 14px 18px 18px; border-top: 1px solid rgb(255 255 255 / .08); display: grid; gap: 10px }
-    .run { height: 42px; border: 0; border-radius: 8px; cursor: pointer; background: #f3efe6; color: #1c1b18; font-size: 14px; font-weight: 600;
-      transition: transform .1s ease-out, opacity .15s, background .15s }
-    .run:hover { background: #fbfaf7 }
-    .run:active { transform: scale(.98) }
-    .run:disabled { opacity: .35; pointer-events: none }
-    .status { display: none; gap: 9px; align-items: flex-start; padding: 10px 12px; border-radius: 6px; line-height: 1.45; font-size: 12.5px;
-      background: rgb(255 255 255 / .05) }
+    .amount { font: 500 12.5px "IBM Plex Mono", Consolas, monospace; color: rgb(245 244 240 / .85) }
+    .type { font-size: 11.5px; font-weight: 600; letter-spacing: .02em; color: rgb(245 244 240 / .75); text-align: right }
+    .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgb(245 244 240 / .55); font-size: 12px }
+    .fund { justify-self: end; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 4px; background: rgb(255 255 255 / .06); color: rgb(245 244 240 / .75) }
+    .fund.inv { background: rgb(240 200 80 / .14); color: #f3dc8a }
+    .idline { grid-column: 2 / 4; display: flex; align-items: center; gap: 6px }
+    .iid { font: 500 11.5px "IBM Plex Mono", Consolas, monospace; color: rgb(245 244 240 / .8); user-select: all }
+    .copy { border: 0; border-radius: 5px; padding: 2px 7px; cursor: pointer; background: rgb(255 255 255 / .07); color: rgb(245 244 240 / .75); font-size: 11px; font-weight: 600 }
+    .copy:hover { background: rgb(255 255 255 / .14) }
+    .empty { padding: 14px 2px; color: rgb(245 244 240 / .46); line-height: 1.5; font-size: 12.5px }
+    .assign { width: 100%; margin-top: 10px; height: 40px; border: 0; border-radius: 8px; cursor: pointer; background: #f3efe6; color: #1c1b18; font-size: 13.5px; font-weight: 600 }
+    .assign:disabled { opacity: .35; cursor: not-allowed }
+    li.mine { padding: 10px; margin: 0 -10px 8px; border-radius: 7px; background: rgb(255 255 255 / .04); display: grid; gap: 7px }
+    .row2 { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+    .state { font-size: 11.5px; display: flex; gap: 7px; align-items: center; color: rgb(245 244 240 / .6) }
+    .state.failed { color: #ffb4b4 } .state.ready { color: #a6f0cf }
+    .cap { display: grid; grid-template-columns: 76px 1fr; gap: 3px 8px; font-size: 12px }
+    .cap span:nth-child(odd) { color: rgb(245 244 240 / .46) } .cap span:nth-child(even) { font-family: "IBM Plex Mono", Consolas, monospace }
+    .soft { font-size: 11.5px; color: #f6d39a; line-height: 1.4 }
+    .btns { display: flex; gap: 6px; flex-wrap: wrap }
+    .small { height: 30px; padding: 0 12px; border: 0; border-radius: 6px; cursor: pointer; background: rgb(255 255 255 / .08); color: #f5f4f0; font-weight: 600; font-size: 12px }
+    .small.light { background: #f3efe6; color: #1c1b18 } .small:disabled { opacity: .4; pointer-events: none }
+    table { width: 100%; border-collapse: collapse; font-size: 11.5px }
+    th { text-align: left; font-weight: 500; color: rgb(245 244 240 / .46); padding: 4px 4px }
+    td { padding: 5px 4px; border-top: 1px solid rgb(255 255 255 / .06); font-family: "IBM Plex Mono", Consolas, monospace }
+    tr.new td { color: #f5f4f0 } tr.old td { color: rgb(245 244 240 / .45) }
+    .link { border: 0; background: none; color: rgb(245 244 240 / .55); font-size: 11.5px; cursor: pointer; text-decoration: underline }
+    footer { padding: 10px 18px 14px; border-top: 1px solid rgb(255 255 255 / .08) }
+    .status { display: none; gap: 9px; align-items: flex-start; padding: 9px 12px; border-radius: 6px; line-height: 1.45; font-size: 12.5px; background: rgb(255 255 255 / .05) }
     .status.show { display: flex }
-    .status.done { background: rgb(60 207 145 / .12); color: #a6f0cf }
-    .status.failed { background: rgb(242 107 107 / .13); color: #ffb4b4 }
+    .status.done { background: rgb(60 207 145 / .12); color: #a6f0cf } .status.failed { background: rgb(242 107 107 / .13); color: #ffb4b4 }
     .status.paused { background: rgb(232 169 58 / .13); color: #f6d39a }
     .status button { margin-left: auto; flex: none; border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer; background: #f3efe6; color: #1c1b18; font-weight: 600; font-size: 12px }
-    .spin { width: 14px; height: 14px; flex: none; margin-top: 2px; border-radius: 50%; border: 2px solid rgb(255 255 255 / .2); border-top-color: #f5f4f0; animation: s .8s linear infinite }
+    .spin { width: 13px; height: 13px; flex: none; border-radius: 50%; border: 2px solid rgb(255 255 255 / .2); border-top-color: #f5f4f0; animation: s .8s linear infinite }
     @keyframes s { to { transform: rotate(360deg) } }
-    @media (prefers-reduced-motion: reduce) { .bar, .tab { transition: opacity .2s } .spin { animation-duration: 2s } }`
+    @media (prefers-reduced-motion: reduce) { .bar, .tab { transition: opacity .2s } .intro, .intro * { animation-duration: .01s !important; animation-delay: 0s !important } }`
 
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e }
-  let rows = [], status = { state: "idle" }, last = "", lost = false, loaded = false
+  const svg = ([tag, attrs, kids]) => {                      // a logo from its element tree (no HTML parsing anywhere)
+    const e = document.createElementNS("http://www.w3.org/2000/svg", tag)
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v)
+    kids.forEach((k) => e.append(svg(k)))
+    return e
+  }
+  const brand = () => { const b = el("span", "brand"); b.append(svg(LOGOS.ccla), el("span", "x", "×"), svg(LOGOS.fnz)); return b }
+  const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "")
+  const fundType = (n) => /deposit|psdf|public sector/i.test(n) ? "Deposit"
+    : /invest|equity|propert|bond|multi.?asset|fixed interest|income|ethical|better world|diversified|lamit|growth|balanced|cautious/i.test(n) ? "Investment" : ""
+  const title = (t) => String(t || "").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())
+  let data = { rows: [], status: { state: "idle" }, extract: {}, signin: null, mine: [], ended: [], name: "" }, last = "", lost = false, loaded = false, msg = null, naming = false
   let sel = new Set(JSON.parse(sessionStorage.getItem(KEY + "-sel") || "[]"))
+  let view = sessionStorage.getItem(KEY + "-view") || "qc", kind = sessionStorage.getItem(KEY + "-kind") || "", q = ""
   let open = localStorage.getItem(KEY + "-open") !== "0"
+  // Talking to qc_bar.py: a request is a console.debug line it reads; it answers by calling __cclaQcAnswer in the page
+  // (the purple pointer's channel on System 1).  No answer within 15 s = the link is lost.
+  const ASK = "__ccla_qc__:", waiting = new Map(); let seq = 0
+  window.__cclaQcAnswer = (id, r) => { const done = waiting.get(id); if (done) { waiting.delete(id); done(r) } }
+  const ask = (action, payload) => new Promise((resolve, reject) => {
+    const id = `${++seq}-${Math.random().toString(36).slice(2, 8)}`
+    waiting.set(id, resolve)
+    console.debug(ASK + JSON.stringify({ id, action, payload }))
+    setTimeout(() => { if (waiting.delete(id)) reject(new Error("no answer")) }, 15000)
+  })
+  const call = async (action, payload) => { try { const r = await ask(action, payload); lost = !r || !!r.error; return r && !r.error ? r : null } catch { lost = true; return null } }
 
   const mount = () => {
     if (!document.documentElement || !document.body) return setTimeout(mount, 50)   // init scripts run before the page exists
     try {
     const host = el("div"); host.id = "ccla-qc-bar"
     const root = host.attachShadow({ mode: "closed" })
-    try {                                           // a constructed sheet is allowed where an inline <style> is not
-      const sheet = new CSSStyleSheet(); sheet.replaceSync(CSS); root.adoptedStyleSheets = [sheet]
-    } catch { root.append(el("style", "", CSS)) }
-    const tab = el("button", "tab", "QC Dealing"); tab.title = "Show the QC Dealing bar"
+    try { const sheet = new CSSStyleSheet(); sheet.replaceSync(CSS); root.adoptedStyleSheets = [sheet] } catch { root.append(el("style", "", CSS)) }
+    const tab = el("button", "tab", "Assistant"); tab.title = "Show the assistant"
+    const you = el("button", "you"); you.title = "Your name in the ended-cases table - click to change it"
     const icon = el("button", "icon", "›"); icon.title = "Hide (the tab on the right brings it back)"; icon.setAttribute("aria-label", "Hide")
-    const n = el("span", "n"), count = el("span", "count"), list = el("ul"), box = el("div", "status"), run = el("button", "run", `Run ${S2}`)
-    const all = el("input", "all"); all.type = "checkbox"
-    const title = el("h1"); title.append(el("b", "", "QC Dealing"), " ", n)
-    const head = el("div"); head.append(el("div", "eyebrow", "CCLA AI · Explore queues"), title)
-    const header = el("header"); header.append(head, icon)
-    const label = el("label"); label.append(all, " Select all")
-    const tools = el("div", "tools"); tools.append(label, count)
-    const footer = el("footer"); footer.append(box, run)
-    const bar = el("aside", "bar"); bar.setAttribute("aria-label", "QC Dealing"); bar.append(header, tools, list, footer)
+    const header = el("header"); header.append(brand(), you, icon)
+    const msgBox = el("div"), warn = el("div"), body = el("div", "body")
+    // automations, always on top
+    const acts = el("div", "sec"), grid = el("div", "actions"), extractNote = el("div", "note")
+    const bExtract = el("button", "act main", "Extract all cases"), bRepo = el("button", "act", "All good Repo"), bPurchase = el("button", "act", "All good Purchase")
+    bExtract.title = `Reads every case in this ${S1} queue with the filters set now (Statics, Repurchases / Purchases / Transfers in QC, or none = all) and keeps them in the app`
+    grid.append(bExtract, bRepo, bPurchase); acts.append(grid, extractNote)
+    // dealing cases from the extraction
+    const listSec = el("div", "sec"), listHead = el("div", "head"), views = el("div", "chips"), kinds = el("div", "chips")
+    const search = el("input", "field"); search.placeholder = "Search instruction ID, account or client number"; search.spellcheck = false
+    const all = el("input"); all.type = "checkbox"; const label = el("label"); label.append(all, " Select all")
+    const count = el("span"), tools = el("div", "tools"); tools.append(label, count)
+    const list = el("ul"), assign = el("button", "assign", "Assign to me")
+    listSec.append(listHead, views, kinds, search, tools, list, assign)
+    const mineSec = el("div", "sec"), mineHead = el("div", "head"), mineList = el("ul"); mineSec.append(mineHead, mineList)
+    const endSec = el("div", "sec"), endHead = el("div", "head"), endTable = el("table"), endBtns = el("div", "btns")
+    endSec.append(endHead, endTable, endBtns)
+    body.append(acts, listSec, mineSec, endSec)
+    const box = el("div", "status"), footer = el("footer"); footer.append(box)
+    const bar = el("aside", "bar"); bar.setAttribute("aria-label", "CCLA assistant"); bar.append(header, msgBox, warn, body, footer)
+    // your name, asked once (after the logo intro) and remembered for your Windows user
+    const ask = el("div", "ask"), nameIn = el("input", "field"), nameOk = el("button", "small light", "Save")
+    nameIn.placeholder = "Your name"; nameIn.maxLength = 80
+    ask.append(el("div", "eyebrow", "Assistant"), el("h2", "", "What is your name?"), el("p", "", "It goes in the 'Completed' column of the cases you end. You can change it later at the top."), nameIn, nameOk)
+    const saveName = () => { const n = nameIn.value.trim(); if (!n) return nameIn.focus(); call("name", { name: n }).then((r) => { naming = false; if (r) data = { ...data, ...r }; paint() }) }
+    nameOk.onclick = saveName; nameIn.onkeydown = (e) => { if (e.key === "Enter") saveName() }
+    you.onclick = () => { naming = true; nameIn.value = data.name || ""; paint(); setTimeout(() => nameIn.focus(), 50) }
+    bar.append(ask)
+    if (!sessionStorage.getItem(KEY + "-intro")) {          // the app's opening: logos rise out of a blur, a light draws, it lifts
+      sessionStorage.setItem(KEY + "-intro", "1")
+      const intro = el("div", "intro"); intro.append(brand(), el("div", "line"), el("div", "eyebrow", "Assistant"))
+      bar.append(intro); setTimeout(() => intro.remove(), 3000)
+    }
     root.append(tab, bar)
     document.documentElement.appendChild(host)
-    // a page that redraws itself (replaces <body> or everything under <html>) gets the panel back at once
     const watch = new MutationObserver(() => { if (!host.isConnected && document.documentElement) document.documentElement.appendChild(host) })
     watch.observe(document.documentElement, { childList: true })
     window.__cclaQcBarRemove = () => { watch.disconnect(); host.remove(); clearInterval(timer); window.__cclaQcBarRemove = null }
 
-    const show = (v) => {
-      open = v; localStorage.setItem(KEY + "-open", v ? "1" : "0")
-      bar.classList.toggle("shut", !v); tab.classList.toggle("hide", v); tab.textContent = `QC Dealing · ${rows.length}`
-    }
+    const say = (text, ok) => { msg = { text, ok }; paint() }
+    const show = (v) => { open = v; localStorage.setItem(KEY + "-open", v ? "1" : "0"); bar.classList.toggle("shut", !v); tab.classList.toggle("hide", v) }
     const keep = () => sessionStorage.setItem(KEY + "-sel", JSON.stringify([...sel]))
-    const busy = () => ["checking", "running", "paused"].includes(status.state)
+    const copyText = (text, btn, label) => navigator.clipboard.writeText(text).then(() => { if (btn) { btn.textContent = "Copied"; setTimeout(() => (btn.textContent = label), 1200) } return true },
+      () => { say("The browser blocked copying - select the text and press Ctrl+C.", false); return false })
+    const copyBtn = (text, label = "Copy") => { const b = el("button", "copy", label); b.onclick = (e) => { e.stopPropagation(); copyText(text, b, label) }; return b }
+
+    // the dealing cases with what the views need (the app's rules: linked = its Client Number also has a static case;
+    // QC = ROLE:QCOfficer; PSDF = account starting PS)
+    const cases = () => {
+      const rows = data.rows.map((r) => ({ ...r, dealing: DEALING.includes(String(r.type || "").trim().toUpperCase()) }))
+      const statics = new Set(rows.filter((r) => !r.dealing).map((r) => r.client))
+      return rows.filter((r) => r.dealing).map((r) => ({ ...r, linked: statics.has(r.client), qc: norm(r.assigned) === "roleqcofficer",
+        psdf: String(r.account || "").trim().toUpperCase().startsWith("PS"), fundType: fundType(r.fund) }))
+    }
+    const shown = (every) => {
+      const words = q.toLowerCase().split(/\s+/).filter(Boolean)
+      return every.filter((r) => (view === "qc" ? !r.linked && r.qc : view === "linked" ? r.linked : true)
+        && (!kind || String(r.type).toUpperCase() === kind)
+        && words.every((w) => [r.id, r.account, r.client].some((v) => String(v || "").toLowerCase().includes(w))))
+    }
+    const chips = (box, items, value, set) => box.replaceChildren(...items.map(([v, l]) => {
+      const b = el("button", "chip" + (value === v ? " on" : ""), l); b.onclick = () => { set(v); paint() }; return b }))
+
+    const caseItem = (r) => {
+      const li = el("li", "case" + (sel.has(r.id) ? " on" : ""))
+      const cb = el("input"); cb.type = "checkbox"; cb.checked = sel.has(r.id); cb.tabIndex = -1
+      const top = el("span", "top"); top.append(el("span", "acct" + (r.psdf ? " psdf" : ""), r.account || "no account"))
+      if (r.amount) top.append(el("span", "amount", r.amount))
+      const idl = el("div", "idline"); idl.append(el("span", "iid", r.id || "no instruction ID"), copyBtn(r.id))
+      li.append(cb, top, el("span", "type", title(r.type)), el("span", "who", [r.client, r.name].filter(Boolean).join(" - ")),
+        el("span", "fund" + (r.fundType === "Investment" ? " inv" : ""), r.fundType || ""), idl)
+      li.title = r.fund || ""
+      li.onclick = () => { sel.has(r.id) ? sel.delete(r.id) : sel.add(r.id); keep(); paint() }
+      return li
+    }
+    const mineItem = (m) => {
+      const li = el("li", "mine"), top = el("div", "row2")
+      top.append(el("span", "acct", m.account || ""), el("span", "type", title(m.type)))
+      const idl = el("div", "row2"); idl.append(el("span", "iid", m.id), copyBtn(m.id))
+      const state = el("div", "state " + m.state)
+      if (m.state === "queued" || m.state === "running") state.append(el("span", "spin"))
+      state.append(el("span", "", m.state === "queued" ? (data.signin === false ? `Waiting - sign in to ${S2}` : `${S2} snapshot waiting`)
+        : m.state === "running" ? `${S2} snapshot running` : m.state === "ready" ? "Capture details ready" : `Snapshot problem: ${m.note}`))
+      li.append(top, idl, state)
+      const btns = el("div", "btns")
+      if (m.state === "ready" && m.capture) {
+        const cap = el("div", "cap")
+        for (const [l, k] of [["Customer ID", "customer"], ["Account", "account"], ["Fund", "fund"]]) cap.append(el("span", "", l), el("span", "", m.capture[k]))
+        li.append(cap)
+        if ((m.capture.funds || []).length > 1) li.append(el("div", "soft", `This account holds ${m.capture.funds.length} funds in ${S2}; Fill capture uses the first one (${m.capture.fund}).`))
+        const fill = el("button", "small light", "Fill capture"); fill.title = `In ${S1}'s Capture section: fills Client Number, Client Account Number and Fund Name`
+        fill.onclick = () => fillCapture(m.capture, fill); btns.append(fill)
+      }
+      if (m.state === "failed") { const r = el("button", "small", "Retry"); r.onclick = () => call("retry", { id: m.id }).then(refresh); btns.append(r) }
+      const end = el("button", "small", "Case ended"); end.title = "Moves it to today's ended-cases table"
+      end.onclick = () => { if (!data.name) { naming = true; paint(); return say("Add your name first - it goes in the 'Completed' column.", false) } call("ended", { id: m.id }).then(refresh) }
+      btns.append(end); li.append(btns)
+      return li
+    }
+    const endedRows = (rows) => rows.map((r) => [r.account, r.worktype, r.completed, r.referred, r.status].join("\t")).join("\n")
 
     const paint = () => {
-      if (loaded) sel = new Set([...sel].filter((id) => rows.some((r) => r.id === id)))   // a new paste drops cases that left
-      n.textContent = `· ${rows.length}`
-      tab.textContent = `QC Dealing · ${rows.length}`
-      list.replaceChildren(...(rows.length ? rows.map((r) => {
-        const li = el("li", sel.has(r.id) ? "on" : "")
-        const cb = el("input"); cb.type = "checkbox"; cb.checked = sel.has(r.id); cb.tabIndex = -1
-        // user, 2026-12-11: account number + amount first; underneath "Customer number - Customer name", then the fund type
-        const top = el("span", "top")
-        top.append(el("span", "acct" + (r.psdf ? " psdf" : ""), r.account || "no account"))
-        if (r.amount) top.append(el("span", "amount", r.amount))
-        const meta = el("div", "meta")
-        meta.append(el("span", "who", [r.client, r.name].filter(Boolean).join(" - ")))
-        if (r.fundType) meta.append(el("span", "chip" + (r.fundType === "Investment" ? " inv" : ""), r.fundType))
-        li.append(cb, top, el("span", "type", r.type), meta)
-        li.title = [r.id && `Instruction ${r.id}`, r.fund].filter(Boolean).join(" · ")
-        li.onclick = () => { sel.has(r.id) ? sel.delete(r.id) : sel.add(r.id); keep(); paint() }
-        return li
-      }) : [el("li", "empty", `No QC Dealing cases yet. Paste the reports in the app's Explore queues, then press “Show in ${S1} side bar”.`)]))
-      const picked = sel.size
-      all.checked = picked > 0 && picked === rows.length; all.indeterminate = picked > 0 && picked < rows.length
+      const every = cases()
+      if (loaded) sel = new Set([...sel].filter((id) => every.some((r) => r.id === id)))   // cases that left are dropped
+      ask.style.display = naming || (loaded && !data.name && !sessionStorage.getItem(KEY + "-skipname")) ? "grid" : "none"
+      you.textContent = data.name ? `You: ${data.name}` : "Add your name"
+      msgBox.replaceChildren(); msgBox.className = ""
+      if (msg) { msgBox.className = "msg " + (msg.ok ? "ok" : "bad"); const x = el("button", "", "✕"); x.onclick = () => { msg = null; paint() }; msgBox.append(el("span", "", msg.text), x) }
+      const signedOut = data.signin === false
+      warn.className = signedOut ? "warn" : ""; warn.textContent = signedOut ? `${S2} sign in needed` : ""
+      const ex = data.extract || {}
+      bExtract.disabled = ex.state === "running" || lost
+      bExtract.textContent = ex.state === "running" ? "Extracting…" : data.rows.length ? "Extract all cases again" : "Extract all cases"
+      extractNote.replaceChildren()
+      if (ex.text) { if (ex.state === "running") extractNote.append(el("span", "spin")); extractNote.append(el("span", "", ex.text)) }
+      // dealing list
+      listSec.style.display = every.length ? "" : "none"
+      listHead.replaceChildren(el("span", "eyebrow", `Dealing cases · ${every.length}`))
+      chips(views, [["qc", "QC Dealing"], ["all", "All dealing"], ["linked", "Linked to statics"]], view, (v) => { view = v; sessionStorage.setItem(KEY + "-view", v) })
+      chips(kinds, [["", "All types"], ["REPURCHASE", "Repurchase"], ["PURCHASE", "Purchase"], ["TRANSFER", "Transfer"]], kind, (v) => { kind = v; sessionStorage.setItem(KEY + "-kind", v) })
+      const rows = shown(every)
+      list.replaceChildren(...(rows.length ? rows.map(caseItem) : [el("li", "empty", "No case in this view.")]))
+      const visible = rows.filter((r) => sel.has(r.id)).length, picked = sel.size
+      all.checked = rows.length > 0 && visible === rows.length; all.indeterminate = visible > 0 && visible < rows.length
       count.textContent = picked ? `${picked} selected` : ""
-      run.disabled = !picked || busy() || lost
-      run.textContent = busy() ? `${S2} is running…` : `Run ${S2}${picked ? ` for ${picked} case${picked > 1 ? "s" : ""}` : ""}`
-      box.className = "status" + (status.state !== "idle" || lost ? " show " + (lost ? "failed" : status.state) : "")
+      assign.disabled = !picked || lost
+      assign.textContent = `Assign to me${picked ? ` (${picked})` : ""}`
+      assign.title = signedOut ? `Their ${S2} snapshots start once you are signed in` : `They move to My cases and their ${S2} snapshots start`
+      // my cases
+      mineSec.style.display = data.mine.length ? "" : "none"
+      mineHead.replaceChildren(el("span", "eyebrow", `My cases · ${data.mine.length}`))
+      mineList.replaceChildren(...data.mine.map(mineItem))
+      // today's ended cases, for Excel: Account Number, Worktype, Completed, Referred, Status
+      const ended = data.ended, fresh = ended.filter((r) => !r.copied)
+      endSec.style.display = ended.length ? "" : "none"
+      endHead.replaceChildren(el("span", "eyebrow", `Ended today · ${ended.length}`), el("span", "note", fresh.length ? `${fresh.length} not copied yet` : "all copied"))
+      const th = el("tr"); ["Account", "Worktype", "Completed", "Referred", "Status"].forEach((h) => th.append(el("th", "", h)))
+      endTable.replaceChildren(th, ...ended.map((r) => { const tr = el("tr", r.copied ? "old" : "new"); [r.account, r.worktype, r.completed, r.referred, r.status].forEach((v) => tr.append(el("td", "", v))); return tr }))
+      const cNew = el("button", "small light", `Copy new (${fresh.length})`); cNew.disabled = !fresh.length
+      cNew.title = "Copies only the rows not copied yet (paste them under your Excel sheet), then marks them copied"
+      cNew.onclick = () => copyText(endedRows(fresh), null).then((ok) => ok && call("copied", { ids: fresh.map((r) => r.id) }).then(refresh).then(() => say(`${fresh.length} row${fresh.length > 1 ? "s" : ""} copied - paste them in Excel.`, true)))
+      const cAll = el("button", "link", "Copy all today"); cAll.onclick = () => copyText(endedRows(ended), null).then((ok) => ok && say(`All ${ended.length} rows of today copied.`, true))
+      endBtns.replaceChildren(cNew, cAll)
+      // the snapshot run going now
+      const st = data.status
+      box.className = "status" + (st.state !== "idle" || lost ? " show " + (lost ? "failed" : st.state) : "")
+      footer.style.display = st.state !== "idle" || lost ? "" : "none"
       box.replaceChildren()
-      if (lost) box.append(el("span", "", "The side bar lost its link to the app. Open it again from Explore queues."))
-      else if (status.state !== "idle") {
-        if (["checking", "running"].includes(status.state)) box.append(el("span", "spin"))
-        box.append(el("span", "", (status.state === "done" ? "✓ " : "") + status.text))
-        if (status.state === "paused") { const b = el("button", "", "Continue"); b.onclick = () => call("resume"); box.append(b) }
+      if (lost) box.append(el("span", "", "The assistant lost its link to the app. Start Run.cmd ui again."))
+      else if (st.state !== "idle") {
+        if (["checking", "running"].includes(st.state)) box.append(el("span", "spin"))
+        box.append(el("span", "", (st.state === "done" ? "✓ " : "") + st.text))
+        if (st.state === "paused") { const b = el("button", "", "Continue"); b.onclick = () => call("resume").then(refresh); box.append(b) }
       }
     }
-    const call = async (action, data) => {
-      try { status = await window.__qcBar(action, data); lost = false } catch { lost = true }
-      paint()
-    }
     const refresh = async () => {
-      if (!host.isConnected) document.documentElement.appendChild(host)   // the page redrew itself: put the panel back
-      try {
-        const res = await window.__qcBar("list")
-        const now = JSON.stringify(res)
-        lost = false
-        if (now !== last) { last = now; loaded = true; rows = res.rows || []; status = res.status || status; paint() }
-      } catch { if (!lost) { lost = true; paint() } }
+      if (!host.isConnected) document.documentElement.appendChild(host)
+      const res = await call("list")
+      if (!res) return paint()
+      const now = JSON.stringify(res)
+      if (now !== last) { last = now; loaded = true; data = { ...data, ...res }; paint() }
     }
-    all.onchange = () => { sel = all.checked ? new Set(rows.map((r) => r.id)) : new Set(); keep(); paint() }
-    run.onclick = () => call("run", { rows: rows.filter((r) => sel.has(r.id)) })
+
+    // Fill capture: the user's "Fill Capture" userscript, unchanged, with the case's values from its System 2 snapshot only
+    const fillCapture = async (c, button) => {
+      const norm2 = (value) => String(value || "").replace(/\s+/g, " ").trim().toLowerCase(), sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+      function findContainer(label){return [...document.querySelectorAll('.awInfobox')].find(box=>{const text=box.querySelector('.awInfobox_header .awLabel');return text&&norm2(text.textContent)===norm2(label)})}
+      function setValue(input,value){const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;input.focus();setter.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));input.blur()}
+      async function fillText(label,value){const container=findContainer(label);if(!container)throw new Error(`${label} field not found.`);const input=container.querySelector('input.awTextInput_input[type="text"]');if(!input)throw new Error(`${label} input not found.`);if(input.disabled||input.readOnly)throw new Error(`${label} is not editable.`);setValue(input,value);await sleep(60);if(input.value!==value)throw new Error(`${label} value was not retained.`);return true}
+      async function fillFund(fund){const container=findContainer('Fund Name');if(!container)throw new Error('Fund Name field not found.');const dropdown=container.querySelector('.awDropdownList');if(!dropdown)throw new Error('Fund dropdown not found.');const selected=dropdown.querySelector('input.awTextInput_input[readonly]');if(selected&&norm2(selected.value)===norm2(fund))return true;const arrow=dropdown.querySelector('.awDropdownList_arrowIcon');(arrow||dropdown).click();let search=null;for(let i=0;i<20;i++){search=dropdown.querySelector('.awDropdownList_popup .awSearchField input.awTextInput_input');if(search)break;await sleep(25)}if(!search)throw new Error('Fund search input not found.');setValue(search,fund);let option=null;for(let i=0;i<40;i++){option=[...dropdown.querySelectorAll('.awDropdownList_popup [role="option"]')].find(el=>norm2(el.textContent)===norm2(fund));if(option)break;await sleep(50)}if(!option)throw new Error(`Exact fund not found: ${fund}`);option.click();for(let i=0;i<20;i++){if(selected&&norm2(selected.value)===norm2(fund))return true;await sleep(50)}throw new Error('Fund selection could not be verified.')}
+      const customerId = c.customer, accountNumber = c.account, fundName = c.fund
+      button.disabled = true; button.textContent = "Filling..."; const errors = []
+      try { await fillText('Client Number', customerId) } catch (error) { errors.push('Client Number: ' + error.message) }
+      try { await fillText('Client Account Number', accountNumber) } catch (error) { errors.push('Client Account Number: ' + error.message) }
+      try { await fillFund(fundName) } catch (error) { errors.push('Fund Name: ' + error.message) }
+      if (errors.length) { say('Capture autofill partially completed.\n\n' + errors.join('\n'), false); button.textContent = 'Retry Fill capture' }
+      else { button.textContent = 'Capture filled ✓'; console.log('[Fill capture] All three fields populated.') }
+      button.disabled = false
+    }
+
+    all.onchange = () => { const rows = shown(cases()); rows.forEach((r) => all.checked ? sel.add(r.id) : sel.delete(r.id)); keep(); paint() }
+    search.oninput = () => { q = search.value; paint() }
+    assign.onclick = () => { const every = cases(); const rows = every.filter((r) => sel.has(r.id)); sel = new Set(); keep()
+      call("assign", { rows }).then((r) => { if (r) { last = JSON.stringify(r); data = { ...data, ...r } } paint() }) }
+    bExtract.onclick = () => { data.extract = { state: "running", text: "Reading the queue…" }; paint(); call("extract").then(refresh) }
+    bRepo.onclick = () => ALL_GOOD.repo(bRepo, say)
+    bPurchase.onclick = () => ALL_GOOD.purchase(bPurchase, say)
     icon.onclick = () => show(false)
     tab.onclick = () => show(true)
-    const timer = setInterval(refresh, 2000)
+    const timer = setInterval(refresh, 1500)
     show(open); paint(); refresh()
     } catch (e) {                                   // tell qc_bar.py (it goes into the report), never break the page
-      try { window.__qcBar("error", String((e && e.message) || e)) } catch {}
+      try { console.debug("__ccla_qc__:" + JSON.stringify({ id: "error", action: "error", payload: String((e && e.message) || e) })) } catch {}
     } finally { window.__cclaQcBarMounting = false }
   }
   mount()

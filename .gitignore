@@ -40,3 +40,6 @@ ui/web/node_modules/
 ui/web/.next/
 ui/web/out/
 ui/web/next-env.d.ts
+
+# the user's own userscripts file (real hosts; this repo is public)
+Combined JavaScript file*.js

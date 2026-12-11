@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
-"""THE SYSTEM 1 SIDE BAR (QC Dealing) - started by the app (Explore queues -> "Show in System 1 side bar").
+"""THE ASSISTANT - a side bar on every System 1 queue page (user, 2026-12-11).  Started by the app (Run.cmd ui) and kept
+running while the app is open.
 
-Joins the systems Edge (opening it like the menu does) and, on every System 1 tab, draws a retractable panel on the
-right with the QC Dealing cases the app sent (RUNTIME_ROOT\\qc-bar\\queue.json, read again on every look, so a new
-paste shows at once).  Tick cases, press "Run System 2": a normal Part 2 run (system2_snapshots.py, the same program
-the AI review uses) for their accounts in its own run folder; the panel says when it has completed.
-The panel only draws itself: it never clicks, reads or changes anything on System 1's pages.  It ends when the app
-writes RUNTIME_ROOT\\qc-bar\\stop (a new review run does that) or this program is closed.
-
-Every 3 s it looks at every tab: a System 1 tab without the panel gets it again (a page that redrew itself, a tab
-opened before the bar), and a page that holds System 1 inside a frame gets the panel on its top page.  What it saw is
-written for the app (qc-bar\\state.json) and, redacted, for the reviewing Copilot (logs\\qc-bar-report-<time>.txt).
+Joins the systems Edge (opening it like the menu does) and draws a retractable panel on every page whose address starts
+like system1_url.  What it does, each only when YOU press its button:
+  - Extract all cases: reads every case the System 1 queue shows with its filters now (the user's bookmarklet, run in
+    short steps as Part 1 drives System 1, because System 1 can rebuild its page while it pages).  Each extraction
+    replaces its own category (Statics / Repurchase / Purchase / Transfer; no filter = all of them); a new day starts
+    empty.  The app's Explore queues fills its paste boxes from it.
+  - All good Repo / All good Purchase: the user's userscripts, unchanged (qc_allgood.js).
+  - Assign to me: the ticked dealing cases become yours (My cases) and their System 2 snapshots start in the background
+    (a normal Part 2 run); signed out of System 2 = they wait and start once you are signed in.
+  - Fill capture: fills System 1's Capture section from the case's System 2 snapshot only - Customer ID from the account
+    summary's "Company Details", Instrument (fund) and Account Code from its "Account header".
+  - Case ended: the case leaves My cases for today's ended-cases table (Account Number, Worktype, Completed = your name,
+    Referred = No, Status = End), copied to Excel a few at a time.
+Everything is kept per Windows user under RUNTIME_ROOT\\qc-bar\\<user> (several people use the same folder on S:).
+Every 3 s it looks at every tab and draws the panel again where a page lost it.  What it saw goes to the app
+(state.json) and, redacted, to the reviewing Copilot (logs\\qc-bar-report-<time>.txt).
 """
 from __future__ import annotations
 
@@ -20,6 +27,7 @@ import os
 import re
 import sys
 import time
+import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
@@ -32,19 +40,28 @@ import run_pipeline as RP                          # noqa: E402  the menu's Edge
 from run_pipeline import P, sender                 # noqa: E402
 
 BAR_JS = (HERE / "qc_bar.js").read_text("utf-8")
+ALLGOOD_JS = (HERE / "qc_allgood.js").read_text("utf-8")
+EXTRACT_JS = (HERE / "qc_extract.js").read_text("utf-8")
+BRAND = HERE.parent / "ui" / "static" / "brand"     # the app's own CCLA and FNZ logos
 APP = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--app=")]   # the app's own address, opened in the same Edge
 CHECK_SECONDS = 120                                # Part 2's sign-in check should answer by then
 LOOK_SECONDS = 3                                   # how often every tab is looked at
-BUSY = ("checking", "running", "paused")
+SIGNIN_FIRST, SIGNIN_EVERY = 10, 60                # System 2 sign-in: first look 10 s after the start, then every minute
 HAS_BAR = "() => !!document.getElementById('ccla-qc-bar')"
+ASK = "__ccla_qc__:"                               # the panel's requests arrive as console.debug lines starting so
+ANSWER = "([id, r]) => window.__cclaQcAnswer && window.__cclaQcAnswer(id, r)"
+DEALING = ("REPURCHASE", "PURCHASE", "TRANSFER")
+SLOTS = ("statics",) + DEALING
+USER = re.sub(r"[^A-Za-z0-9._-]", "_", os.environ.get("USERNAME") or os.environ.get("USER") or "user")
 
 
 def bar_folder(cfg) -> Path:
-    return Path(cfg.runtime_root) / "qc-bar"
+    """This person's assistant data (several people start the app from the same folder on S:)."""
+    return Path(cfg.runtime_root) / "qc-bar" / USER
 
 
 def plan_for(rows: list) -> dict:
-    """A Part 2 plan for the ticked cases: one per account; the row carries the Client Number for the customer page."""
+    """A Part 2 plan for the cases: one per account; the row carries the Client Number for the customer page."""
     cases, seen = [], set()
     for r in rows:
         account = P.norm_account(r.get("account", ""))
@@ -57,7 +74,7 @@ def plan_for(rows: list) -> dict:
                       "row": {"Instruction ID": str(r.get("id", "")), "Client Account Number": account,
                               "Client Number": str(r.get("client", "")), "Client Name": str(r.get("name", "")),
                               "Type": str(r.get("type", "")), "Fund Name": str(r.get("fund", ""))}})
-    return {"mode": "s2", "source": "System 1 side bar (QC Dealing)", "day": P.today(), "cases": cases, "skipped": []}
+    return {"mode": "s2", "source": "assistant (Assign to me)", "day": P.today(), "cases": cases, "skipped": []}
 
 
 def start_of(system1_url: str) -> str:
@@ -67,13 +84,134 @@ def start_of(system1_url: str) -> str:
     return f"{u.scheme}://{u.netloc}{u.path.rsplit('/', 1)[0]}/" if u.netloc else ""
 
 
+def svg_tree(path: Path, prefix: str):
+    """A logo as [tag, attributes, children] - the panel builds it element by element (no HTML parsing on the page).
+    Its ids get a prefix, so the two logos' clip paths never clash."""
+    fix = lambda v: re.sub(r"url\(#([^)]+)\)", lambda m: f"url(#{prefix}{m.group(1)})", v)
+    def walk(e):
+        attrs = {}
+        for k, v in e.attrib.items():
+            k = k.split("}", 1)[-1]
+            if k in ("width", "height") and e is root:
+                continue                            # sized by the panel's style
+            attrs[k] = prefix + v if k == "id" else "#" + prefix + v[1:] if k == "href" and v.startswith("#") else fix(v)
+        return [e.tag.split("}", 1)[-1], attrs, [walk(c) for c in e if isinstance(c.tag, str)]]
+    root = ET.parse(path).getroot()
+    return walk(root)
+
+
 NAMES = {"system1": "System 1", "system2": "System 2"}   # your names (Settings), set by main_async
+LOGOS = {}
 
 
 def script_for(origin: str, anywhere: bool = False) -> str:
     """The panel script; `anywhere` = draw it on this page even though it is not System 1 (System 1 is in its frame)."""
-    return (BAR_JS.replace("__ORIGIN__", json.dumps(origin)).replace("__ANYWHERE__", "true" if anywhere else "false")
+    if not LOGOS:
+        try:
+            LOGOS.update(ccla=svg_tree(BRAND / "ccla.svg", "c-"), fnz=svg_tree(BRAND / "fnz.svg", "f-"))
+        except (OSError, ET.ParseError):
+            LOGOS.update(ccla=["g", {}, []], fnz=["g", {}, []])
+    return (BAR_JS.replace("/*__ALLGOOD__*/", ALLGOOD_JS).replace("__ORIGIN__", json.dumps(origin))
+            .replace("__ANYWHERE__", "true" if anywhere else "false").replace("__LOGOS__", json.dumps(LOGOS))
             .replace("__SYSTEM2__", json.dumps(NAMES["system2"])).replace("__SYSTEM1__", json.dumps(NAMES["system1"])))
+
+
+# ---------------------------------------------------------------------------------------------- extracted cases
+
+def bar_row(r: dict) -> dict:
+    """One extracted case (the bookmarklet's columns) as the assistant shows it."""
+    g = lambda k: str(r.get(k) or "").strip()
+    return {"id": g("Instruction ID"), "stage": g("Stage"), "assigned": g("Assigned_to"), "type": g("Type"),
+            "account": g("Account Number"), "client": g("Client Number"), "name": g("Client Name"), "sub": g("Sub WorkType"),
+            "fund": g("Fund Name"), "amount": g("Amount")}
+
+
+def slot_of(r: dict) -> str:
+    t = str(r.get("Type") or "").strip().upper()
+    return t if t in DEALING else "statics"
+
+
+def read_extraction(folder: Path) -> dict:
+    """Today's extracted cases by category (a new day starts empty - yesterday's queue never mixes with today's)."""
+    x = P.read_json(folder / "extracted.json", {}) or {}
+    if x.get("day") != P.today():
+        return {"day": P.today(), "at": "", "slots": {s: [] for s in SLOTS}}
+    return x
+
+
+def keep_extraction(folder: Path, rows: list) -> str:
+    """Each extraction replaces its own category; one holding several (System 1 without a filter) replaces them all.
+    -> which categories it held, in words."""
+    store = read_extraction(folder)
+    kinds = {slot_of(r) for r in rows}
+    if not rows:
+        return "nothing"
+    for s in (SLOTS if len(kinds) > 1 else kinds):
+        store["slots"][s] = [r for r in rows if slot_of(r) == s]
+    store["at"] = P.now()
+    P.write_json(folder / "extracted.json", store)
+    return "every category" if len(kinds) > 1 else ("Statics" if "statics" in kinds else next(iter(kinds)).title() + "s")
+
+
+def extracted_csv(folder: Path) -> dict:
+    """For the app's paste boxes: each category as the bookmarklet's CSV (the app reads it as if it were pasted)."""
+    store = read_extraction(folder)
+    head = ["Stage", "Assigned_to", "Type", "Account Number", "Client Number", "Received Date", "Due Date", "Pended Until",
+            "Creation Date", "Amount", "Instruction ID", "Fund Name", "Client Name", "Sub WorkType"]
+    csv = lambda rows: "\n".join([",".join(head)] + [",".join('"' + str(r.get(h) or "").replace('"', '""') + '"' for h in head)
+                                                    for r in rows]) if rows else ""
+    return {"at": store["at"], "statics": csv(store["slots"]["statics"]), "dealing": [csv(store["slots"][s]) for s in DEALING]}
+
+
+# ---------------------------------------------------------------------------------------------- capture from System 2
+
+def norm(s) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+
+
+def values_of(v) -> list:
+    """The text(s) of one snapshot value: a page's {value, links} or plain text; several links = several values."""
+    if isinstance(v, dict):
+        links = [str(x.get("text") or "").strip() for x in v.get("links") or [] if str(x.get("text") or "").strip()]
+        if len(links) > 1:
+            return links
+        text = str(v.get("value") or "").strip()
+        return [text] if text else links
+    return [str(v).strip()] if isinstance(v, str) and str(v).strip() else []
+
+
+def find_label(obj, label: str) -> list:
+    """The first value under `label` at any depth of one snapshot part (fields, tables, rows)."""
+    want = norm(label)
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if norm(k) == want and values_of(v):
+                return values_of(v)
+        for v in obj.values():
+            if (got := find_label(v, label)):
+                return got
+    elif isinstance(obj, list):
+        for v in obj:
+            if (got := find_label(v, label)):
+                return got
+    return []
+
+
+def capture_of(snapshot: Path) -> tuple:
+    """The three Capture values, from System 2 only (user, 2026-12-11): Customer ID in the account summary's "Company
+    Details", Instrument (the fund) and Account Code in its "Account header".  -> (values, reason when missing)."""
+    try:
+        sections = json.loads(snapshot.read_text("utf-8"))["Account Summary"]["sections"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, "its snapshot could not be read"
+    header, company = sections.get("Account header") or {}, sections.get("Company Details")
+    customer = find_label(company, "Customer ID") if company is not None else []
+    funds, account = find_label(header, "Instrument"), find_label(header, "Account Code")
+    missing = [n for n, v in (("Customer ID (Company Details)", customer), ("Instrument (Account header)", funds),
+                              ("Account Code (Account header)", account)) if not v]
+    if missing:
+        return None, f"not in its {NAMES['system2']} snapshot: " + ", ".join(missing)
+    return {"customer": customer[0], "account": account[0], "fund": funds[0], "funds": funds}, ""
 
 
 # ---------------------------------------------------------------------------------------------- the report
@@ -84,6 +222,7 @@ class Report:
 
     def __init__(self, cfg, s1_host: str):
         self.state_file = bar_folder(cfg) / "state.json"
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
         logs = Path(cfg.runtime_root) / "logs"
         logs.mkdir(parents=True, exist_ok=True)
         self.file = logs / f"qc-bar-report-{datetime.now():%Y%m%d-%H%M%S}.txt"
@@ -95,7 +234,7 @@ class Report:
         self.state = {"state": "starting", "step": "", "problem": "", "tabs": {}, "report": self.file.name}
         self.last_tabs = None
         self.write(P.REVIEWER_NOTE + "\n\n"
-                   "SYSTEM 1 SIDE BAR - DIAGNOSTIC REPORT\n"
+                   "SYSTEM 1 ASSISTANT (SIDE BAR) - DIAGNOSTIC REPORT\n"
                    "What should happen: the app starts this program; it joins the 'systems Edge' (the Edge window the tool\n"
                    "opens, debugging port from setup) and draws a panel on the right of every tab whose address starts like\n"
                    "system1_url in the settings (its address up to the last '/').\n"
@@ -155,75 +294,248 @@ class Report:
 # ---------------------------------------------------------------------------------------------- the panel's requests
 
 class Bar:
-    """What the panel asks for (through the page binding) and the one System 2 run it may start at a time."""
+    """What the panel asks for (through the page binding), My cases and their System 2 snapshots (one run at a time)."""
 
     def __init__(self, cfg, rt, report: Report | None = None):
         self.cfg, self.rt, self.report = cfg, rt, report
-        self.status = {"state": "idle", "text": ""}
+        self.folder = bar_folder(cfg)
+        self.status = {"state": "idle", "text": ""}  # the System 2 run going now (shown in the panel's footer)
+        self.extract = {}
+        self.signin = None                           # System 2: True signed in, False sign in needed, None not known
         self.control = None
-        self.s2 = getattr(cfg, "system2_name", "") or "System 2"   # your name for it (Settings) in what the panel shows
+        self.s1 = getattr(cfg, "system1_name", "") or "System 1"
+        self.s2 = getattr(cfg, "system2_name", "") or "System 2"
+
+    # this person's files
+    def mine(self) -> list:
+        return (P.read_json(self.folder / "mine.json", {}) or {}).get("cases", [])
+
+    def save_mine(self, cases: list) -> None:
+        P.write_json(self.folder / "mine.json", {"cases": cases})
+
+    def ended_file(self) -> Path:
+        return self.folder / "ended" / f"{P.today()}.json"   # each day its own table; earlier days stay on S:
+
+    def ended(self) -> list:
+        return (P.read_json(self.ended_file(), {}) or {}).get("rows", [])
+
+    def name(self) -> str:
+        return (P.read_json(self.folder / "profile.json", {}) or {}).get("name", "")
 
     def set(self, state: str, text: str, **extra):
         self.status = {"state": state, "text": text, **extra}
         print(f"{state}: {text}", flush=True)
         if self.report:
-            self.report.step(f"System 2 from the panel: {state} - {text}")
+            self.report.step(f"System 2 from the panel: {state}")
 
-    async def handle(self, _source, action: str, data=None):
-        if action == "list":
-            queue = P.read_json(bar_folder(self.cfg) / "queue.json", {}) or {}
-            return {"rows": queue.get("rows", []), "status": self.status}
+    def cases(self) -> list:
+        """Today's extracted cases the panel lists: not yet yours, not ended, and as the app reads a queue (a blank
+        Stage or Stage "Static" is left out)."""
+        taken = {c["id"] for c in self.mine()} | {r["id"] for r in self.ended()}
+        store = read_extraction(self.folder)
+        rows = [bar_row(r) for s in SLOTS for r in store["slots"][s]]
+        return [r for r in rows if r["stage"] and r["stage"].lower() != "static" and r["id"] not in taken]
+
+    async def handle(self, source, action: str, data=None):
         if action == "error" and self.report:       # the panel could not draw itself: its own words, redacted
-            self.report.step("the panel reported an error inside the page", problem=str(data)[:500])
-        if action == "run" and self.status["state"] not in BUSY:
-            rows = [r for r in (data or {}).get("rows", []) if isinstance(r, dict)][:500]
-            plan = plan_for(rows)
-            if not plan["cases"]:
-                self.set("failed", "None of the ticked cases has an account number")
-            else:
-                self.set("checking", f"Checking your {self.s2} sign-in")
-                asyncio.create_task(self.run_part2(plan))
-        if action == "resume" and self.control and self.status.get("seq"):
+            self.report.step("the panel reported an error inside the page", problem=str(data or "")[:500])
+        data = data if isinstance(data, dict) else {}
+        if action == "error":
+            pass
+        elif action == "extract" and self.extract.get("state") != "running" and isinstance(source, dict) and source.get("page"):
+            self.extract = {"state": "running", "text": "Reading the queue…"}
+            asyncio.create_task(self.run_extract(source["page"]))
+        elif action == "assign":                    # your confirmation: these cases are yours, their snapshots start
+            mine, have = self.mine(), {c["id"] for c in self.mine()}
+            for r in [r for r in data.get("rows", []) if isinstance(r, dict)][:200]:
+                if r.get("id") and r["id"] not in have:
+                    mine.append({k: str(r.get(k) or "") for k in ("id", "account", "client", "name", "type", "fund", "amount", "sub")}
+                                | {"state": "queued", "note": "", "capture": None, "assigned": P.now()})
+            self.save_mine(mine)
+        elif action == "retry":
+            self.save_mine([{**c, "state": "queued", "note": ""} if c["id"] == data.get("id") else c for c in self.mine()])
+        elif action == "ended":                     # Case ended: into today's table, out of My cases
+            case = next((c for c in self.mine() if c["id"] == data.get("id")), None)
+            if case:
+                rows = self.ended() + [{"id": case["id"], "account": case["account"], "worktype": case["type"].title(),
+                                        "completed": self.name(), "referred": "No", "status": "End", "copied": False,
+                                        "at": P.now()}]
+                P.write_json(self.ended_file(), {"rows": rows})
+                self.save_mine([c for c in self.mine() if c["id"] != case["id"]])
+        elif action == "copied":                    # these rows were copied to Excel
+            ids = set(data.get("ids") or [])
+            P.write_json(self.ended_file(), {"rows": [{**r, "copied": r["copied"] or r["id"] in ids} for r in self.ended()]})
+        elif action == "name":
+            name = str(data.get("name") or "").strip()[:80]
+            if name:
+                P.write_json(self.folder / "profile.json", {"name": name})
+        elif action == "resume" and self.control and self.status.get("seq"):
             self.control.resume(self.status["seq"])
             self.set("running", "Continuing with your new sign-in")
-        return self.status
+        return {"rows": self.cases(), "status": self.status, "extract": self.extract, "signin": self.signin,
+                "mine": self.mine(), "ended": self.ended(), "name": self.name()}
 
-    async def run_part2(self, plan: dict):
+    # Extract all cases - the bookmarklet's loop, each page action a short step (System 1 can rebuild its page)
+    async def run_extract(self, page):
+        say = lambda text: self.extract.update(text=text)
         try:
-            paths = P.Paths.new_run(self.cfg.runtime_root, self.cfg.cases_root).create()
-            P.write_json(paths.plan, plan)
-            control = self.control = P.Control(paths)
-            proc = RP.start_part("part2", paths, self.rt)
-            seq, end = control.request_check(), time.monotonic() + CHECK_SECONDS
-            while (ans := control.check_answer("part2", seq)) is None:
-                if proc.poll() is not None or time.monotonic() > end:
-                    control.stop("qc-bar", "System 2 did not answer its sign-in check")
-                    return self.set("failed", f"{self.s2} did not start - see logs\\part2.log in the run folder")
-                await asyncio.sleep(0.5)
-            if not ans["ok"]:
-                control.stop("qc-bar", ans["problem"])
-                return self.set("failed", ans["problem"])
-            control.go()
-            n = len(plan["cases"])
-            self.set("running", f"Fetching {n} account snapshot{'s' * (n != 1)}")
-            while not (done := control.is_finished("part2")):
-                pause = control.paused()
-                if pause and self.status["state"] != "paused":
-                    self.set("paused", f"{pause['reason']} - sign in to {self.s2} in this Edge, then press Continue", seq=pause["seq"])
-                elif not pause and self.status["state"] == "paused":
-                    self.set("running", f"Fetching {n} account snapshot{'s' * (n != 1)}")
-                if proc.poll() is not None and not control.is_finished("part2"):
-                    return self.set("failed", f"{self.s2} stopped - see logs\\part2.log in the run folder")
+            rows = await extract(page, say, self.s1)
+            what = keep_extraction(self.folder, rows)
+            self.extract = {"state": "done", "text": f"{len(rows)} case{'s' * (len(rows) != 1)} read ({what}) at {datetime.now():%H:%M}"}
+        except Exception as exc:
+            self.extract = {"state": "failed", "text": f"Extract stopped: {str(exc).splitlines()[0][:160] if str(exc) else type(exc).__name__}"}
+        if self.report:
+            self.report.step(f"extract all cases: {self.extract['state']}")
+
+    # My cases: their System 2 snapshots, one run at a time, in the background
+    async def work(self):
+        while True:
+            await asyncio.sleep(2)
+            queued = [c for c in self.mine() if c["state"] == "queued"]
+            if not queued or self.signin is False:   # signed out: they wait and start once you are signed in
+                continue
+            try:
+                await self.run_batch(queued)
+            except Exception as exc:                # the cases must always come back to a state you can act on
+                self.mark({c["id"] for c in queued}, "failed", f"the {self.s2} run could not start ({type(exc).__name__})")
+
+    def mark(self, ids: set, state: str, note: str = "", captures: dict | None = None) -> None:
+        cases = []
+        for c in self.mine():
+            if c["id"] in ids:
+                c = {**c, "state": state, "note": note}
+                if captures is not None:
+                    cap, why = captures.get(c["id"], (None, note))
+                    c.update(capture=cap, state="ready" if cap else "failed", note=why)
+            cases.append(c)
+        self.save_mine(cases)
+
+    async def run_batch(self, batch: list) -> None:
+        ids = {c["id"] for c in batch}
+        self.mark(ids, "running", f"{self.s2} snapshot running")
+        paths, problem = await self.run_part2(plan_for(batch))
+        if problem:
+            return self.mark(ids, "failed", problem)
+        failed = P.read_json(paths.sub("status") / "part2-failed.json", {}) or {}
+        captures = {}
+        for c in batch:
+            account = P.norm_account(c["account"])
+            if not account:
+                captures[c["id"]] = (None, "it has no account number")
+            elif account in failed:
+                captures[c["id"]] = (None, f"its {self.s2} snapshot failed: {str(failed[account])[:160]}")
+            else:
+                captures[c["id"]] = capture_of(paths.snapshot(account, P.today()))
+        self.mark(ids, "ready", "", captures)
+
+    async def run_part2(self, plan: dict) -> tuple:
+        """A normal Part 2 run for the plan -> (paths, problem or "")."""
+        if not plan["cases"]:
+            return None, "none of these cases has an account number"
+        paths = P.Paths.new_run(self.cfg.runtime_root, self.cfg.cases_root).create()
+        P.write_json(paths.plan, plan)
+        control = self.control = P.Control(paths)
+        proc = RP.start_part("part2", paths, self.rt)
+        n = len(plan["cases"])
+        self.set("checking", f"Checking your {self.s2} sign-in")
+        seq, end = control.request_check(), time.monotonic() + CHECK_SECONDS
+        while (ans := control.check_answer("part2", seq)) is None:
+            if proc.poll() is not None or time.monotonic() > end:
+                control.stop("qc-bar", "System 2 did not answer its sign-in check")
+                self.set("failed", f"{self.s2} did not start - see logs\\part2.log in the run folder")
+                return paths, self.status["text"]
+            await asyncio.sleep(0.5)
+        if not ans["ok"]:
+            control.stop("qc-bar", ans["problem"])
+            self.set("failed", ans["problem"])
+            return paths, ans["problem"]
+        control.go()
+        self.set("running", f"Fetching {n} account snapshot{'s' * (n != 1)}")
+        while not (done := control.is_finished("part2")):
+            pause = control.paused()
+            if pause and self.status["state"] != "paused":
+                self.set("paused", f"{pause['reason']} - sign in to {self.s2} in this Edge, then press Continue", seq=pause["seq"])
+            elif not pause and self.status["state"] == "paused":
+                self.set("running", f"Fetching {n} account snapshot{'s' * (n != 1)}")
+            if proc.poll() is not None and not control.is_finished("part2"):
+                self.set("failed", f"{self.s2} stopped - see logs\\part2.log in the run folder")
+                return paths, self.status["text"]
+            await asyncio.sleep(1)
+        problem = done.get("denied") or done.get("error") or ""
+        failed = int(done.get("failed") or 0)
+        self.set("failed" if problem else "done", f"{self.s2} stopped: {problem}" if problem else
+                 f"Snapshots done - {n - failed} of {n} ready" + (f", {failed} failed" if failed else ""))
+        return paths, (f"{self.s2} stopped: {problem}" if problem else "")
+
+    # System 2 sign-in, looked at 10 s after the start and then every minute (nothing for you to confirm)
+    async def watch_signin(self, context):
+        await asyncio.sleep(SIGNIN_FIRST)
+        while True:
+            self.signin = await signed_in(context, getattr(self.cfg, "system2_url", ""))
+            await asyncio.sleep(SIGNIN_EVERY)
+
+
+async def signed_in(context, url: str):
+    """As Part 2's own check: the System 2 check page shows 'logout' only when you are signed in.  It is asked with
+    this Edge's own sign-in (its cookies), so nothing is typed or stored.  None = could not be checked."""
+    if not url:
+        return None
+    try:
+        r = await context.request.get(url, timeout=20000)
+        return r.ok and "logout" in (await r.text()).lower()
+    except Exception:
+        return None
+
+
+async def extract(page, say, s1: str = "System 1") -> list:
+    """The bookmarklet's loop (pages, 5 tries for a short page, unique IDs, 60 a page), each page action a short step
+    in the tab.  A step whose page went away (System 1 rebuilt it) is done again once the page is back; the 'next page'
+    click is never repeated - its reload means it moved."""
+    async def step(name):
+        for attempt in range(4):
+            try:
+                if page.is_closed():
+                    raise RuntimeError(f"the {s1} tab was closed")
+                return await asyncio.wait_for(page.evaluate(EXTRACT_JS, name), 90)
+            except Exception as exc:
+                text = str(exc).lower()
+                gone = any(w in text for w in ("context", "navigat", "detached", "target closed"))
+                if name == "next" and gone:
+                    return True
+                if attempt == 3 or not gone or page.is_closed():
+                    raise
+                say(f"{s1} is reloading - waiting for it")
+                try:
+                    await page.wait_for_load_state("domcontentloaded", timeout=15000)
+                except Exception:
+                    pass
                 await asyncio.sleep(1)
-            failed = int(done.get("failed") or 0)
-            problem = done.get("denied") or done.get("error")
-            if problem:
-                return self.set("failed", f"{self.s2} stopped: {problem}")
-            ready = n - failed
-            self.set("done", f"Completed - {ready} of {n} account snapshot{'s' * (n != 1)} ready"
-                     + (f", {failed} failed (their pages are in the logs)" if failed else ""), run=paths.run.name)
-        except Exception as exc:                    # the panel must always come back to a state you can act on
-            self.set("failed", f"The {self.s2} run could not start ({type(exc).__name__})")
+    total = int(await step("pages") or 1)
+    say(f"{total} page{'s' * (total != 1)} found")
+    await step("first")
+    rows, seen = [], set()
+    for n in range(1, total + 1):
+        found = []
+        for tries in range(5):
+            found = await step("scrape") or []
+            if n < total and len(found) < 40:
+                say(f"Page {n} still loading - try {tries + 1}")
+                await asyncio.sleep(1.2)
+            else:
+                break
+        page_rows = []
+        for r in found:
+            iid = str(r.get("Instruction ID") or "").strip()
+            if not iid or iid not in seen:
+                seen.add(iid)
+                page_rows.append(r)
+        rows += page_rows[:60]
+        say(f"Page {n} of {total} read - {len(rows)} cases so far")
+        if n < total and not await step("next"):
+            say(f"Could not move past page {n}")
+            break
+        await asyncio.sleep(0.8)
+    return rows
 
 
 # ---------------------------------------------------------------------------------------------- every tab, every 3 s
@@ -276,9 +588,35 @@ async def serve(pw, port: int, origin: str, bar: Bar, report: Report, folder: Pa
     browser = await pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=15000)
     report.step(f"connected: {len(browser.contexts)} browser context(s); the panel is added to the first one")
     context = browser.contexts[0]
-    await context.expose_binding("__qcBar", bar.handle)
     await context.add_init_script(script=script_for(origin))   # every page opened or reloaded from now on
-    tasks = set()
+    tasks = {asyncio.create_task(bar.watch_signin(context))}
+
+    def ask(page, message):
+        """The panel asks through a console.debug line and gets its answer through a call into the page - the channel
+        the purple pointer uses on System 1 (a Playwright binding never reaches a tab this connection did not open)."""
+        try:
+            text = message.text
+        except Exception:
+            return
+        if not text.startswith(ASK) or not (page.url.startswith(origin) or any(f.url.startswith(origin) for f in page.frames)):
+            return
+        try:
+            req = json.loads(text[len(ASK):])
+        except ValueError:
+            return
+
+        async def answer():
+            try:
+                result = await bar.handle({"page": page}, str(req.get("action") or ""), req.get("payload"))
+            except Exception as exc:                # noqa: BLE001 - the panel shows it; the bar keeps running
+                result = {"error": type(exc).__name__}
+            try:
+                await asyncio.wait_for(page.evaluate(ANSWER, [req.get("id"), result]), 10)
+            except Exception:
+                pass                                # the page went away: its panel asks again
+        task = asyncio.create_task(answer())
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
 
     def soon(page):                                 # as the purple pointer does: redraw on every load / navigation
         if not page.is_closed():
@@ -287,6 +625,7 @@ async def serve(pw, port: int, origin: str, bar: Bar, report: Report, folder: Pa
             task.add_done_callback(tasks.discard)
 
     def attach(page):
+        page.on("console", lambda message: ask(page, message))
         page.on("domcontentloaded", lambda *_: soon(page))
         page.on("load", lambda *_: soon(page))
         page.on("framenavigated", lambda frame: frame == page.main_frame and soon(page))
@@ -296,9 +635,13 @@ async def serve(pw, port: int, origin: str, bar: Bar, report: Report, folder: Pa
     for page in context.pages:
         attach(page)
     report.step("panel installed; redrawn on every page load and checked on every tab every 3 s", "ready")
-    while not stopping(folder) and browser.is_connected():
-        report.tabs([await look(p, origin, report) for p in list(context.pages)])
-        await asyncio.sleep(LOOK_SECONDS)
+    try:
+        while not stopping(folder) and browser.is_connected():
+            report.tabs([await look(p, origin, report) for p in list(context.pages)])
+            await asyncio.sleep(LOOK_SECONDS)
+    finally:
+        for t in tasks:
+            t.cancel()
     if not browser.is_connected():
         return False
     for page in context.pages:                      # leave System 1 exactly as it was
@@ -358,9 +701,11 @@ async def main_async() -> int:
         report.step("opening the systems Edge / Playwright", "failed", f"{type(exc).__name__}: {exc}")
         return 1
     bar = Bar(cfg, rt, report)                      # one for the whole life of the bar: a System 2 run survives a rejoin
+    worker = asyncio.create_task(bar.work())        # My cases' snapshots, in the background
     try:
         await keep_joined(pw, port, origin, bar, report, folder)
     finally:
+        worker.cancel()
         await pw.stop()                                 # disconnects only: the systems Edge stays open
     return 0
 

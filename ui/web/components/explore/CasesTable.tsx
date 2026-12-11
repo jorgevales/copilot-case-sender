@@ -1,10 +1,10 @@
 "use client"
 import { motion } from "framer-motion"
-import { Check, ChevronDown, ChevronUp, PanelRight, Search, X } from "lucide-react"
+import { ChevronDown, ChevronUp, Search, X } from "lucide-react"
 import { ReactNode, useMemo, useState } from "react"
-import { get, post, spring, usePoll } from "@/lib/api"
-import { allCases, barRows, caseTable, filterRows, Filters, NO_FILTERS, Population, QC_DEALING, Row } from "@/lib/explore"
-import { Button, cx } from "../ui"
+import { spring } from "@/lib/api"
+import { allCases, caseTable, filterRows, Filters, NO_FILTERS, Population, QC_DEALING, Row } from "@/lib/explore"
+import { cx } from "../ui"
 
 // The Population module's first view: every static and dealing case in one table, coloured, sortable, with filters
 // that combine (e.g. PSDF + not linked + same customer).  Colours (user, 2026-12-11): linked static + dealing = soft
@@ -29,7 +29,7 @@ const pill = "inline-flex h-6 items-center rounded-full px-2.5 text-[12px] font-
 const hue = (i: number) => (i * 137.508 + 200) % 360   // golden angle: neighbouring clients get far-apart colours
 const same = (a: Filters, b: Filters) => (Object.keys(a) as (keyof Filters)[]).every((k) => a[k] === b[k])
 
-export function CasesTable({ p, actions, names }: { p: Population; actions: (t: Table, count: number) => ReactNode; names: { system1: string; system2: string } }) {
+export function CasesTable({ p, actions }: { p: Population; actions: (t: Table, count: number) => ReactNode }) {
   const rows = useMemo(() => allCases(p), [p])
   const [f, setF] = useState<Filters>(keptFilters)
   const [sort, setSort] = useState({ k: "client", up: true })
@@ -70,7 +70,6 @@ export function CasesTable({ p, actions, names }: { p: Population; actions: (t: 
               {name}</button>
           ))}
           {!view && <span className="ml-1 text-[12.5px] text-[#7a7468]">Your own filters</span>}
-          <QcBarButton rows={rows} names={names} />
         </div>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <Seg label="Case" value={f.kind} set={(v) => set({ kind: v })} options={[["", "All"], ["static", "Static"], ["dealing", "Dealing"]]} />
@@ -160,46 +159,6 @@ export function CasesTable({ p, actions, names }: { p: Population; actions: (t: 
 
 const INPUT = "h-9 rounded-lg bg-white px-3 text-[13px] text-[#1c1b18] placeholder:text-[#8f897c] outline-none shadow-[inset_0_0_0_1px_rgb(0_0_0/.1)] transition-shadow hover:shadow-[inset_0_0_0_1px_rgb(0_0_0/.22)] focus:shadow-[inset_0_0_0_2px_#1c1b18]"
 
-type BarState = { state?: string; step?: string; problem?: string; report?: string; running?: boolean; port?: number
-  tabs?: { tabs: number; system1: number; withBar: number } }
-type Names = { system1: string; system2: string }
-
-/** Sends the QC Dealing cases to the side bar on your System 1 pages and opens it (test and live).  The bar lives in the
- *  systems Edge - the one on the debugging port from Settings, opened on that port when it is not open yet. */
-function QcBarButton({ rows, names }: { rows: Row[]; names: Names }) {
-  const [state, setState] = useState<"" | "busy" | "ok">("")
-  const [err, setErr] = useState("")
-  const open = async () => {
-    setState("busy"); setErr("")
-    try {
-      await post("qc-bar/start", { rows: barRows(rows) })
-      setState("ok"); setTimeout(() => setState(""), 2500)
-    } catch (e: any) {
-      setState(""); setErr(e.message)
-    }
-  }
-  // what the bar last saw (qc_bar.py writes it every 3 s): where it is, how many System 1 tabs show it, or why not
-  const st = usePoll(() => get<BarState>("qc-bar/status").catch(() => null), 3000).data
-  const tabs = st?.tabs
-  const line = !st?.state ? "" : st.state === "failed" ? `Side bar stopped: ${st.problem || st.step}`
-    : !st.running ? "Side bar is off"
-    : st.state !== "ready" ? "Side bar starting…"
-    : !tabs?.system1 ? `Side bar ready - open ${names.system1} in this Edge (port ${st.port})`
-    : `Side bar showing on ${tabs.withBar} of ${tabs.system1} ${names.system1} tab${tabs.system1 > 1 ? "s" : ""}`
-  return (
-    <span className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
-      {err && <span className="text-[12.5px] text-[#b42318]">{err}</span>}
-      {<>
-        {line && <span className={cx("text-[12.5px]", st?.state === "failed" || (st?.running && tabs?.system1 && tabs.withBar < tabs.system1) ? "text-[#b42318]" : "text-[#4f4b43]")}
-          title={st?.report ? `Report for Copilot: RUNTIME_ROOT\\logs\\${st.report}` : undefined}>{line}</span>}
-        <Button size="sm" onClick={open} disabled={state === "busy"} className="!bg-[#1c1b18] !text-[#f5f4f0] !shadow-none hover:!bg-black">
-          {state === "ok" ? <Check className="h-4 w-4" /> : <PanelRight className="h-4 w-4" />}
-          {state === "ok" ? "Side bar updated" : `Show in ${names.system1} side bar`}
-        </Button>
-      </>}
-    </span>
-  )
-}
 /** A small segmented switch on the cream bar; the chosen part slides.  `red`: the chosen part is soft red. */
 function Seg({ label, value, set, options, red }: { label: string; value: string; set: (v: string) => void; options: [string, string][]; red?: boolean }) {
   return (
