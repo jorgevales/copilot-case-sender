@@ -5,10 +5,12 @@
 // Placeholders filled by qc_bar.py: ORIGIN (start of system1_url), ANYWHERE (System 1 is in a frame of this page),
 // SYSTEM1 / SYSTEM2 (your names), LOGOS (the CCLA and FNZ logos as element trees) and the ALL_GOOD scripts.
 (() => {
-  const ORIGIN = __ORIGIN__, ANYWHERE = __ANYWHERE__, S2 = __SYSTEM2__, S1 = __SYSTEM1__, LOGOS = __LOGOS__
+  const ORIGIN = __ORIGIN__, ANYWHERE = __ANYWHERE__, S2 = __SYSTEM2__, S1 = __SYSTEM1__, LOGOS = __LOGOS__, VERSION = __VERSION__
   if (window.top !== window || !(ANYWHERE || location.href.startsWith(ORIGIN))) return
-  if (document.getElementById("ccla-qc-bar") || window.__cclaQcBarMounting) return
-  if (window.__cclaQcBarRemove) window.__cclaQcBarRemove()        // an earlier panel the page threw away: start clean
+  const there = document.getElementById("ccla-qc-bar")
+  if ((there && there.dataset.v === VERSION) || window.__cclaQcBarMounting) return
+  if (window.__cclaQcBarRemove) window.__cclaQcBarRemove()        // an earlier panel (thrown away, or an older version)
+  if (document.getElementById("ccla-qc-bar")) document.getElementById("ccla-qc-bar").remove()
   window.__cclaQcBarMounting = true
   /*__ALLGOOD__*/
   const KEY = "ccla-qc-bar", W = 420, DEALING = ["REPURCHASE", "PURCHASE", "TRANSFER"]
@@ -151,7 +153,7 @@
   const mount = () => {
     if (!document.documentElement || !document.body) return setTimeout(mount, 50)   // init scripts run before the page exists
     try {
-    const host = el("div"); host.id = "ccla-qc-bar"
+    const host = el("div"); host.id = "ccla-qc-bar"; host.dataset.v = VERSION
     const root = host.attachShadow({ mode: "closed" })
     try { const sheet = new CSSStyleSheet(); sheet.replaceSync(CSS); root.adoptedStyleSheets = [sheet] } catch { root.append(el("style", "", CSS)) }
     const tab = el("button", "tab", "Assistant"); tab.title = "Show the assistant"

@@ -49,7 +49,8 @@ APP = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--app=")]   # the a
 CHECK_SECONDS = 120                                # Part 2's sign-in check should answer by then
 LOOK_SECONDS = 3                                   # how often every tab is looked at
 SIGNIN_FIRST, SIGNIN_EVERY = 10, 60                # System 2 sign-in: first look 10 s after the start, then every minute
-HAS_BAR = "() => !!document.getElementById('ccla-qc-bar')"
+VERSION = __import__("hashlib").sha1((BAR_JS + ALLGOOD_JS).encode("utf-8")).hexdigest()[:10]   # a page with an older panel gets this one
+HAS_BAR = "() => (document.getElementById('ccla-qc-bar') || {dataset: {}}).dataset.v === " + json.dumps(VERSION)
 ASK = "__ccla_qc__:"                               # the panel's requests arrive as console.debug lines starting so
 ANSWER = "([id, r]) => window.__cclaQcAnswer && window.__cclaQcAnswer(id, r)"
 DEALING = ("REPURCHASE", "PURCHASE", "TRANSFER")
@@ -115,6 +116,7 @@ def script_for(origin: str, anywhere: bool = False) -> str:
             LOGOS.update(ccla=["g", {}, []], fnz=["g", {}, []])
     return (BAR_JS.replace("/*__ALLGOOD__*/", ALLGOOD_JS).replace("__ORIGIN__", json.dumps(origin))
             .replace("__ANYWHERE__", "true" if anywhere else "false").replace("__LOGOS__", json.dumps(LOGOS))
+            .replace("__VERSION__", json.dumps(VERSION))
             .replace("__SYSTEM2__", json.dumps(NAMES["system2"])).replace("__SYSTEM1__", json.dumps(NAMES["system1"])))
 
 
@@ -745,6 +747,9 @@ async def main_async() -> int:
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "stop").unlink(missing_ok=True)
     (folder / "owner").write_text(OWNER, "utf-8")   # an older side bar still running sees this and stops
+    legacy = Path(cfg.runtime_root) / "qc-bar"       # versions before 2026-12-11 kept one folder for everyone: they
+    for name in ("owner", "stop"):                  # read these two files, so they stop too (and leave the tabs)
+        P.write_json(legacy / name, {"by": OWNER, "at": P.now()})
     port = int(cfg.systems_cdp_port)
     report.state["port"] = port
     NAMES.update(system1=getattr(cfg, "system1_name", "") or "System 1", system2=getattr(cfg, "system2_name", "") or "System 2")

@@ -1,7 +1,7 @@
 # Copilot.md — Automatic daily statics review 2 (System 1 + System 2 + Mission Control)
 
 Handoff for new Copilot sessions. Read this first; it should be enough to start working.
-User is a medium beginner: plain language, minimal jargon. Push each finished change to main (user rule).
+User is a medium beginner: plain language, minimal jargon. Push each finished change to `live`, the only branch (user rule).
 
 <!-- This opening section gives coding assistants the order of the review and the role of each part. -->
 ## What this project is
@@ -71,8 +71,8 @@ them; a stash `azure-reviewer-wip` is parked). The shared core moved from `3_cop
 
 - **Modules, one environment** (2026-12-11, user): the site is modular - **AI Statics Review** (Systems 1+2+3, a small
   "Testing" label: `testing: true` in page.tsx MODULES) and **Population** (`ui/web/components/explore/`). No test/live split
-  any more (no LIVE / LIVE_ROUTES / environment()): every module everywhere, same settings. Push every change to BOTH
-  `main` and `live` (the user's S: folder is a checkout of `live`); never publish from inside the VDI.
+  any more (no LIVE / LIVE_ROUTES / environment()): every module everywhere, same settings. ONE branch since 2026-12-11:
+  `live` (the user's S: folder is a checkout of it; `main` was removed). Push every change to `live`; never publish from inside the VDI.
   Population's first view = **All cases** (`explore/CasesTable.tsx`, 2026-12-11, user): colours + combined
   filters (`allCases` / `filterRows` / `caseTable` in `lib/explore.ts`, checked by `web/tests/explore.check.ts`).
   Opens on the QC Dealing view (`QC_DEALING`); `fundType` = CCLA fund rule; **System 1 side bar** (test AND live, `qc-bar/` in LIVE_ROUTES):
