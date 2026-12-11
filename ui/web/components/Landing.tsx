@@ -47,9 +47,10 @@ export function Brand({ small }: { small?: boolean }) {
   )
 }
 
-export function TestBadge() {
-  return <span className="inline-flex h-6 items-center gap-1.5 rounded-full bg-review/12 px-2.5 text-[12px] font-semibold text-review">
-    <span className="h-1.5 w-1.5 rounded-full bg-review" /> Test environment</span>
+/** The small label on a module still being tried out (user, 2026-12-11: the AI module). */
+export function Testing() {
+  return <span className="inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full bg-review/12 px-2 text-[11px] font-semibold tracking-[0.02em] text-review">
+    <span className="h-1.5 w-1.5 rounded-full bg-review" /> Testing</span>
 }
 
 const STEPS = [
@@ -59,7 +60,7 @@ const STEPS = [
   { n: "04", title: "Report", art: "/art/step-report.webp", text: "A daily report shows what was checked, what passed and what needs a second look." },
 ]
 
-export function Landing({ ready, test, lost, onTools, onSettings }: { ready: boolean; test: boolean; lost: boolean; onTools: () => void; onSettings: () => void }) {
+export function Landing({ ready, lost, onTools, onSettings }: { ready: boolean; lost: boolean; onTools: () => void; onSettings: () => void }) {
   const scroller = useRef<HTMLDivElement>(null)
   const [scrolled, setScrolled] = useState(false)          // the bar gets its glass once content slides under it
   const to = (id: string) => scroller.current?.querySelector(`#${id}`)?.scrollIntoView({ behavior: "smooth" })
@@ -68,7 +69,6 @@ export function Landing({ ready, test, lost, onTools, onSettings }: { ready: boo
       {/* top bar: floats over the hero */}
       <motion.header {...reveal(ready, 0.25, 8)} className={cx("fixed inset-x-0 top-0 z-30 flex h-16 items-center gap-6 border-b px-6 transition-[background-color,border-color,backdrop-filter] duration-300 md:px-12", scrolled ? "glass border-line" : "border-transparent")}>
         <Brand />
-        {test && <TestBadge />}
         <nav className="ml-auto hidden items-center gap-1 md:flex">
           {[["platform", "Platform"], ["how", "How it works"], ["automation", "Automation"], ["safety", "Safety"]].map(([id, label]) => (
             <button key={id} onClick={() => to(id)} className="h-9 rounded-full px-3.5 text-[13.5px] text-ink-2 transition-colors hover:text-ink">{label}</button>
@@ -235,7 +235,7 @@ function StepCard({ n, title, text, art, delay }: { n: string; title: string; te
 
 /* ------------------------------------------------------------------ the tools page */
 
-export type ToolCard = { id: string; title: string; text: string; art: string; screens: string[]; open: () => void }
+export type ToolCard = { id: string; title: string; text: string; art: string; screens: string[]; open: () => void; testing?: boolean }
 
 export function Tools({ tools }: { tools: ToolCard[] }) {
   return (
@@ -253,7 +253,7 @@ export function Tools({ tools }: { tools: ToolCard[] }) {
             <span className="eyebrow relative p-8 text-ink-3">{String(i + 1).padStart(2, "0")}</span>
             <div className="relative mt-auto px-8 pt-20 pb-8">
               <div className="flex items-end justify-between gap-6">
-                <h2 className="title text-[30px] font-light">{t.title}</h2>
+                <h2 className="title flex items-center gap-3 text-[30px] font-light">{t.title}{t.testing && <Testing />}</h2>
                 <span className="mb-1 grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/[.06] text-ink shadow-[inset_0_0_0_1px_rgb(255_255_255/.1)] transition-colors group-hover:bg-ink group-hover:text-night">
                   <ArrowRight className="h-4 w-4" />
                 </span>

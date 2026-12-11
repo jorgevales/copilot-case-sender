@@ -69,11 +69,10 @@ them; a stash `azure-reviewer-wip` is parked). The shared core moved from `3_cop
   regenerated from it by the local `pre-commit` hook (the user's in-company Copilot reads it). Never name the original
   in committed files; no Co-Authored-By lines (local `commit-msg` hook removes them).
 
-- **Modules + test/live** (2026-12-10, user): the site is modular - **AI Statics Review** (Systems 1+2+3) and
-  **Population** (`ui/web/components/explore/`, "Explore {System 1} queues", no setup needed). Branch `main` = TEST (all
-  modules, amber badge); branch `live` = LIVE = what the user approved (S:\...\Live, a clone of `live`; now only
-  Population). Live is detected from `.git\HEAD`; `LIVE` (page.tsx) + `LIVE_ROUTES` (server.py) list approved modules.
-  Move `live` (`git push origin main:live`) ONLY when the user says to approve; never publish from inside the VDI.
+- **Modules, one environment** (2026-12-11, user): the site is modular - **AI Statics Review** (Systems 1+2+3, a small
+  "Testing" label: `testing: true` in page.tsx MODULES) and **Population** (`ui/web/components/explore/`). No test/live split
+  any more (no LIVE / LIVE_ROUTES / environment()): every module everywhere, same settings. Push every change to BOTH
+  `main` and `live` (the user's S: folder is a checkout of `live`); never publish from inside the VDI.
   Population's first view = **All cases** (`explore/CasesTable.tsx`, 2026-12-11, user): colours + combined
   filters (`allCases` / `filterRows` / `caseTable` in `lib/explore.ts`, checked by `web/tests/explore.check.ts`).
   Opens on the QC Dealing view (`QC_DEALING`); `fundType` = CCLA fund rule; **System 1 side bar** (test AND live, `qc-bar/` in LIVE_ROUTES):

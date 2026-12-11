@@ -7,7 +7,7 @@ import { cx, Dot } from "@/components/ui"
 import { Pointer } from "@/components/Pointer"
 import { QuestionCard } from "@/components/QuestionCard"
 import { Intro } from "@/components/Intro"
-import { Brand, Landing, TestBadge, Tools } from "@/components/Landing"
+import { Brand, Landing, Testing, Tools } from "@/components/Landing"
 import { Home } from "@/components/Home"
 import { NewRun } from "@/components/NewRun"
 import { LiveRun } from "@/components/LiveRun"
@@ -25,11 +25,11 @@ const fromHash = (): View => (VIEWS as readonly string[]).includes(location.hash
 type Names = { system1: string; system2: string }
 
 // Each module is a card on the tools page; its screens become the tabs of the top bar once it is open.
-// A new module adds its own entry here (group = the name LIVE and the server's LIVE_ROUTES know it by).
-const MODULES: { group: string; title: (n: Names) => string; text: (n: Names) => string; art: string
+// One environment (user, 2026-12-11): every module everywhere; `testing` puts a small "Testing" label on a module.
+const MODULES: { group: string; title: (n: Names) => string; text: (n: Names) => string; art: string; testing?: boolean
   screens: { id: View; label: string }[] }[] = [
   {
-    group: "AI Statics Review", title: () => "AI Statics Review", art: "/art/step-report.webp",
+    group: "AI Statics Review", title: () => "AI Statics Review", art: "/art/step-report.webp", testing: true,
     text: (n) => `Checks each day's static changes end to end: ${n.system1} documents, ${n.system2} snapshots and the Mission Control review.`,
     screens: [
       { id: "home", label: "Overview" },
@@ -47,9 +47,6 @@ const MODULES: { group: string; title: (n: Names) => string; text: (n: Names) =>
     screens: [{ id: "explore", label: "Explore queues" }],
   },
 ]
-// The modules approved for live (the S:\...\Live checkout of the 'live' branch); test shows them all.
-// Keep in step with LIVE_ROUTES in ui/server.py.
-const LIVE = ["Population"]
 const PLAIN: Names = { system1: "System 1", system2: "System 2" }
 
 // Keep track of the open screen and share the current job across the app.
@@ -58,13 +55,12 @@ export default function Page() {
   const [ready, setReady] = useState(false)                 // the intro's curtain has lifted
   const reveal = useCallback(() => setReady(true), [])
   const [focusRun, setFocusRun] = useState<string | null>(null)
-  const envPoll = usePoll(() => get<{ env: "test" | "live"; names?: Names; configured?: boolean }>("env"), 5000)
+  const envPoll = usePoll(() => get<{ names?: Names; configured?: boolean }>("env"), 5000)
   const [saved, setSaved] = useState<Names | null>(null)    // names from a settings file just dropped, until the polls catch up
-  const env = envPoll.data?.env
-  const test = env === "test"
-  const modules = env === "live" ? MODULES.filter((m) => LIVE.includes(m.group)) : env ? MODULES : []   // nothing until the server says which
-  const overview = usePoll(() => (test ? get("overview") : Promise.resolve(null)), 5000, [test])
-  const live = usePoll(() => (test ? get("live?since=0") : Promise.resolve(null)), 1000, [test])
+  const env = !!envPoll.data                               // the server has answered
+  const modules = MODULES
+  const overview = usePoll(() => get("overview").catch(() => null), 5000)
+  const live = usePoll(() => get("live?since=0").catch(() => null), 1000)
   const job = live.data?.job
   const running = job && job.code === null
   const names: Names = saved || overview.data?.names || envPoll.data?.names || PLAIN
@@ -83,7 +79,7 @@ export default function Page() {
   const mainRef = useRef<HTMLElement>(null)
   const mod = modules.find((m) => m.screens.some((s) => s.id === view))
   const screen = view === "landing" || view === "tools" || view === "settings" || mod                // a tool screen only if its module is allowed here
-  useEffect(() => {                                       // an address naming a screen this environment does not have
+  useEffect(() => {                                       // an address naming a screen that does not exist
     if (env && !screen) { history.replaceState(null, "", location.pathname + location.search); setView("landing") }
   }, [env, screen])
 
@@ -94,11 +90,11 @@ export default function Page() {
       <AnimatePresence mode="wait" initial={false}>
         {view === "landing" ? (
           <motion.div key="landing" className="relative" exit={{ opacity: 0, transition: { duration: 0.25 } }}>
-            <Landing ready={ready} test={test} lost={!!envPoll.error} onTools={() => go("tools")} onSettings={() => go("settings")} />
+            <Landing ready={ready} lost={!!envPoll.error} onTools={() => go("tools")} onSettings={() => go("settings")} />
           </motion.div>
         ) : (
           <motion.div key="app" className="relative flex h-screen flex-col" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <TopBar module={mod} view={view} go={go} test={test} job={job} running={!!running} lost={!!envPoll.error} />
+            <TopBar module={mod} view={view} go={go} job={job} running={!!running} lost={!!envPoll.error} />
             <main ref={mainRef} className="relative z-10 flex-1 overflow-y-auto">
               <AnimatePresence mode="wait" initial={false} onExitComplete={() => mainRef.current?.scrollTo({ top: 0 })}>
                 {screen && <motion.div key={view}
@@ -107,7 +103,7 @@ export default function Page() {
                   exit={{ opacity: 0, y: -4, filter: "blur(2px)", transition: { duration: 0.12 } }}>
                   {view === "tools" ? (
                     <Tools tools={modules.map((m) => ({
-                      id: m.group, title: m.title(names), text: m.text(names), art: m.art,
+                      id: m.group, title: m.title(names), text: m.text(names), art: m.art, testing: m.testing,
                       screens: m.screens.map((s) => s.label), open: () => go(m.screens[0].id),
                     }))} />
                   ) : (
@@ -137,9 +133,9 @@ export default function Page() {
   )
 }
 
-/** The slim bar over every tool screen: logos (home), Tools, the open module's screens as tabs, run status, test badge. */
-function TopBar({ module: mod, view, go, test, job, running, lost }: {
-  module?: (typeof MODULES)[number]; view: View; go: (v: View) => void; test: boolean; job: any; running: boolean; lost: boolean
+/** The slim bar over every tool screen: logos (home), Tools, the open module's screens as tabs (+ its Testing label), run status. */
+function TopBar({ module: mod, view, go, job, running, lost }: {
+  module?: (typeof MODULES)[number]; view: View; go: (v: View) => void; job: any; running: boolean; lost: boolean
 }) {
   const busyOn = job?.kind === "send" ? "mc" : "live"
   return (
@@ -150,6 +146,7 @@ function TopBar({ module: mod, view, go, test, job, running, lost }: {
         className={cx("h-8 rounded-full px-3 text-[13px] font-medium transition-colors", view === "tools" ? "bg-white/[.08] text-ink" : "text-ink-2 hover:text-ink")}>Tools</button>
       {mod && <>
         <span className="text-[13px] text-ink-3">/</span>
+        {mod.testing && <Testing />}
         <LayoutGroup id="tabs">
           <nav className="scroll-thin flex min-w-0 items-center gap-0.5 overflow-x-auto">
             {mod.screens.map(({ id, label }) => {
@@ -174,7 +171,6 @@ function TopBar({ module: mod, view, go, test, job, running, lost }: {
         </button>
       )}
       {lost && <span className="shrink-0 text-[12px] text-fail" title="The CCLA AI window lost its server. Is Run.cmd still open?">Server lost: is Run.cmd still open?</span>}
-      {test && <span className="shrink-0"><TestBadge /></span>}
       <button onClick={() => go("settings")} aria-label="Settings" title="Settings"
         className={cx("grid h-8 w-8 shrink-0 place-items-center rounded-full transition-colors", view === "settings" ? "bg-white/[.09] text-ink" : "text-ink-3 hover:text-ink")}>
         <Settings2 className="h-[17px] w-[17px]" strokeWidth={1.8} />

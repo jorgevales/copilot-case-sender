@@ -61,9 +61,6 @@ ASKS = re.compile(r"press enter|enter = |paste |type clean|your choice|which one
 RUN_MODES = ("full", "s1", "s2", "s12")
 
 
-environment = sender.environment                    # test or live (shared with setup, which asks less in live)
-ENV = environment()
-LIVE_ROUTES = ("env", "settings", "explore/", "qc-bar/")   # live serves only the approved modules (keep in step with page.tsx LIVE)
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("image/svg+xml", ".svg")
@@ -203,7 +200,6 @@ class UnknownRoute(KeyError):
     page at once, the server only when its Run.cmd window is closed and started again)."""
 
 
-LIVE_ONLY = "Not available in the live folder - if the app was just updated, close the Run.cmd window and start Run.cmd again"
 RESTART = "The app was updated but its server is still the old one - close the Run.cmd window and start Run.cmd again"
 JOB: Job | None = None
 JOB_LOCK = threading.Lock()
@@ -801,7 +797,7 @@ def save_settings_form(body) -> dict:
 # Answer requests from the app for settings, run progress, maps and available files.
 def api_get(route: str, q: dict):
     if route == "env":                              # the system names too: every module, test and live, shows them
-        return {"env": ENV, "names": DL.default_names(sender.load_config(required=False)),
+        return {"names": DL.default_names(sender.load_config(required=False)),
                 "configured": sender.config_path().exists()}
     if route == "settings":                         # the Settings form (works before any setup)
         return settings_view()
@@ -1003,8 +999,6 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._send(403, b"forbidden", "text/plain")
         url = urlsplit(self.path)
-        if ENV == "live" and url.path.startswith("/api/") and not url.path[5:].startswith(LIVE_ROUTES):
-            return self._json(404, {"error": LIVE_ONLY})
         if url.path == "/api/mc/workbook":
             try:
                 q = parse_qs(url.query, keep_blank_values=True)
@@ -1069,8 +1063,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(413, {"error": "that file is too big"})
         raw = self.rfile.read(size) if size else b""
         route = urlsplit(self.path).path[5:]
-        if ENV == "live" and not route.startswith(LIVE_ROUTES):
-            return self._json(404, {"error": LIVE_ONLY})
         body = {}
         if route not in ("upload", "explore/bam") and raw:
             try:
