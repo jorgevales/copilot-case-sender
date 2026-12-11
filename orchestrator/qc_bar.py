@@ -25,6 +25,7 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import sys
 import time
 import xml.etree.ElementTree as ET
@@ -38,6 +39,7 @@ if str(HERE) not in sys.path:
 
 import run_pipeline as RP                          # noqa: E402  the menu's Edge opener and part starter
 from run_pipeline import P, sender                 # noqa: E402
+import qc_prepare as QP                            # noqa: E402  Prepare all instructions (Part 1's System 1 steps)
 
 BAR_JS = (HERE / "qc_bar.js").read_text("utf-8")
 ALLGOOD_JS = (HERE / "qc_allgood.js").read_text("utf-8")
@@ -303,6 +305,8 @@ class Bar:
         self.extract = {}
         self.signin = None                           # System 2: True signed in, False sign in needed, None not known
         self.control = None
+        self.prep, self.prep_stop = {"state": "idle", "text": ""}, False   # Prepare all instructions (one run at a time)
+        self.prepared = self.folder / "prepared"    # its documents: temporary, deleted when a case ends / the app closes
         self.s1 = getattr(cfg, "system1_name", "") or "System 1"
         self.s2 = getattr(cfg, "system2_name", "") or "System 2"
 
@@ -352,6 +356,19 @@ class Bar:
                     mine.append({k: str(r.get(k) or "") for k in ("id", "account", "client", "name", "type", "fund", "amount", "sub")}
                                 | {"state": "queued", "note": "", "capture": None, "assigned": P.now()})
             self.save_mine(mine)
+        elif action == "prepare" and self.prep.get("state") != "running" and isinstance(source, dict) and source.get("page"):
+            self.prep = {"state": "running", "text": "Preparing…"}
+            asyncio.create_task(self.prepare_all(source["page"]))
+        elif action == "prepare-stop":
+            self.prep_stop = True
+        elif action == "fill" and isinstance(source, dict) and source.get("page"):
+            case = next((c for c in self.mine() if c["id"] == data.get("id")), None)
+            try:
+                problems = (await QP.fill(source["page"].context, source["page"], case["capture"]))[1] if case and case.get("capture") \
+                    else ["this case has no System 2 values yet"]
+            except Exception as exc:                # noqa: BLE001
+                problems = [f"Fill capture could not run ({type(exc).__name__})"]
+            return {**self.view(), "filled": problems}
         elif action == "retry":
             self.save_mine([{**c, "state": "queued", "note": ""} if c["id"] == data.get("id") else c for c in self.mine()])
         elif action == "ended":                     # Case ended: into today's table, out of My cases
@@ -362,6 +379,8 @@ class Bar:
                                         "at": P.now()}]
                 P.write_json(self.ended_file(), {"rows": rows})
                 self.save_mine([c for c in self.mine() if c["id"] != case["id"]])
+                for done in self.prepared.glob(f"{case['id']} - *"):   # its prepared documents are not needed any more
+                    shutil.rmtree(done, ignore_errors=True)
         elif action == "copied":                    # these rows were copied to Excel
             ids = set(data.get("ids") or [])
             P.write_json(self.ended_file(), {"rows": [{**r, "copied": r["copied"] or r["id"] in ids} for r in self.ended()]})
@@ -372,8 +391,51 @@ class Bar:
         elif action == "resume" and self.control and self.status.get("seq"):
             self.control.resume(self.status["seq"])
             self.set("running", "Continuing with your new sign-in")
+        return self.view()
+
+    def view(self) -> dict:
         return {"rows": self.cases(), "status": self.status, "extract": self.extract, "signin": self.signin,
-                "mine": self.mine(), "ended": self.ended(), "name": self.name()}
+                "mine": self.mine(), "ended": self.ended(), "name": self.name(), "prep": self.prep}
+
+    # Prepare all instructions (a test): each of your cases not prepared yet, from My Inbox to its checklists done
+    def set_prep(self, iid: str, state: str, note: str = "") -> None:
+        self.save_mine([{**c, "prep": {"state": state, "note": note}} if c["id"] == iid else c for c in self.mine()])
+
+    async def prepare_all(self, page):
+        self.prep_stop = False
+        context = page.context
+        todo = [c["id"] for c in self.mine() if (c.get("prep") or {}).get("state") != "done"]
+        done = failed = 0
+        for n, iid in enumerate(todo, 1):
+            case = next((c for c in self.mine() if c["id"] == iid), None)
+            if self.prep_stop or case is None:      # stopped, or ended meanwhile
+                continue
+            head = f"Preparing {n} of {len(todo)} · {case['account'] or iid}"
+            say = lambda what, head=head: self.prep.update(state="running", text=f"{head} - {what}")
+            self.set_prep(iid, "running")
+            problem = note = ""
+            for attempt in (1, 2):                  # Part 1's rule: one more try, then the next case
+                try:
+                    page, note = await QP.prepare_case(context, page, case, self.prepared, say)
+                    problem = ""
+                    break
+                except Exception as exc:            # noqa: BLE001 - the reason goes on the case
+                    problem = str(exc).splitlines()[0][:220] if str(exc) else type(exc).__name__
+                    say("going back to My Inbox")
+                    try:
+                        page = await QP.S1.return_to_my_inbox(context, page, [])
+                    except Exception:
+                        try:
+                            page = await QP.S1.open_or_recover_inbox(context, page)
+                        except Exception:
+                            pass
+            self.set_prep(iid, "failed" if problem else "done", problem or note)
+            failed, done = failed + bool(problem), done + (not problem)
+            if self.report:
+                self.report.step(f"prepare: case {n} of {len(todo)} {'failed' if problem else 'prepared'}")
+        stopped = " (stopped)" if self.prep_stop else ""
+        self.prep = {"state": "done" if not failed else "failed",
+                     "text": f"Prepared {done} of {len(todo)}{stopped}" + (f" - {failed} need you (see My cases)" if failed else "")}
 
     # Extract all cases - the bookmarklet's loop, each page action a short step (System 1 can rebuild its page)
     async def run_extract(self, page):
@@ -700,12 +762,15 @@ async def main_async() -> int:
     except Exception as exc:
         report.step("opening the systems Edge / Playwright", "failed", f"{type(exc).__name__}: {exc}")
         return 1
+    QP.S1.configure(cfg)                            # Part 1's System 1 settings (inbox page, brand logo, viewer)
     bar = Bar(cfg, rt, report)                      # one for the whole life of the bar: a System 2 run survives a rejoin
+    shutil.rmtree(bar.prepared, ignore_errors=True)   # prepared documents of an earlier session (the app was closed)
     worker = asyncio.create_task(bar.work())        # My cases' snapshots, in the background
     try:
         await keep_joined(pw, port, origin, bar, report, folder)
     finally:
         worker.cancel()
+        shutil.rmtree(bar.prepared, ignore_errors=True)   # temporary: they only live while the app is open
         await pw.stop()                                 # disconnects only: the systems Edge stays open
     return 0
 

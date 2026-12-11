@@ -51,11 +51,12 @@
     .body { flex: 1; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .15) transparent; padding-bottom: 8px }
     .sec { padding: 12px 18px; border-top: 1px solid rgb(255 255 255 / .07) }
     .head { margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px }
-    .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
+    .actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px }
+    .tag { margin-left: 8px; padding: 1px 6px; border-radius: 4px; background: rgb(232 169 58 / .2); color: #8a5a00; font-size: 10px; font-weight: 700; letter-spacing: .03em; vertical-align: 1px }
     .act { height: 36px; border: 0; border-radius: 7px; cursor: pointer; background: rgb(255 255 255 / .07); color: #f5f4f0; font-size: 12.5px; font-weight: 600;
       box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08); transition: background .15s, transform .1s ease-out }
     .act:hover { background: rgb(255 255 255 / .12) } .act:active { transform: scale(.98) }
-    .act.main { grid-column: span 2; background: #f3efe6; color: #1c1b18; box-shadow: none } .act.main:hover { background: #fbfaf7 }
+    .act.main { grid-column: span 3; background: #f3efe6; color: #1c1b18; box-shadow: none } .act.main:hover { background: #fbfaf7 }
     .act:disabled { opacity: .4; pointer-events: none }
     .note { margin-top: 8px; font-size: 12px; color: rgb(245 244 240 / .6); display: flex; gap: 8px; align-items: center }
     .msg { margin: 10px 18px 0; padding: 10px 12px; border-radius: 7px; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; display: flex; gap: 10px }
@@ -161,8 +162,11 @@
     // automations, always on top
     const acts = el("div", "sec"), grid = el("div", "actions"), extractNote = el("div", "note")
     const bExtract = el("button", "act main", "Extract all cases"), bRepo = el("button", "act", "All good Repo"), bPurchase = el("button", "act", "All good Purchase")
+    const bTransfer = el("button", "act", "All good Transfer"), bPrepare = el("button", "act main"), prepNote = el("div", "note")
+    bTransfer.title = "A Transfer has the same checklist questions and answers as a Repurchase (All good Repo)"
+    bPrepare.title = `For each of your cases not prepared yet: documents + audit trail, Capture (System 2 values), Checklists > Open All > All good, then back to My Inbox`
     bExtract.title = `Reads every case in this ${S1} queue with the filters set now (Statics, Repurchases / Purchases / Transfers in QC, or none = all) and keeps them in the app`
-    grid.append(bExtract, bRepo, bPurchase); acts.append(grid, extractNote)
+    grid.append(bExtract, bPrepare, bRepo, bPurchase, bTransfer); acts.append(grid, extractNote, prepNote)
     // dealing cases from the extraction
     const listSec = el("div", "sec"), listHead = el("div", "head"), views = el("div", "chips"), kinds = el("div", "chips")
     const search = el("input", "field"); search.placeholder = "Search instruction ID, account or client number"; search.spellcheck = false
@@ -240,6 +244,13 @@
       state.append(el("span", "", m.state === "queued" ? (data.signin === false ? `Waiting - sign in to ${S2}` : `${S2} snapshot waiting`)
         : m.state === "running" ? `${S2} snapshot running` : m.state === "ready" ? "Capture details ready" : `Snapshot problem: ${m.note}`))
       li.append(top, idl, state)
+      const prep = m.prep || {}
+      if (prep.state) {                             // Prepare all instructions, for this case
+        const p = el("div", "state " + (prep.state === "done" ? "ready" : prep.state === "failed" ? "failed" : ""))
+        if (prep.state === "running") p.append(el("span", "spin"))
+        p.append(el("span", "", prep.state === "done" ? "Prepared ✓" + (prep.note ? ` - ${prep.note}` : "") : prep.state === "running" ? "Preparing…" : `Prepare problem: ${prep.note}`))
+        li.append(p)
+      }
       const btns = el("div", "btns")
       if (m.state === "ready" && m.capture) {
         const cap = el("div", "cap")
@@ -247,7 +258,12 @@
         li.append(cap)
         if ((m.capture.funds || []).length > 1) li.append(el("div", "soft", `This account holds ${m.capture.funds.length} funds in ${S2}; Fill capture uses the first one (${m.capture.fund}).`))
         const fill = el("button", "small light", "Fill capture"); fill.title = `In ${S1}'s Capture section: fills Client Number, Client Account Number and Fund Name`
-        fill.onclick = () => fillCapture(m.capture, fill); btns.append(fill)
+        fill.onclick = () => { fill.disabled = true; fill.textContent = "Filling..."
+          call("fill", { id: m.id }).then((r) => { fill.disabled = false
+            const problems = r ? r.filled || [] : ["the assistant did not answer"]
+            if (problems.length) { say("Capture autofill partially completed.\n\n" + problems.join("\n"), false); fill.textContent = "Retry Fill capture" }
+            else fill.textContent = "Capture filled ✓" }) }
+        btns.append(fill)
       }
       if (m.state === "failed") { const r = el("button", "small", "Retry"); r.onclick = () => call("retry", { id: m.id }).then(refresh); btns.append(r) }
       const end = el("button", "small", "Case ended"); end.title = "Moves it to today's ended-cases table"
@@ -269,6 +285,11 @@
       const ex = data.extract || {}
       bExtract.disabled = ex.state === "running" || lost
       bExtract.textContent = ex.state === "running" ? "Extracting…" : data.rows.length ? "Extract all cases again" : "Extract all cases"
+      const prep = data.prep || {}, toPrepare = data.mine.filter((m) => (m.prep || {}).state !== "done").length
+      bPrepare.replaceChildren(prep.state === "running" ? "Stop after this case" : `Prepare all instructions${toPrepare ? ` (${toPrepare})` : ""}`, el("span", "tag", "TESTING"))
+      bPrepare.disabled = lost || (prep.state !== "running" && !toPrepare)
+      prepNote.replaceChildren(); prepNote.style.display = prep.text ? "" : "none"
+      if (prep.text) { if (prep.state === "running") prepNote.append(el("span", "spin")); prepNote.append(el("span", "", prep.text)) }
       extractNote.replaceChildren()
       if (ex.text) { if (ex.state === "running") extractNote.append(el("span", "spin")); extractNote.append(el("span", "", ex.text)) }
       // dealing list
@@ -319,23 +340,6 @@
       if (now !== last) { last = now; loaded = true; data = { ...data, ...res }; paint() }
     }
 
-    // Fill capture: the user's "Fill Capture" userscript, unchanged, with the case's values from its System 2 snapshot only
-    const fillCapture = async (c, button) => {
-      const norm2 = (value) => String(value || "").replace(/\s+/g, " ").trim().toLowerCase(), sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-      function findContainer(label){return [...document.querySelectorAll('.awInfobox')].find(box=>{const text=box.querySelector('.awInfobox_header .awLabel');return text&&norm2(text.textContent)===norm2(label)})}
-      function setValue(input,value){const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;input.focus();setter.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));input.blur()}
-      async function fillText(label,value){const container=findContainer(label);if(!container)throw new Error(`${label} field not found.`);const input=container.querySelector('input.awTextInput_input[type="text"]');if(!input)throw new Error(`${label} input not found.`);if(input.disabled||input.readOnly)throw new Error(`${label} is not editable.`);setValue(input,value);await sleep(60);if(input.value!==value)throw new Error(`${label} value was not retained.`);return true}
-      async function fillFund(fund){const container=findContainer('Fund Name');if(!container)throw new Error('Fund Name field not found.');const dropdown=container.querySelector('.awDropdownList');if(!dropdown)throw new Error('Fund dropdown not found.');const selected=dropdown.querySelector('input.awTextInput_input[readonly]');if(selected&&norm2(selected.value)===norm2(fund))return true;const arrow=dropdown.querySelector('.awDropdownList_arrowIcon');(arrow||dropdown).click();let search=null;for(let i=0;i<20;i++){search=dropdown.querySelector('.awDropdownList_popup .awSearchField input.awTextInput_input');if(search)break;await sleep(25)}if(!search)throw new Error('Fund search input not found.');setValue(search,fund);let option=null;for(let i=0;i<40;i++){option=[...dropdown.querySelectorAll('.awDropdownList_popup [role="option"]')].find(el=>norm2(el.textContent)===norm2(fund));if(option)break;await sleep(50)}if(!option)throw new Error(`Exact fund not found: ${fund}`);option.click();for(let i=0;i<20;i++){if(selected&&norm2(selected.value)===norm2(fund))return true;await sleep(50)}throw new Error('Fund selection could not be verified.')}
-      const customerId = c.customer, accountNumber = c.account, fundName = c.fund
-      button.disabled = true; button.textContent = "Filling..."; const errors = []
-      try { await fillText('Client Number', customerId) } catch (error) { errors.push('Client Number: ' + error.message) }
-      try { await fillText('Client Account Number', accountNumber) } catch (error) { errors.push('Client Account Number: ' + error.message) }
-      try { await fillFund(fundName) } catch (error) { errors.push('Fund Name: ' + error.message) }
-      if (errors.length) { say('Capture autofill partially completed.\n\n' + errors.join('\n'), false); button.textContent = 'Retry Fill capture' }
-      else { button.textContent = 'Capture filled ✓'; console.log('[Fill capture] All three fields populated.') }
-      button.disabled = false
-    }
-
     all.onchange = () => { const rows = shown(cases()); rows.forEach((r) => all.checked ? sel.add(r.id) : sel.delete(r.id)); keep(); paint() }
     search.oninput = () => { q = search.value; paint() }
     assign.onclick = () => { const every = cases(); const rows = every.filter((r) => sel.has(r.id)); sel = new Set(); keep()
@@ -343,6 +347,10 @@
     bExtract.onclick = () => { data.extract = { state: "running", text: "Reading the queue…" }; paint(); call("extract").then(refresh) }
     bRepo.onclick = () => ALL_GOOD.repo(bRepo, say)
     bPurchase.onclick = () => ALL_GOOD.purchase(bPurchase, say)
+    bTransfer.onclick = () => ALL_GOOD.repo(bTransfer, say)
+    bPrepare.onclick = () => { const running = (data.prep || {}).state === "running"
+      if (!running) { data.prep = { state: "running", text: "Preparing… (leave this tab to the assistant until it ends)" }; paint() }
+      call(running ? "prepare-stop" : "prepare").then(refresh) }
     icon.onclick = () => show(false)
     tab.onclick = () => show(true)
     const timer = setInterval(refresh, 1500)

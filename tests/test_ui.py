@@ -629,3 +629,126 @@ def test_a_newer_side_bar_takes_over_and_the_older_one_stops(base):
     assert not QB.stopping(folder)
     (folder / "owner").write_text("another", "utf-8")
     assert QB.stopping(folder)
+
+# ---- Prepare all instructions (orchestrator/qc_prepare.py) with a stand-in System 1
+
+def fake_system1(monkeypatch, has_capture=True, all_good=None, all_good_navigates=False):
+    """Part 1's own steps are stood in for (they have their own tests); the page answers the new steps' scripts."""
+    import qc_prepare as QP
+    log = []
+    S1 = QP.S1
+
+    async def inbox(context, page=None):
+        log.append("inbox")
+        return page
+
+    async def search_open(context, page, iid, events, check_sub=None):
+        log.append(f"search {iid}")
+        return page, "Purchase", "Overview"
+
+    async def overview(context, page, iid, events, timeout=45):
+        return page, {"accountNumber": "PS7"}
+
+    async def section(context, page, name, events):
+        log.append(name)
+        return page
+
+    async def documents(context, page, folder, events):
+        (folder / "doc.pdf").write_bytes(b"%PDF")
+        log.append("documents downloaded")
+        return []
+
+    async def audit(context, page, folder, events):
+        log.append("audit downloaded")
+        return folder / "Audit Trail.pdf", "direct"
+
+    async def home(context, page, events):
+        log.append("CCLA logo")
+        return page
+
+    async def live(context, page=None):
+        return page
+    for name, fn in (("open_or_recover_inbox", inbox), ("search_open", search_open), ("verified_overview_identity", overview),
+                     ("section", section), ("download_documents", documents), ("download_audit", audit),
+                     ("return_to_my_inbox", home), ("live", live)):
+        monkeypatch.setattr(S1, name, fn)
+
+    class Page:
+        context = None
+        opened = None
+
+        async def evaluate(self, js, arg=None):
+            if js == QP.SIDEBAR_HAS_JS:
+                return arg != "Capture" or has_capture
+            if js == QP.SIDEBAR_CLICK_JS:
+                self.opened = arg
+                log.append(f"sidebar {arg}")
+                return True
+            if js == QP.CAPTURE_READY_JS:
+                return self.opened == "Capture"
+            if js == QP.FILL_JS:
+                log.append(f"fill {arg}")
+                return []
+            if js == QP.OPEN_ALL_JS:
+                return self.opened == "Checklists"
+            if js == QP.CLICK_OPEN_ALL_JS:
+                log.append("Open All")
+                self.opened = "checklists open"
+                return True
+            if js == QP.CHECKLISTS_OPEN_JS:
+                return self.opened == "checklists open"
+            if js == QP.RUN_ALL_GOOD:
+                log.append(f"all good {arg}")
+                self.opened = "Checklists"              # the userscripts end on the checklists view
+                if all_good_navigates:
+                    raise RuntimeError("Execution context was destroyed")
+                return all_good if all_good is not None else [{"text": "done", "ok": True}]
+            raise AssertionError(js[:60])
+    return QP, Page(), log
+
+
+def test_prepare_goes_documents_capture_checklists_all_good_and_back_to_my_inbox(base, monkeypatch):
+    import asyncio
+    QP, page, log = fake_system1(monkeypatch)
+    case = {"id": "Q1", "type": "TRANSFER", "capture": {"customer": "CUST-1", "account": "PS7", "fund": "Fund A"}}
+    _, note = asyncio.run(QP.prepare_case(None, page, case, base / "prepared", lambda t: None))
+    assert log == ["inbox", "search Q1", "Documents", "documents downloaded", "History", "audit downloaded", "sidebar Capture",
+                   "fill ['CUST-1', 'PS7', 'Fund A']", "sidebar Checklists", "Open All", "all good repo", "CCLA logo"], log
+    assert note == "" and (base / "prepared" / "Q1 - PS7" / "doc.pdf").exists()      # a Transfer uses All good Repo
+
+
+def test_prepare_skips_a_missing_capture_section_and_judges_all_good_after_its_own_back(base, monkeypatch):
+    import asyncio
+    QP, page, log = fake_system1(monkeypatch, has_capture=False, all_good_navigates=True)
+    _, note = asyncio.run(QP.prepare_case(None, page, {"id": "Q2", "type": "PURCHASE"}, base / "prepared", lambda t: None))
+    assert "sidebar Capture" not in log and "all good purchase" in log and log[-1] == "CCLA logo" and note == ""
+    QP, page, log = fake_system1(monkeypatch, all_good=[{"text": "All Good Purchase\nSet 4/6 dropdowns.", "ok": False}])
+    with pytest.raises(RuntimeError, match="Set 4/6"):
+        asyncio.run(QP.prepare_case(None, page, {"id": "Q3", "type": "PURCHASE", "capture": {"customer": "C", "account": "A", "fund": "F"}},
+                                    base / "prepared", lambda t: None))
+    assert log.count("all good purchase") == 1                                     # never started twice
+
+
+def test_prepare_all_retries_a_case_once_then_moves_on_and_marks_each_case(base, monkeypatch):
+    import asyncio
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
+    bar = QB.Bar(cfg, None)
+    bar.save_mine([{"id": i, "account": "A" + i, "type": "PURCHASE", "state": "ready", "capture": None} for i in ("Q1", "Q2", "Q3")]
+                  + [{"id": "Q0", "account": "A0", "type": "PURCHASE", "prep": {"state": "done", "note": ""}}])
+    tries = {}
+
+    async def prepare_case(context, page, case, root, say):
+        tries[case["id"]] = tries.get(case["id"], 0) + 1
+        if case["id"] == "Q2" or (case["id"] == "Q1" and tries["Q1"] == 1):
+            raise TimeoutError("the Checklists section did not open within 45 s")
+        return page, ""
+
+    async def back(context, page, events):
+        return page
+    monkeypatch.setattr(QB.QP, "prepare_case", prepare_case)
+    monkeypatch.setattr(QB.QP.S1, "return_to_my_inbox", back)
+    asyncio.run(bar.prepare_all(types.SimpleNamespace(context=None)))
+    prep = {c["id"]: c.get("prep") for c in bar.mine()}
+    assert tries == {"Q1": 2, "Q2": 2, "Q3": 1}                                     # Q0 was prepared already
+    assert prep["Q1"]["state"] == "done" and prep["Q2"]["state"] == "failed" and "Checklists" in prep["Q2"]["note"]
+    assert bar.prep == {"state": "failed", "text": "Prepared 2 of 3 - 1 need you (see My cases)"}

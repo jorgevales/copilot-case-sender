@@ -88,6 +88,8 @@ them; a stash `azure-reviewer-wip` is parked). The shared core moved from `3_cop
   Fill capture (System 2 only: Company Details > Customer ID, Account header > Instrument / Account Code), Case ended ->
   ended table (Copy new). Panel <-> qc_bar.py via console.debug + page.evaluate (bindings do not reach foreign tabs).
   Never commit the user's `Combined JavaScript file (.js).js` (real hosts; the repo is public).
+  **Prepare all instructions** (TESTING, `qc_prepare.py`): Part 1's S1 functions (search_open, section, download_documents,
+  download_audit, return_to_my_inbox) + Capture (`qc_fill.js`) + Checklists/Open All + All good (Transfer = Repo).
   **Settings screen** = the setup as a form (`settings_view` / `save_settings_form`: only NEW problems block).
 - **Site redesign** (2026-12-10, user): black/grey + the template's cream type (no navy/purple/pink), CCLA × FNZ logo
   intro on every open (`Intro.tsx`), landing page (`Landing.tsx`, plain internal wording) -> "Open the tools" -> one
