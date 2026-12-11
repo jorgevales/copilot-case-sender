@@ -481,7 +481,8 @@ def test_assign_to_me_runs_the_snapshots_then_case_ended_fills_todays_table(base
     async def go():
         listed = await bar.handle(None, "list")
         assert sorted(r["id"] for r in listed["rows"]) == ["Q1", "S1"]
-        after = await bar.handle(None, "assign", {"rows": [r for r in listed["rows"] if r["id"] == "Q1"]})
+        bar.add_mine([r for r in listed["rows"] if r["id"] == "Q1"], "Take ownership")
+        after = await bar.handle(None, "list")
         assert [r["id"] for r in after["rows"]] == ["S1"] and after["mine"][0]["state"] == "queued"   # moved to My cases
         await bar.run_batch([c for c in bar.mine() if c["state"] == "queued"])
     asyncio.run(go())
@@ -752,3 +753,150 @@ def test_prepare_all_retries_a_case_once_then_moves_on_and_marks_each_case(base,
     assert tries == {"Q1": 2, "Q2": 2, "Q3": 1}                                     # Q0 was prepared already
     assert prep["Q1"]["state"] == "done" and prep["Q2"]["state"] == "failed" and "Checklists" in prep["Q2"]["note"]
     assert bar.prep == {"state": "failed", "text": "Prepared 2 of 3 - 1 need you (see My cases)"}
+
+
+def test_assign_takes_ownership_never_steals_and_keeps_going(base, monkeypatch):
+    import asyncio
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
+    bar = QB.Bar(cfg, None)
+    answers = {"Q1": ["taken"], "Q2": ["steal"], "Q3": [TimeoutError("Overview did not open"), TimeoutError("Overview did not open")],
+               "Q4": [RuntimeError("Execution context was destroyed"), "none"]}
+
+    async def take(context, page, iid, say):
+        a = answers[iid].pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return page, a
+
+    async def back(context, page, events):
+        return page
+    monkeypatch.setattr(QB.QP, "take_ownership", take)
+    monkeypatch.setattr(QB.QP.S1, "return_to_my_inbox", back)
+    rows = [{"id": i, "account": "A" + i, "type": "PURCHASE"} for i in ("Q1", "Q2", "Q3", "Q4")]
+    asyncio.run(bar.assign_run(types.SimpleNamespace(context=None), rows))
+    assert [c["id"] for c in bar.mine()] == ["Q1", "Q4"]                    # Steal never taken; Q3 failed twice
+    assert bar.assign["text"] == "2 of 4 assigned to you - 2 not"
+    assert any("already owned by another processor" in w for w in bar.assign["warnings"])
+    asyncio.run(bar.handle(None, "unassign", {"id": "Q1"}))
+    assert [c["id"] for c in bar.mine()] == ["Q4"]
+
+
+def test_cases_assigned_to_me_in_system1_join_my_cases_at_extraction(base, monkeypatch):
+    import asyncio
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
+    bar = QB.Bar(cfg, None)
+
+    async def extract(page, say, s1="System 1"):
+        return [{"Instruction ID": "M1", "Type": "PURCHASE", "Stage": "QC", "Assigned_to": "@me", "Account Number": "PS1"},
+                {"Instruction ID": "O1", "Type": "REPURCHASE", "Stage": "QC", "Assigned_to": "ROLE:QCOfficer", "Account Number": "A2"},
+                {"Instruction ID": "S1", "Type": "Static", "Stage": "Review", "Assigned_to": "ann", "Account Number": "A3"}]
+    monkeypatch.setattr(QB, "extract", extract)
+    asyncio.run(bar.run_extract(None))
+    assert [(c["id"], c["state"]) for c in bar.mine()] == [("M1", "queued")]          # its snapshot starts in the background
+    assert "1 already yours" in bar.extract["text"] and bar.counts() == {"statics": 1, "dealing": 2}
+    assert [r["id"] for r in bar.cases()] == ["S1", "O1"] or sorted(r["id"] for r in bar.cases()) == ["O1", "S1"]
+
+
+def test_stop_preparing_stops_at_the_next_step_without_a_retry(base, monkeypatch):
+    import asyncio
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
+    bar = QB.Bar(cfg, None)
+    bar.save_mine([{"id": i, "account": "A" + i, "type": "PURCHASE", "state": "ready"} for i in ("Q1", "Q2")])
+    calls = []
+
+    async def prepare_case(context, page, case, root, say):
+        calls.append(case["id"])
+        bar.prep_stop = True                        # you press Stop preparing while this case runs
+        say("checklists")
+        return page, ""
+
+    async def back(context, page, events):
+        return page
+    monkeypatch.setattr(QB.QP, "prepare_case", prepare_case)
+    monkeypatch.setattr(QB.QP.S1, "return_to_my_inbox", back)
+    asyncio.run(bar.prepare_all(types.SimpleNamespace(context=None)))
+    assert calls == ["Q1"] and bar.mine()[0]["prep"] == {"state": "failed", "note": "stopped by you"}
+    assert bar.prep["text"] == "Prepared 0 of 2 - stopped"
+
+def test_take_ownership_clicks_take_but_never_steal(monkeypatch):
+    import asyncio
+    QP, _page, log = fake_system1(monkeypatch)
+
+    class Page:
+        context = None
+
+        def __init__(self, button):
+            self.button = button
+
+        async def evaluate(self, js, arg=None):
+            if js == QP.OWNER_JS:
+                return self.button
+            if js == QP.CLICK_TAKE_JS:
+                log.append("clicked Take ownership")
+                self.button = ""
+                return True
+            if "take ownership" in js:              # the check that the button went away
+                return self.button != "take"
+            raise AssertionError(js[:60])
+    page, result = asyncio.run(QP.take_ownership(None, Page("steal"), "Q1", lambda t: None))
+    assert result == "steal" and "clicked Take ownership" not in log and log[-1] == "CCLA logo"
+    page, result = asyncio.run(QP.take_ownership(None, Page("take"), "Q2", lambda t: None))
+    assert result == "taken" and "clicked Take ownership" in log and "Overview" in log
+
+
+def test_the_panel_builds_in_a_real_browser_without_an_error(base):
+    """Runs the whole panel (logos, All good, every section) in Edge or Chromium; skipped where neither exists.  Catches
+    what a syntax check cannot (VDI-bound mistakes such as using a name before it exists)."""
+    import asyncio
+    import http.server
+    edge = next((p for p in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                             r"C:\Program Files\Microsoft\Edge\Application\msedge.exe") if TP.Path(p).exists()), None)
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError:
+        pytest.skip("Playwright is not installed")
+    if not edge:
+        pytest.skip("no Edge here")
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Security-Policy", "default-src 'self'; require-trusted-types-for 'script'")
+            self.end_headers()
+            self.wfile.write(b"<!doctype html><html><body><h1>My Inbox</h1></body></html>")
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    origin = f"http://127.0.0.1:{srv.server_address[1]}/"
+
+    async def go():
+        async with async_playwright() as pw:
+            b = await pw.chromium.launch(executable_path=edge, headless=True)
+            p = await b.new_page()
+            said = []
+            p.on("console", lambda m: said.append(m.text))
+            p.on("pageerror", lambda e: said.append("pageerror " + str(e)))
+            await p.goto(origin + "inbox")
+            await p.evaluate(QB.script_for(origin))
+            await asyncio.sleep(0.5)
+            data = {"rows": [{"id": "Q1", "type": "PURCHASE", "account": "PS1", "client": "C1", "assigned": "ROLE:QCOfficer", "stage": "QC"}],
+                    "status": {"state": "running", "text": "x"}, "extract": {"state": "done", "text": "1 case"}, "signin": False,
+                    "mine": [{"id": "M1", "account": "A1", "type": "PURCHASE", "state": "ready", "prep": {"state": "done", "note": ""},
+                              "capture": {"customer": "C", "account": "A1", "fund": "F", "funds": ["F", "G"]}}],
+                    "ended": [{"id": "E1", "account": "A2", "worktype": "Purchase", "completed": "Jo", "referred": "No", "status": "End", "copied": False}],
+                    "name": "Jo", "prep": {"state": "running", "text": "Preparing 1 of 1"}, "assign": {"state": "done", "text": "1 of 2", "warnings": ["A3: owned"]},
+                    "busy": "prepare", "counts": {"statics": 3, "dealing": 4}}
+            for m in [x for x in said if x.startswith(QB.ASK)]:   # answer every request the panel made, with a full view
+                req = json.loads(m[len(QB.ASK):])
+                if req["id"] != "error":
+                    await p.evaluate(QB.ANSWER, [req["id"], data])
+            await asyncio.sleep(0.5)
+            ok = await p.evaluate(QB.HAS_BAR)
+            await b.close()
+            return ok, [x for x in said if '"action":"error"' in x or x.startswith("pageerror")]
+    ok, errors = asyncio.run(go())
+    srv.shutdown()
+    assert ok and not errors, errors

@@ -1,11 +1,11 @@
 // "Extract all cases" (the user's System 1 bookmarklet, 2026-12-11) split into short steps that orchestrator/qc_bar.py
 // runs one at a time in the System 1 tab, as Part 1 drives System 1: System 1 can rebuild its page while it pages, which
 // destroys a long-running script, so each step is short and qc_bar.py redoes a step whose page went away.
-// The functions are the bookmarklet's own (same waits, paging, parsing and headers); the loop that called them (pages,
+// The functions are the bookmarklet's own (same waits, paging, parsing and headers; its clicks also move the purple\n// pointer there); the loop that called them (pages,
 // 5 tries for a short page, unique IDs, 60 a page) is in qc_bar.extract.  Steps: "pages", "first", "scrape", "next".
 (step) => {
   const sleep=t=>new Promise(r=>setTimeout(r,t)),validTypes=["Breach","CLQuery","Complaint","Correction","Error","Estate Late","Onboarding","Purchase","Query","Repurchase","Static","Transfer","Unclear","Unclear Financial","Triage"],validStages=["TRIAGE","QC","AUTHORIZATION","CAPTURE","CLIENT RESOLUTION","ANALYZE","FINALIZE","END","OCR VERIFICATION","OCR FAILED","OCR WAIT"],norm=s=>s.replace(/[\s_]+/g," ").trim().toUpperCase();
-  function robustClick(el){if(!el)return;try{["mousedown","mouseup","click"].forEach(e=>el.dispatchEvent(new MouseEvent(e,{bubbles:!0})));}catch{try{el.click()}catch{}}}
+  function robustClick(el){if(!el)return;try{window.__studio_visual_cursor_v1__?.previewElement(el)}catch{}try{["mousedown","mouseup","click"].forEach(e=>el.dispatchEvent(new MouseEvent(e,{bubbles:!0})));}catch{try{el.click()}catch{}}}
   function getPrevBtn(){return document.querySelector('button[id^="paginationBtn-prevPage"]')||[...document.querySelectorAll('button[data-appway-test-id*="Inbox_Paging"]')].find(b=>(b.id||"").includes("prevPage"))}
   function getNextBtn(){return document.querySelector('button[id^="paginationBtn-nextPage"]')||[...document.querySelectorAll('button[data-appway-test-id*="Inbox_Paging"]')].find(b=>(b.id||"").includes("nextPage"))}
   function clickShowMoreBurst(rounds=2){for(let r=0;r<rounds;r++){let c=0;document.querySelectorAll("button,a").forEach(el=>{const t=(el.innerText||"").trim().toLowerCase();if(t==="show more"){robustClick(el);c++}});if(!c)break}}

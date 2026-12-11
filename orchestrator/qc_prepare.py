@@ -50,7 +50,26 @@ CAPTURE_READY_JS = ("()=>{" + _VISIBLE + "return [...document.querySelectorAll('
                     "return visible(b)&&l&&clean(l.textContent)==='client account number'})}")
 OPEN_ALL = "[...document.querySelectorAll('button,a,[role=button]')].filter(visible).find(x=>clean(x.innerText||x.textContent)==='open all')"
 OPEN_ALL_JS = "()=>{" + _VISIBLE + "return !!" + OPEN_ALL + "}"
-CLICK_OPEN_ALL_JS = "()=>{" + _VISIBLE + "const e=" + OPEN_ALL + ";if(!e)return false;e.click();return true}"
+PREVIEW = "try{await window.__studio_visual_cursor_v1__?.previewElement(e)}catch{};"   # the pointer goes where the click is
+CLICK_OPEN_ALL_JS = "async ()=>{" + _VISIBLE + "const e=" + OPEN_ALL + ";if(!e)return false;" + PREVIEW + "e.click();return true}"
+# Overview's ownership button: "Take ownership" is clicked; "Steal" (another processor owns it) never is
+OWNER_JS = ("()=>{" + _VISIBLE + "const b=[...document.querySelectorAll('button,a,[role=button]')].filter(visible).map(x=>clean(x.innerText||x.textContent));"
+            "return b.includes('take ownership')?'take':b.includes('steal')?'steal':''}")
+CLICK_TAKE_JS = ("async ()=>{" + _VISIBLE + "const e=[...document.querySelectorAll('button,a,[role=button]')].filter(visible)"
+                 ".find(x=>clean(x.innerText||x.textContent)==='take ownership');if(!e)return false;" + PREVIEW + "e.click();return true}")
+POINTER_JS = "(hide)=>{document.querySelectorAll('[data-studio-visual-cursor]').forEach(e=>e.style.visibility=hide?'hidden':'');return true}"
+
+
+class Stopped(Exception):
+    """You pressed Stop preparing: the case is left as it is (no retry)."""
+
+
+async def pointer(context, page, hide: bool):
+    """The pointer shows the tool's clicks; it is hidden while fields are filled and the All good scripts run."""
+    try:
+        return (await step(context, page, POINTER_JS, hide, 5))[0]
+    except Exception:
+        return page
 CHECKLISTS_OPEN_JS = ("()=>{" + _VISIBLE + "return [...document.querySelectorAll('section[data-fnz-studio-rendered-behavior=\"SUMMARY\"]')].some(visible)"
                       "||[...document.querySelectorAll('li[role=\"tab\"][title=\"MANUAL\"]')].some(visible)}")
 
@@ -134,7 +153,11 @@ async def prepare_case(context, page, case: dict, folder_root: Path, say) -> tup
     page, has_capture = await open_sidebar(context, page, "Capture", CAPTURE_READY_JS, optional=True)
     if has_capture:
         if case.get("capture"):
-            page, problems = await fill(context, page, case["capture"])
+            page = await pointer(context, page, True)
+            try:
+                page, problems = await fill(context, page, case["capture"])
+            finally:
+                page = await pointer(context, page, False)
             if problems:
                 raise RuntimeError("Fill capture: " + "; ".join(problems))
         else:
@@ -150,13 +173,15 @@ async def prepare_case(context, page, case: dict, folder_root: Path, say) -> tup
         notes.append("no All good for this type - checklists left for you")
     else:
         say("All good " + ("Purchase" if kind == "purchase" else "Repo"))
-        page = await S1.live(context, page)
+        page = await pointer(context, await S1.live(context, page), True)
         said = None
         try:                                        # started once only: never a second All good on the same case
             said = await asyncio.wait_for(page.evaluate(RUN_ALL_GOOD, kind), 240)
         except Exception as exc:
             if not gone(exc):                       # Repo's own Back moved the page: judged by the view below
                 raise
+        finally:
+            page = await pointer(context, page, False)
         if said is not None and (not said or not all(s.get("ok") for s in said)):
             raise RuntimeError("All good: " + " | ".join(s.get("text", "") for s in said)[:400])
         page, back = await wait_until(context, page, OPEN_ALL_JS, 30)
@@ -165,3 +190,30 @@ async def prepare_case(context, page, case: dict, folder_root: Path, say) -> tup
     say("back to My Inbox")
     page = await S1.return_to_my_inbox(context, page, events)
     return page, "; ".join(notes)
+
+
+async def take_ownership(context, page, iid: str, say) -> tuple:
+    """Assign to me in System 1: open the instruction, Overview, click "Take ownership".  "Steal" on the page = another
+    processor owns it: never clicked.  -> (page, "taken" | "steal" | "none" (no button: it is yours already))."""
+    events = []
+    say("finding it in My Inbox")
+    page = await S1.open_or_recover_inbox(context, page)
+    page, _sub, _first = await S1.search_open(context, page, iid, events)
+    say("Overview")
+    page = await S1.section(context, page, "Overview", events)
+    end, seen = time.monotonic() + 10, ""
+    while time.monotonic() < end and not seen:      # the button comes a moment after Overview
+        page, seen = await step(context, page, OWNER_JS, None, 5)
+        if not seen:
+            await asyncio.sleep(0.3)
+    result = "steal" if seen == "steal" else "none"
+    if seen == "take":
+        say("Take ownership")
+        page, _ = await step(context, page, CLICK_TAKE_JS)
+        page, gone_now = await wait_until(context, page, "()=>{" + _VISIBLE + "return ![...document.querySelectorAll('button,a,[role=button]')].filter(visible).some(x=>clean(x.innerText||x.textContent)==='take ownership')}", 20)
+        if not gone_now:
+            raise TimeoutError("Take ownership was clicked but System 1 still offers it")
+        result = "taken"
+    say("back to My Inbox")
+    page = await S1.return_to_my_inbox(context, page, events)
+    return page, result

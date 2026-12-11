@@ -134,9 +134,10 @@
   const fundType = (n) => /deposit|psdf|public sector/i.test(n) ? "Deposit"
     : /invest|equity|propert|bond|multi.?asset|fixed interest|income|ethical|better world|diversified|lamit|growth|balanced|cautious/i.test(n) ? "Investment" : ""
   const title = (t) => String(t || "").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())
-  let data = { rows: [], status: { state: "idle" }, extract: {}, signin: null, mine: [], ended: [], name: "" }, last = "", lost = false, loaded = false, msg = null, naming = false
+  let data = { rows: [], status: { state: "idle" }, extract: {}, signin: null, mine: [], ended: [], name: "", prep: {}, assign: {}, busy: null, counts: {} }, last = "", lost = false, loaded = false, msg = null, naming = false
   let sel = new Set(JSON.parse(sessionStorage.getItem(KEY + "-sel") || "[]"))
   let view = sessionStorage.getItem(KEY + "-view") || "qc", kind = sessionStorage.getItem(KEY + "-kind") || "", q = ""
+  let mode = sessionStorage.getItem(KEY + "-mode") || "queue", lastWarn = ""   // queue = the dealing list, mine = only your cases
   let open = localStorage.getItem(KEY + "-open") !== "0"
   // Talking to qc_bar.py: a request is a console.debug line it reads; it answers by calling __cclaQcAnswer in the page
   // (the purple pointer's channel on System 1).  No answer within 15 s = the link is lost.
@@ -165,11 +166,13 @@
     const acts = el("div", "sec"), grid = el("div", "actions"), extractNote = el("div", "note")
     const bExtract = el("button", "act main", "Extract all cases"), bRepo = el("button", "act", "All good Repo"), bPurchase = el("button", "act", "All good Purchase")
     const bTransfer = el("button", "act", "All good Transfer"), bPrepare = el("button", "act main"), prepNote = el("div", "note")
+    const counts = el("div", "note"), assignNote = el("div", "note")
     bTransfer.title = "A Transfer has the same checklist questions and answers as a Repurchase (All good Repo)"
     bPrepare.title = `For each of your cases not prepared yet: documents + audit trail, Capture (System 2 values), Checklists > Open All > All good, then back to My Inbox`
     bExtract.title = `Reads every case in this ${S1} queue with the filters set now (Statics, Repurchases / Purchases / Transfers in QC, or none = all) and keeps them in the app`
-    grid.append(bExtract, bPrepare, bRepo, bPurchase, bTransfer); acts.append(grid, extractNote, prepNote)
+    grid.append(bExtract, bPrepare, bRepo, bPurchase, bTransfer); acts.append(grid, extractNote, counts, prepNote, assignNote)
     // dealing cases from the extraction
+    const modes = el("div", "chips"), modeSec = el("div", "sec"); modeSec.append(modes)
     const listSec = el("div", "sec"), listHead = el("div", "head"), views = el("div", "chips"), kinds = el("div", "chips")
     const search = el("input", "field"); search.placeholder = "Search instruction ID, account or client number"; search.spellcheck = false
     const all = el("input"); all.type = "checkbox"; const label = el("label"); label.append(all, " Select all")
@@ -179,7 +182,7 @@
     const mineSec = el("div", "sec"), mineHead = el("div", "head"), mineList = el("ul"); mineSec.append(mineHead, mineList)
     const endSec = el("div", "sec"), endHead = el("div", "head"), endTable = el("table"), endBtns = el("div", "btns")
     endSec.append(endHead, endTable, endBtns)
-    body.append(acts, listSec, mineSec, endSec)
+    body.append(acts, modeSec, listSec, mineSec, endSec)
     const box = el("div", "status"), footer = el("footer"); footer.append(box)
     const bar = el("aside", "bar"); bar.setAttribute("aria-label", "CCLA assistant"); bar.append(header, msgBox, warn, body, footer)
     // your name, asked once (after the logo intro) and remembered for your Windows user
@@ -268,6 +271,8 @@
         btns.append(fill)
       }
       if (m.state === "failed") { const r = el("button", "small", "Retry"); r.onclick = () => call("retry", { id: m.id }).then(refresh); btns.append(r) }
+      const un = el("button", "small", "Unassign"); un.title = "Takes it out of your cases (back to the queue list); nothing changes in System 1"
+      un.onclick = () => call("unassign", { id: m.id }).then(refresh); btns.append(un)
       const end = el("button", "small", "Case ended"); end.title = "Moves it to today's ended-cases table"
       end.onclick = () => { if (!data.name) { naming = true; paint(); return say("Add your name first - it goes in the 'Completed' column.", false) } call("ended", { id: m.id }).then(refresh) }
       btns.append(end); li.append(btns)
@@ -276,7 +281,7 @@
     const endedRows = (rows) => rows.map((r) => [r.account, r.worktype, r.completed, r.referred, r.status].join("\t")).join("\n")
 
     const paint = () => {
-      const every = cases()
+      const every = cases(), busy = data.busy
       if (loaded) sel = new Set([...sel].filter((id) => every.some((r) => r.id === id)))   // cases that left are dropped
       ask.style.display = naming || (loaded && !data.name && !sessionStorage.getItem(KEY + "-skipname")) ? "grid" : "none"
       you.textContent = data.name ? `You: ${data.name}` : "Add your name"
@@ -285,17 +290,28 @@
       const signedOut = data.signin === false
       warn.className = signedOut ? "warn" : ""; warn.textContent = signedOut ? `${S2} sign in needed` : ""
       const ex = data.extract || {}
-      bExtract.disabled = ex.state === "running" || lost
+      bExtract.disabled = ex.state === "running" || lost || !!busy
       bExtract.textContent = ex.state === "running" ? "Extracting…" : data.rows.length ? "Extract all cases again" : "Extract all cases"
       const prep = data.prep || {}, toPrepare = data.mine.filter((m) => (m.prep || {}).state !== "done").length
-      bPrepare.replaceChildren(prep.state === "running" ? "Stop after this case" : `Prepare all instructions${toPrepare ? ` (${toPrepare})` : ""}`, el("span", "tag", "TESTING"))
-      bPrepare.disabled = lost || (prep.state !== "running" && !toPrepare)
+      bPrepare.replaceChildren(prep.state === "running" ? "Stop preparing" : `Prepare all instructions${toPrepare ? ` (${toPrepare})` : ""}`, el("span", "tag", "TESTING"))
+      bPrepare.disabled = lost || (prep.state === "running" ? false : !toPrepare || !!busy)
+      const c = data.counts || {}
+      counts.replaceChildren(); counts.style.display = c.statics || c.dealing ? "" : "none"
+      if (c.statics || c.dealing) counts.append(el("span", "", `In the queue: ${c.statics} Statics · ${c.dealing} dealing`))
+      const as = data.assign || {}
+      assignNote.replaceChildren(); assignNote.style.display = as.text ? "" : "none"
+      if (as.text) { if (as.state === "running") assignNote.append(el("span", "spin")); assignNote.append(el("span", "", as.text)) }
+      const warnText = (as.warnings || []).join("\n")
+      if (as.state !== "running" && warnText && warnText !== lastWarn) { lastWarn = warnText; msg = { text: "Not assigned:\n" + warnText, ok: false } }
+      if (msg) { msgBox.className = "msg " + (msg.ok ? "ok" : "bad"); const x = el("button", "", "✕"); x.onclick = () => { msg = null; paint() }; msgBox.replaceChildren(el("span", "", msg.text), x) }
+      chips(modes, [["queue", `Queue · ${every.length}`], ["mine", `My cases · ${data.mine.length}`]], mode, (v) => { mode = v; sessionStorage.setItem(KEY + "-mode", v) })
+      modeSec.style.display = every.length || data.mine.length ? "" : "none"
       prepNote.replaceChildren(); prepNote.style.display = prep.text ? "" : "none"
       if (prep.text) { if (prep.state === "running") prepNote.append(el("span", "spin")); prepNote.append(el("span", "", prep.text)) }
       extractNote.replaceChildren()
       if (ex.text) { if (ex.state === "running") extractNote.append(el("span", "spin")); extractNote.append(el("span", "", ex.text)) }
       // dealing list
-      listSec.style.display = every.length ? "" : "none"
+      listSec.style.display = mode === "queue" && every.length ? "" : "none"
       listHead.replaceChildren(el("span", "eyebrow", `Dealing cases · ${every.length}`))
       chips(views, [["qc", "QC Dealing"], ["all", "All dealing"], ["linked", "Linked to statics"]], view, (v) => { view = v; sessionStorage.setItem(KEY + "-view", v) })
       chips(kinds, [["", "All types"], ["REPURCHASE", "Repurchase"], ["PURCHASE", "Purchase"], ["TRANSFER", "Transfer"]], kind, (v) => { kind = v; sessionStorage.setItem(KEY + "-kind", v) })
@@ -304,16 +320,16 @@
       const visible = rows.filter((r) => sel.has(r.id)).length, picked = sel.size
       all.checked = rows.length > 0 && visible === rows.length; all.indeterminate = visible > 0 && visible < rows.length
       count.textContent = picked ? `${picked} selected` : ""
-      assign.disabled = !picked || lost
+      assign.disabled = !picked || lost || !!busy
       assign.textContent = `Assign to me${picked ? ` (${picked})` : ""}`
-      assign.title = signedOut ? `Their ${S2} snapshots start once you are signed in` : `They move to My cases and their ${S2} snapshots start`
+      assign.title = `Opens each one in ${S1} and clicks Take ownership (never Steal); then they move to My cases and their ${S2} snapshots start` + (signedOut ? " once you are signed in" : "")
       // my cases
-      mineSec.style.display = data.mine.length ? "" : "none"
+      mineSec.style.display = mode === "mine" && data.mine.length ? "" : "none"
       mineHead.replaceChildren(el("span", "eyebrow", `My cases · ${data.mine.length}`))
       mineList.replaceChildren(...data.mine.map(mineItem))
       // today's ended cases, for Excel: Account Number, Worktype, Completed, Referred, Status
       const ended = data.ended, fresh = ended.filter((r) => !r.copied)
-      endSec.style.display = ended.length ? "" : "none"
+      endSec.style.display = mode === "mine" && ended.length ? "" : "none"
       endHead.replaceChildren(el("span", "eyebrow", `Ended today · ${ended.length}`), el("span", "note", fresh.length ? `${fresh.length} not copied yet` : "all copied"))
       const th = el("tr"); ["Account", "Worktype", "Completed", "Referred", "Status"].forEach((h) => th.append(el("th", "", h)))
       endTable.replaceChildren(th, ...ended.map((r) => { const tr = el("tr", r.copied ? "old" : "new"); [r.account, r.worktype, r.completed, r.referred, r.status].forEach((v) => tr.append(el("td", "", v))); return tr }))
@@ -344,8 +360,10 @@
 
     all.onchange = () => { const rows = shown(cases()); rows.forEach((r) => all.checked ? sel.add(r.id) : sel.delete(r.id)); keep(); paint() }
     search.oninput = () => { q = search.value; paint() }
-    assign.onclick = () => { const every = cases(); const rows = every.filter((r) => sel.has(r.id)); sel = new Set(); keep()
-      call("assign", { rows }).then((r) => { if (r) { last = JSON.stringify(r); data = { ...data, ...r } } paint() }) }
+    assign.onclick = () => { const rows = cases().filter((r) => sel.has(r.id)); sel = new Set(); keep()
+      mode = "mine"; sessionStorage.setItem(KEY + "-mode", mode)               // after assigning: only your cases
+      data.assign = { state: "running", text: "Taking ownership…", warnings: [] }; data.busy = "assign"; paint()
+      call("assign", { rows }).then(refresh) }
     bExtract.onclick = () => { data.extract = { state: "running", text: "Reading the queue…" }; paint(); call("extract").then(refresh) }
     bRepo.onclick = () => ALL_GOOD.repo(bRepo, say)
     bPurchase.onclick = () => ALL_GOOD.purchase(bPurchase, say)

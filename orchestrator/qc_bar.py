@@ -308,6 +308,8 @@ class Bar:
         self.signin = None                           # System 2: True signed in, False sign in needed, None not known
         self.control = None
         self.prep, self.prep_stop = {"state": "idle", "text": ""}, False   # Prepare all instructions (one run at a time)
+        self.assign = {"state": "idle", "text": "", "warnings": []}       # Assign to me (Take ownership in System 1)
+        self.busy = None                             # the job driving the System 1 tab now: extract / assign / prepare
         self.prepared = self.folder / "prepared"    # its documents: temporary, deleted when a case ends / the app closes
         self.s1 = getattr(cfg, "system1_name", "") or "System 1"
         self.s2 = getattr(cfg, "system2_name", "") or "System 2"
@@ -346,33 +348,36 @@ class Bar:
         if action == "error" and self.report:       # the panel could not draw itself: its own words, redacted
             self.report.step("the panel reported an error inside the page", problem=str(data or "")[:500])
         data = data if isinstance(data, dict) else {}
-        if action == "error":
-            pass
-        elif action == "extract" and self.extract.get("state") != "running" and isinstance(source, dict) and source.get("page"):
-            self.extract = {"state": "running", "text": "Reading the queue…"}
-            asyncio.create_task(self.run_extract(source["page"]))
-        elif action == "assign":                    # your confirmation: these cases are yours, their snapshots start
-            mine, have = self.mine(), {c["id"] for c in self.mine()}
-            for r in [r for r in data.get("rows", []) if isinstance(r, dict)][:200]:
-                if r.get("id") and r["id"] not in have:
-                    mine.append({k: str(r.get(k) or "") for k in ("id", "account", "client", "name", "type", "fund", "amount", "sub")}
-                                | {"state": "queued", "note": "", "capture": None, "assigned": P.now()})
-            self.save_mine(mine)
-        elif action == "prepare" and self.prep.get("state") != "running" and isinstance(source, dict) and source.get("page"):
-            self.prep = {"state": "running", "text": "Preparing…"}
-            asyncio.create_task(self.prepare_all(source["page"]))
+        page = source.get("page") if isinstance(source, dict) else None
+        if action in ("extract", "assign", "prepare") and page is not None and not self.busy:
+            # the jobs that drive the System 1 tab: one at a time, with the purple pointer showing their clicks
+            if action == "extract":
+                self.extract = {"state": "running", "text": "Reading the queue…"}
+                job = self.run_extract(page)
+            elif action == "assign":
+                rows = [r for r in data.get("rows", []) if isinstance(r, dict) and r.get("id")][:100]
+                self.assign = {"state": "running", "text": "Taking ownership…", "warnings": []}
+                job = self.assign_run(page, rows)
+            else:
+                self.prep = {"state": "running", "text": "Preparing…"}
+                job = self.prepare_all(page)
+            self.busy = action
+            asyncio.create_task(self.in_system1(page, job))
         elif action == "prepare-stop":
             self.prep_stop = True
-        elif action == "fill" and isinstance(source, dict) and source.get("page"):
+        elif action == "fill" and page is not None:
             case = next((c for c in self.mine() if c["id"] == data.get("id")), None)
             try:
-                problems = (await QP.fill(source["page"].context, source["page"], case["capture"]))[1] if case and case.get("capture") \
+                problems = (await QP.fill(page.context, page, case["capture"]))[1] if case and case.get("capture") \
                     else ["this case has no System 2 values yet"]
             except Exception as exc:                # noqa: BLE001
                 problems = [f"Fill capture could not run ({type(exc).__name__})"]
             return {**self.view(), "filled": problems}
         elif action == "retry":
             self.save_mine([{**c, "state": "queued", "note": ""} if c["id"] == data.get("id") else c for c in self.mine()])
+        elif action == "unassign":                  # out of My cases, back into the queue list (System 1 is not changed)
+            self.save_mine([c for c in self.mine() if c["id"] != data.get("id")])
+            self.drop_prepared(data.get("id"))
         elif action == "ended":                     # Case ended: into today's table, out of My cases
             case = next((c for c in self.mine() if c["id"] == data.get("id")), None)
             if case:
@@ -381,8 +386,7 @@ class Bar:
                                         "at": P.now()}]
                 P.write_json(self.ended_file(), {"rows": rows})
                 self.save_mine([c for c in self.mine() if c["id"] != case["id"]])
-                for done in self.prepared.glob(f"{case['id']} - *"):   # its prepared documents are not needed any more
-                    shutil.rmtree(done, ignore_errors=True)
+                self.drop_prepared(case["id"])
         elif action == "copied":                    # these rows were copied to Excel
             ids = set(data.get("ids") or [])
             P.write_json(self.ended_file(), {"rows": [{**r, "copied": r["copied"] or r["id"] in ids} for r in self.ended()]})
@@ -397,7 +401,80 @@ class Bar:
 
     def view(self) -> dict:
         return {"rows": self.cases(), "status": self.status, "extract": self.extract, "signin": self.signin,
-                "mine": self.mine(), "ended": self.ended(), "name": self.name(), "prep": self.prep}
+                "mine": self.mine(), "ended": self.ended(), "name": self.name(), "prep": self.prep,
+                "assign": self.assign, "busy": self.busy, "counts": self.counts()}
+
+    def counts(self) -> dict:
+        """Today's queue as extracted: how many Statics and how many dealing cases (shown small under Extract)."""
+        rows = [bar_row(r) for s in SLOTS for r in read_extraction(self.folder)["slots"][s]]
+        rows = [r for r in rows if r["stage"] and r["stage"].lower() != "static"]
+        dealing = sum(r["type"].strip().upper() in DEALING for r in rows)
+        return {"statics": len(rows) - dealing, "dealing": dealing}
+
+    def drop_prepared(self, iid) -> None:
+        for done in self.prepared.glob(f"{iid} - *"):   # its prepared documents are not needed any more
+            shutil.rmtree(done, ignore_errors=True)
+
+    def add_mine(self, rows: list, how: str) -> None:
+        """Into My cases (their System 2 snapshots then start in the background)."""
+        mine, have = self.mine(), {c["id"] for c in self.mine()}
+        for r in rows:
+            if r.get("id") and r["id"] not in have:
+                have.add(r["id"])
+                mine.append({k: str(r.get(k) or "") for k in ("id", "account", "client", "name", "type", "fund", "amount", "sub")}
+                            | {"state": "queued", "note": "", "capture": None, "assigned": P.now(), "how": how})
+        self.save_mine(mine)
+
+    async def in_system1(self, page, job):
+        """One job in the System 1 tab, with the purple pointer drawing its clicks (Part 1's own pointer); the pointer
+        is removed when the job ends."""
+        cursor = None
+        try:
+            cursor = await QP.S1.VisualCursor.start(page.context, QP.S1.CursorConfig(), only=QP.S1.on_system1)
+        except Exception:                           # noqa: BLE001 - the pointer is only a drawing
+            pass
+        try:
+            await job
+        finally:
+            self.busy = None
+            if cursor is not None:
+                try:
+                    await asyncio.wait_for(cursor.close(), 15)
+                except Exception:                   # noqa: BLE001
+                    pass
+
+    # Assign to me: in System 1 each instruction is opened, Overview > "Take ownership" ("Steal" is never clicked)
+    async def assign_run(self, page, rows: list):
+        context, warnings, taken = page.context, [], 0
+        for n, r in enumerate(rows, 1):
+            say = lambda what, n=n, r=r: self.assign.update(text=f"Taking ownership {n} of {len(rows)} · {r.get('account') or r['id']} - {what}")
+            result, problem = "", ""
+            for attempt in (1, 2):                  # Part 1's rule: one more try, then the next case
+                try:
+                    page, result = await QP.take_ownership(context, page, r["id"], say)
+                    problem = ""
+                    break
+                except Exception as exc:            # noqa: BLE001
+                    problem = str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__
+                    page = await self.back_to_inbox(context, page)
+            if problem:
+                warnings.append(f"{r.get('account') or r['id']}: not assigned - {problem}")
+            elif result == "steal":
+                warnings.append(f"{r.get('account') or r['id']}: already owned by another processor - not taken")
+            else:
+                self.add_mine([r], "Take ownership" if result == "taken" else "already yours")
+                taken += 1
+        self.assign = {"state": "failed" if warnings else "done", "warnings": warnings,
+                       "text": f"{taken} of {len(rows)} assigned to you" + (f" - {len(warnings)} not" if warnings else "")}
+
+    async def back_to_inbox(self, context, page):
+        try:
+            return await QP.S1.return_to_my_inbox(context, page, [])
+        except Exception:                           # noqa: BLE001
+            try:
+                return await QP.S1.open_or_recover_inbox(context, page)
+            except Exception:                       # noqa: BLE001
+                return page
 
     # Prepare all instructions (a test): each of your cases not prepared yet, from My Inbox to its checklists done
     def set_prep(self, iid: str, state: str, note: str = "") -> None:
@@ -410,10 +487,16 @@ class Bar:
         done = failed = 0
         for n, iid in enumerate(todo, 1):
             case = next((c for c in self.mine() if c["id"] == iid), None)
-            if self.prep_stop or case is None:      # stopped, or ended meanwhile
+            if self.prep_stop:
+                break
+            if case is None:                        # ended or unassigned meanwhile
                 continue
             head = f"Preparing {n} of {len(todo)} · {case['account'] or iid}"
-            say = lambda what, head=head: self.prep.update(state="running", text=f"{head} - {what}")
+
+            def say(what, head=head):               # Stop preparing takes effect at the next step
+                if self.prep_stop:
+                    raise QP.Stopped()
+                self.prep.update(state="running", text=f"{head} - {what}")
             self.set_prep(iid, "running")
             problem = note = ""
             for attempt in (1, 2):                  # Part 1's rule: one more try, then the next case
@@ -421,22 +504,21 @@ class Bar:
                     page, note = await QP.prepare_case(context, page, case, self.prepared, say)
                     problem = ""
                     break
+                except QP.Stopped:
+                    problem = "stopped by you"
+                    page = await self.back_to_inbox(context, page)
+                    break
                 except Exception as exc:            # noqa: BLE001 - the reason goes on the case
                     problem = str(exc).splitlines()[0][:220] if str(exc) else type(exc).__name__
-                    say("going back to My Inbox")
-                    try:
-                        page = await QP.S1.return_to_my_inbox(context, page, [])
-                    except Exception:
-                        try:
-                            page = await QP.S1.open_or_recover_inbox(context, page)
-                        except Exception:
-                            pass
+                    page = await self.back_to_inbox(context, page)
+                    if self.prep_stop:
+                        break
             self.set_prep(iid, "failed" if problem else "done", problem or note)
-            failed, done = failed + bool(problem), done + (not problem)
+            failed, done = failed + bool(problem and problem != "stopped by you"), done + (not problem)
             if self.report:
                 self.report.step(f"prepare: case {n} of {len(todo)} {'failed' if problem else 'prepared'}")
-        stopped = " (stopped)" if self.prep_stop else ""
-        self.prep = {"state": "done" if not failed else "failed",
+        stopped = " - stopped" if self.prep_stop else ""
+        self.prep = {"state": "failed" if failed else "done",
                      "text": f"Prepared {done} of {len(todo)}{stopped}" + (f" - {failed} need you (see My cases)" if failed else "")}
 
     # Extract all cases - the bookmarklet's loop, each page action a short step (System 1 can rebuild its page)
@@ -445,12 +527,14 @@ class Bar:
         try:
             rows = await extract(page, say, self.s1)
             what = keep_extraction(self.folder, rows)
-            self.extract = {"state": "done", "text": f"{len(rows)} case{'s' * (len(rows) != 1)} read ({what}) at {datetime.now():%H:%M}"}
+            mine = [bar_row(r) for r in rows if str(r.get("Assigned_to") or "").strip().lower() == "@me"]
+            self.add_mine(mine, "assigned to you in System 1")   # @me = yours already: snapshots start in the background
+            self.extract = {"state": "done", "text": f"{len(rows)} case{'s' * (len(rows) != 1)} read ({what}) at {datetime.now():%H:%M}"
+                            + (f" - {len(mine)} already yours" if mine else "")}
         except Exception as exc:
             self.extract = {"state": "failed", "text": f"Extract stopped: {str(exc).splitlines()[0][:160] if str(exc) else type(exc).__name__}"}
         if self.report:
             self.report.step(f"extract all cases: {self.extract['state']}")
-
     # My cases: their System 2 snapshots, one run at a time, in the background
     async def work(self):
         while True:
