@@ -160,22 +160,19 @@ export function CasesTable({ p, actions, names }: { p: Population; actions: (t: 
 
 const INPUT = "h-9 rounded-lg bg-white px-3 text-[13px] text-[#1c1b18] placeholder:text-[#8f897c] outline-none shadow-[inset_0_0_0_1px_rgb(0_0_0/.1)] transition-shadow hover:shadow-[inset_0_0_0_1px_rgb(0_0_0/.22)] focus:shadow-[inset_0_0_0_2px_#1c1b18]"
 
-type BarState = { state?: string; step?: string; problem?: string; report?: string; running?: boolean; port?: number; needsReopen?: boolean
+type BarState = { state?: string; step?: string; problem?: string; report?: string; running?: boolean; port?: number
   tabs?: { tabs: number; system1: number; withBar: number } }
 type Names = { system1: string; system2: string }
 
 /** Sends the QC Dealing cases to the side bar on your System 1 pages and opens it (test and live).  The bar lives in the
- *  Edge with the debugging port from Settings (your own profile); an Edge open without it is reopened only after you
- *  confirm here (your tabs - this one too - come back). */
+ *  systems Edge - the one on the debugging port from Settings, opened on that port when it is not open yet. */
 function QcBarButton({ rows, names }: { rows: Row[]; names: Names }) {
   const [state, setState] = useState<"" | "busy" | "ok">("")
   const [err, setErr] = useState("")
-  const [ask, setAsk] = useState<number | null>(null)        // the port, while asking to reopen Edge
-  const open = async (reopenEdge = false) => {
-    setState("busy"); setErr(""); setAsk(null)
+  const open = async () => {
+    setState("busy"); setErr("")
     try {
-      const r = await post<{ needsReopen?: boolean; port?: number }>("qc-bar/start", { rows: barRows(rows), reopenEdge })
-      if (r.needsReopen) { setAsk(r.port ?? 0); setState(""); return }
+      await post("qc-bar/start", { rows: barRows(rows) })
       setState("ok"); setTimeout(() => setState(""), 2500)
     } catch (e: any) {
       setState(""); setErr(e.message)
@@ -192,15 +189,10 @@ function QcBarButton({ rows, names }: { rows: Row[]; names: Names }) {
   return (
     <span className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
       {err && <span className="text-[12.5px] text-[#b42318]">{err}</span>}
-      {ask !== null ? <>
-        <span className="max-w-md text-right text-[12.5px] text-[#4f4b43]">Edge is open without the debugging port {ask}. It closes and opens again
-          with your own profile and all your tabs (this one too), so you stay signed in.</span>
-        <Button size="sm" kind="ghost" onClick={() => setAsk(null)} className="!bg-transparent !text-[#4f4b43] !shadow-[inset_0_0_0_1px_rgb(0_0_0/.15)]">Not now</Button>
-        <Button size="sm" onClick={() => open(true)} className="!bg-[#1c1b18] !text-[#f5f4f0] !shadow-none hover:!bg-black">Reopen Edge</Button>
-      </> : <>
+      {<>
         {line && <span className={cx("text-[12.5px]", st?.state === "failed" || (st?.running && tabs?.system1 && tabs.withBar < tabs.system1) ? "text-[#b42318]" : "text-[#4f4b43]")}
           title={st?.report ? `Report for Copilot: RUNTIME_ROOT\\logs\\${st.report}` : undefined}>{line}</span>}
-        <Button size="sm" onClick={() => open(!!st?.needsReopen && st.state === "failed")} disabled={state === "busy"} className="!bg-[#1c1b18] !text-[#f5f4f0] !shadow-none hover:!bg-black">
+        <Button size="sm" onClick={open} disabled={state === "busy"} className="!bg-[#1c1b18] !text-[#f5f4f0] !shadow-none hover:!bg-black">
           {state === "ok" ? <Check className="h-4 w-4" /> : <PanelRight className="h-4 w-4" />}
           {state === "ok" ? "Side bar updated" : `Show in ${names.system1} side bar`}
         </Button>

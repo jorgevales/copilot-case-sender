@@ -556,23 +556,28 @@ def test_an_unknown_request_says_the_server_must_be_restarted(monkeypatch):
         UI.api_post("no-such-route", {}, b"", {})
 
 
-def test_an_edge_open_without_the_port_is_reopened_only_after_you_confirm(base, monkeypatch):
+def test_a_port_that_is_not_open_is_opened_with_its_own_remembered_profile(base, monkeypatch):
+    """As the AI review always did: a separate remembered profile lets Edge open the port next to your normal Edge.
+    9223 keeps the AI review's profile (its sign-ins); another port gets its own (sign in once)."""
     import run_pipeline as RP
-    c = types.SimpleNamespace(runtime_root=str(base / "rt"), systems_cdp_port=9224)
-    monkeypatch.setattr(UI.sender, "cdp_http", lambda *a, **k: None)
-    monkeypatch.setattr(RP, "edge_running", lambda: True)
+    up = {"v": False}
+    monkeypatch.setattr(RP.sender, "cdp_http", lambda port, path, *a, **k: ({"Browser": "Edg/1", "webSocketDebuggerUrl": f"ws://127.0.0.1:{port}/x"}
+                                                                            if up["v"] and path == "/json/version" else ([] if up["v"] else None)))
+    monkeypatch.setattr(RP.sender, "endpoint_valid", lambda payload, port: bool(payload))
     started = []
-    monkeypatch.setattr(UI.subprocess, "Popen", lambda *a, **k: started.append(a[0]) or types.SimpleNamespace(poll=lambda: None))
-    assert UI.start_qc_bar(c, []) == {"ok": False, "needsReopen": True, "port": 9224} and not started
-    assert UI.start_qc_bar(c, [], reopen=True) == {"ok": True, "started": True}
-    assert "--reopen-edge" in started[0]
-    # the menu / the bar itself: never a second Edge start that Windows would hand to the open one
-    cfg = types.SimpleNamespace(systems_cdp_port=9224, system1_url="https://a/x/", system2_url="https://b/", edge_executable="msedge.exe")
-    monkeypatch.setattr(RP.sender, "cdp_http", lambda *a, **k: None)
-    with pytest.raises(RP.EdgeWithoutPort):
-        RP.open_systems_edge(cfg, None)
-    monkeypatch.setattr(UI, "qc_bar_status", lambda c: {"running": False})   # a stopped bar is never "running"
 
+    def popen(flags, **k):
+        started.append(flags); up["v"] = True
+    monkeypatch.setattr(RP.subprocess, "Popen", popen)
+    for port, name in ((9224, "profile-systems-9224"), (9223, "profile-systems")):
+        up["v"] = False
+        cfg = types.SimpleNamespace(systems_cdp_port=port, system1_url="https://a/x/", system2_url="", edge_executable="msedge.exe",
+                                    runtime_root=str(base / "rt"))
+        assert RP.open_systems_edge(cfg, None, "", extra=["http://127.0.0.1:8765/"]) == "started"
+        flags = started[-1]
+        assert f"--remote-debugging-port={port}" in flags and f"--user-data-dir={base / 'rt' / name}" in flags
+        assert flags[-1] == "http://127.0.0.1:8765/"
+    assert RP.open_systems_edge(cfg, None, "1") == "joined (already open)" and len(started) == 2
 
 def test_a_newer_side_bar_takes_over_and_the_older_one_stops(base):
     folder = base / "qc-bar"

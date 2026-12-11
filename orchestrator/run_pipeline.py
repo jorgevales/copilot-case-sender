@@ -248,19 +248,6 @@ def print_plan(plan: dict, names: dict) -> None:
 # ---------------------------------------------------------------------------------------------- the systems Edge
 
 # Open the browser session used by the two collection systems and check that it is ready.
-class EdgeWithoutPort(sender.SenderError):
-    """Edge is already open without the debugging port: Windows hands a new start to that Edge, so no port opens.
-    The app offers to reopen it once (your tabs come back); the menu says to close it."""
-
-
-def edge_running() -> bool:
-    """Any msedge.exe running - a window, or Edge's background start-up boost (it also swallows a new start)."""
-    if os.name != "nt":
-        return False
-    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq msedge.exe", "/NH"], capture_output=True, text=True).stdout
-    return "msedge.exe" in out.lower()
-
-
 def open_missing_tabs(port: int, urls) -> None:
     pages = [t.get("url", "") for t in sender.cdp_http(port, "/json/list", 1.5) or [] if t.get("type") == "page"]
     for url in urls:
@@ -269,58 +256,57 @@ def open_missing_tabs(port: int, urls) -> None:
             sender.cdp_http(port, "/json/new?" + quote(url, safe=":/?&=%#"), 3, method="PUT")
 
 
-def open_systems_edge(cfg, rt, systems: str = "12", extra=(), restore: bool = False) -> str:
-    """Join the systems Edge if it is already open on its port, else start YOUR OWN Edge - its normal profile, so you
-    are already signed in (user, 2026-12-11: one Edge for the app, System 1 and System 2, on the port in Settings) -
-    with the debugging port.  `restore` brings your last tabs back.  Missing System 1 / System 2 tabs (and `extra`,
-    e.g. the app) are opened once.  An Edge already open without the port: EdgeWithoutPort."""
+def edge_profile(cfg, port: int) -> Path:
+    """The systems Edge's own remembered profile for this port (sign in once, it is remembered): a separate profile is
+    what lets it open its debugging port while your normal Edge is open (user, 2026-12-11: it must always open, as the
+    AI review's did).  Port 9223 keeps the AI review's existing profile, so its sign-ins stay."""
+    return Path(cfg.runtime_root) / ("profile-systems" if port == 9223 else f"profile-systems-{port}")
+
+
+def open_systems_edge(cfg, rt=None, systems: str = "12", extra=()) -> str:
+    """Join the systems Edge if it is already open on its port (Settings), else start it with its remembered profile
+    (RUNTIME_ROOT, never the system drive).  Missing System 1 / System 2 tabs, and `extra` (e.g. the app), open once.
+    `rt` is optional: the app's server starts it too (Run.cmd ui), before any storage set-up."""
     port = int(cfg.systems_cdp_port)
-    urls = [u for s, u in (("1", cfg.system1_url), ("2", cfg.system2_url)) if s in systems] + list(extra)
+    urls = [u for s, u in (("1", cfg.system1_url), ("2", cfg.system2_url)) if s in systems and u] + list(extra)
     payload = sender.cdp_http(port, "/json/version", 0.75)
     if payload:
         if not sender.endpoint_valid(payload, port):
             raise sender.SenderError(f"port {port} is in use by something that is not an Edge debugging endpoint")
         open_missing_tabs(port, urls)
         return "joined (already open)"
-    if edge_running():
-        raise EdgeWithoutPort(f"Edge is open without the debugging port {port}. Close every Edge window (Edge brings "
-                              "your tabs back), then try again - or press 'Reopen Edge' in the app")
-    # Loopback only.  Your own profile (no --user-data-dir): Edge writes it where it always does.  The three background
-    # switches keep System 1 at full speed while another window is in front (Proposed until confirmed on the VDI).
+    root = Path(cfg.runtime_root)
+    logs, work, crashes = (rt.logs, rt.work, rt.crashes) if rt else (root / "logs", root / "work", root / "crashes")
+    for d in (logs, work, crashes):
+        d.mkdir(parents=True, exist_ok=True)
+    profile = edge_profile(cfg, port)
+    prefs = profile / "Default" / "Preferences"
+    if not prefs.exists():                          # downloads on S:, never a prompt
+        prefs.parent.mkdir(parents=True, exist_ok=True)
+        d = str(root / "downloads-systems")
+        sender.write_atomic(prefs, json.dumps({"download": {"default_directory": d, "prompt_for_download": False},
+                                               "savefile": {"default_directory": d}}))
+    # Loopback only.  The three background switches keep System 1 at full speed while another window is in front
+    # (Proposed until confirmed on the VDI).
     flags = [cfg.edge_executable, f"--remote-debugging-port={port}", "--remote-debugging-address=127.0.0.1",
-             "--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling",
-             "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"]
-    flags += ["--restore-last-session"] if restore else []
-    err = open(rt.logs / "edge-systems-stderr.log", "ab")
+             f"--user-data-dir={profile}", f"--disk-cache-dir={root / 'cache-systems'}",
+             f"--crash-dumps-dir={crashes}", "--no-first-run", "--no-default-browser-check",
+             "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
+             "--disable-renderer-backgrounding", "--new-window"] + urls
+    err = open(logs / "edge-systems-stderr.log", "ab")
     quiet = None
     if os.name == "nt":                             # shown without taking the keyboard from your app
         quiet = subprocess.STARTUPINFO()
         quiet.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         quiet.wShowWindow = 4                       # SW_SHOWNOACTIVATE
-    subprocess.Popen(flags, cwd=str(rt.work), stdin=subprocess.DEVNULL, stdout=err, stderr=err, startupinfo=quiet,
+    subprocess.Popen(flags, cwd=str(work), stdin=subprocess.DEVNULL, stdout=err, stderr=err, startupinfo=quiet,
                      creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
     end = time.monotonic() + EDGE_SECONDS
     while time.monotonic() < end:
         if sender.endpoint_valid(sender.cdp_http(port, "/json/version", 0.5), port):
-            time.sleep(1.5 if restore else 0)       # let your last tabs come back before missing ones are added
-            open_missing_tabs(port, urls)
-            return "started with your own Edge profile"
+            return "started"
         time.sleep(0.1)
-    raise sender.SenderError(f"Edge did not open its debugging port {port} within {EDGE_SECONDS}s - Edge may not allow "
-                             "debugging on your own profile here (an IT policy, or a newer Edge); see edge-systems-stderr.log")
-
-
-def reopen_edge(cfg, rt, extra=()) -> str:
-    """Your click in the app: close every Edge window and start Edge again with the debugging port and your last tabs."""
-    subprocess.run(["taskkill", "/IM", "msedge.exe"], capture_output=True)      # a normal close first (session kept)
-    end = time.monotonic() + 10
-    while edge_running() and time.monotonic() < end:
-        time.sleep(0.5)
-    if edge_running():                              # start-up boost / a window that did not close
-        subprocess.run(["taskkill", "/F", "/IM", "msedge.exe"], capture_output=True)
-        time.sleep(1.5)
-    return open_systems_edge(cfg, rt, "12", extra=extra, restore=True)
-
+    raise sender.SenderError(f"the systems Edge did not open its debugging port {port} within {EDGE_SECONDS}s")
 
 # ---------------------------------------------------------------------------------------------- the run
 
@@ -635,7 +621,8 @@ def clean_targets(cfg) -> list:
         if (dash and P.ID_RE.match(iid) and e.is_dir()) or (
                 e.suffix.lower() == ".xlsx" and e.name.startswith(CLEAN_CASES_FILES) and e.is_file()):
             found.append((f"CASES_ROOT\\{e.name}", e))
-    protected = [reports_folder(cfg), sender.config_path(), PROJECT / "mission_control_tokens.txt", rt / "profile-systems"]
+    protected = [reports_folder(cfg), sender.config_path(), PROJECT / "mission_control_tokens.txt", rt / "profile-systems",
+                 *rt.glob("profile-systems-*")]                # every port's remembered Edge profile (its sign-ins)
     protected += [Path(value) for key in ("mission_control_token_file", "dependency_directory",
                                           "driver_cache_dir", "last_csv_path")
                   if (value := getattr(cfg, key, ""))]

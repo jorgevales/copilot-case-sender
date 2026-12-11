@@ -229,10 +229,9 @@ QC_FIELDS = ("id", "account", "amount", "client", "name", "type", "fund", "fundT
 APP_URL = ""                                        # this window's own address (set when the server starts)
 
 
-def start_qc_bar(c, rows, reopen: bool = False) -> dict:
+def start_qc_bar(c, rows) -> dict:
     """Save the QC Dealing list for the side bar (it reads it again every 2 s) and start the bar unless one is already
-    running on the port in Settings.  Edge open WITHOUT that port -> {"needsReopen"}: the page asks you first, then
-    `reopen` closes Edge and starts it again with the port and your tabs (the app's tab comes back too)."""
+    running on the port in Settings (the bar opens that Edge itself when the port is not open yet)."""
     global QC_BAR
     if not isinstance(rows, list) or len(rows) > 5000:
         raise ValueError("no QC Dealing list was sent")
@@ -241,19 +240,14 @@ def start_qc_bar(c, rows, reopen: bool = False) -> dict:
     folder.mkdir(parents=True, exist_ok=True)
     P.write_json(folder / "queue.json", {"rows": clean, "at": P.now()})
     port = int(c.systems_cdp_port)
-    if not reopen and qc_bar_status(c)["running"] and qc_bar_status(c).get("port") == port:
+    if qc_bar_status(c)["running"] and qc_bar_status(c).get("port") == port:
         return {"ok": True, "started": False}
-    import run_pipeline as RP                       # noqa: E402  (the menu's Edge helpers)
-    if not reopen and not sender.endpoint_valid(sender.cdp_http(port, "/json/version", 0.75), port) and RP.edge_running():
-        return {"ok": False, "needsReopen": True, "port": port}
     (folder / "stop").unlink(missing_ok=True)
     log = open(folder / "qc-bar.log", "ab")
-    QC_BAR = subprocess.Popen([sys.executable, "-B", "-E", "-s", str(QC_BAR_SCRIPT), *(["--reopen-edge"] if reopen else []),
+    QC_BAR = subprocess.Popen([sys.executable, "-B", "-E", "-s", str(QC_BAR_SCRIPT),
                                *([f"--app={APP_URL}"] if APP_URL else [])], cwd=str(PROJECT),
                               stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    if reopen:                                      # Edge - and this page - close now and come back with your tabs
-        return {"ok": True, "started": True}
     try:                                            # a bar that cannot start says why at once
         QC_BAR.wait(3)
         tail = (folder / "qc-bar.log").read_text("utf-8", "replace").strip().splitlines()[-1:]
@@ -274,15 +268,15 @@ def qc_bar_status(c) -> dict:
 
 
 def open_app(url: str) -> None:
-    """In the Edge with the debugging port from Settings when it is open (one Edge for the app, System 1, System 2 and
-    the side bar - user, 2026-12-11), else in your default browser as before."""
+    """In the systems Edge - the one with the debugging port from Settings, opened on that port when it is not open yet
+    (one Edge for the app, System 1, System 2 and the side bar - user, 2026-12-11).  Your default browser only when
+    there are no settings yet or that Edge cannot be opened (the console says why)."""
     try:
-        port = int(sender.load_config(required=False).systems_cdp_port)
-        if sender.endpoint_valid(sender.cdp_http(port, "/json/version", 0.75), port):
-            sender.cdp_http(port, "/json/new?" + quote(url, safe=":/?&=%#"), 3, method="PUT")
-            return
-    except Exception:
-        pass
+        import run_pipeline as RP                   # noqa: E402  (the menu's Edge opener)
+        RP.open_systems_edge(sender.load_config(), None, "", extra=[url])
+        return
+    except Exception as exc:                        # noqa: BLE001
+        print(f"The systems Edge could not be opened ({exc}) - opening the app in your default browser", flush=True)
     webbrowser.open(url)
 
 
@@ -928,7 +922,7 @@ def api_post(route: str, body: dict, raw: bytes, headers):
         stop_qc_bar(c)                                  # a review run drives System 1 itself: the side bar steps aside
         return {"ok": True}
     if route == "qc-bar/start":                     # Explore queues -> the System 1 side bar (QC Dealing)
-        return start_qc_bar(c, body.get("rows"), reopen=bool(body.get("reopenEdge")))
+        return start_qc_bar(c, body.get("rows"))
     if route == "clean":
         if body.get("confirmation") != "CLEAN":
             raise ValueError("type CLEAN to confirm")

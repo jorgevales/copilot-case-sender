@@ -347,20 +347,13 @@ async def main_async() -> int:
         if not origin:
             report.step("system1_url", "failed", "system1_url is empty in the settings - fill it in on the Settings screen")
             return 1
-        if "--reopen-edge" in sys.argv:            # your click in the app: Edge was open without the port
-            report.step(f"reopening Edge with the debugging port {port} and your tabs: {RP.reopen_edge(cfg, rt, APP)}")
-        else:
-            report.step(f"systems Edge (port {port}): {RP.open_systems_edge(cfg, rt, '12', extra=APP)}")
+        report.step(f"systems Edge (port {port}): {RP.open_systems_edge(cfg, rt, '12', extra=APP)}")
         version = (sender.cdp_http(port, "/json/version", 2) or {}).get("Browser", "unknown")
         report.step(f"browser version: {version}")
         t0 = time.monotonic()
         pw, where, _secs = await sender.start_driver(sender.load_playwright()[0], lambda *a, **k: None,
                                                      bool(cfg.node_executable), refresh=False)
         report.step(f"Playwright driver started from {where} in {time.monotonic() - t0:.1f}s")
-    except RP.EdgeWithoutPort as exc:
-        report.state["needsReopen"] = True
-        report.step("Edge is open without the debugging port", "failed", str(exc))
-        return 1
     except Exception as exc:
         report.step("opening the systems Edge / Playwright", "failed", f"{type(exc).__name__}: {exc}")
         return 1
