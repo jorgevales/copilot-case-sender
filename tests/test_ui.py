@@ -521,3 +521,35 @@ def test_the_side_bar_report_names_hosts_by_letter_and_counts_tabs(base):
     state = TP.P.read_json(base / "rt" / "qc-bar" / "state.json")
     assert state["tabs"] == {"tabs": 2, "system1": 1, "withBar": 1} and state["state"] == "failed"
     assert "example.internal" not in json.dumps(state)
+
+# ---- the Settings screen's form (replaces the console setup)
+
+def test_the_settings_form_saves_typed_values_keeps_secrets_and_refuses_a_new_problem(base, monkeypatch):
+    cases, rt = base / "cases", base / "rt"
+    cases.mkdir(); rt.mkdir()
+    config = base / "sender_config.json"
+    config.write_text(json.dumps({"cases_root": str(cases), "runtime_root": str(rt), "python_executable": sys.executable,
+                                  "edge_executable": sys.executable, "mission_control_key": "SECRET-1",
+                                  "mission_control_auth": "key"}), "utf-8")
+    monkeypatch.setenv("SENDER_CONFIG", str(config))
+    view = UI.settings_view()
+    assert view["values"]["mission_control_key"] == "" and view["secrets"]["mission_control_key"] is True
+    assert "SECRET-1" not in json.dumps(view) and "last_csv_path" not in view["values"]
+    r = UI.save_settings_form({"values": {"system1_name": "Inbox App", "systems_cdp_port": "9333", "mission_control_key": "",
+                                          "mission_control_in_scope": ["Change of Address", "", " Change of Mandate "],
+                                          "console_show_ids": False, "not_a_setting": "x"}})
+    saved = json.loads(config.read_text("utf-8"))
+    assert r["ok"] and r["names"]["system1"] == "Inbox App"
+    assert saved["systems_cdp_port"] == 9333 and saved["mission_control_key"] == "SECRET-1" and saved["console_show_ids"] is False
+    assert saved["mission_control_in_scope"] == ["Change of Address", "Change of Mandate"] and "not_a_setting" not in saved
+    with pytest.raises(ValueError, match="Not saved"):
+        UI.save_settings_form({"values": {"cases_root": str(base / "missing")}})
+    assert json.loads(config.read_text("utf-8"))["cases_root"] == str(cases)
+    with pytest.raises(ValueError, match="must be a number"):
+        UI.save_settings_form({"values": {"systems_cdp_port": "nine"}})
+
+
+def test_an_unknown_request_says_the_server_must_be_restarted(monkeypatch):
+    monkeypatch.setattr(UI, "cfg", lambda: types.SimpleNamespace(runtime_root="", cases_root=""))
+    with pytest.raises(UI.UnknownRoute):
+        UI.api_post("no-such-route", {}, b"", {})

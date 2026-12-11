@@ -2,6 +2,7 @@
 // Its own closed shadow root: System 1's styles never reach it and it never reads or changes System 1's page.
 // Every value from the reports is set as text, and the panel is built element by element (no innerHTML, no inline
 // <style>): pages with strict security rules (Trusted Types, CSP) would refuse those and the panel would never show.
+// ORIGIN = the start of system1_url (qc_bar.start_of): only pages whose address starts like it get the panel.
 // The ORIGIN / ANYWHERE placeholders are filled in by qc_bar.py (ANYWHERE = System 1 is inside a frame of this page).
 (() => {
   const ORIGIN = __ORIGIN__, ANYWHERE = __ANYWHERE__

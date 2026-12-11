@@ -59,6 +59,13 @@ def plan_for(rows: list) -> dict:
     return {"mode": "s2", "source": "System 1 side bar (QC Dealing)", "day": P.today(), "cases": cases, "skipped": []}
 
 
+def start_of(system1_url: str) -> str:
+    """Where the bar shows (user, 2026-12-11): every page whose address starts like system1_url from sender_config.json -
+    its address up to the last "/" (the inbox page's folder, as Part 1's in_app), query and #part left out."""
+    u = urlparse(system1_url or "")
+    return f"{u.scheme}://{u.netloc}{u.path.rsplit('/', 1)[0]}/" if u.netloc else ""
+
+
 def script_for(origin: str, anywhere: bool = False) -> str:
     """The panel script; `anywhere` = draw it on this page even though it is not System 1 (System 1 is in its frame)."""
     return BAR_JS.replace("__ORIGIN__", json.dumps(origin)).replace("__ANYWHERE__", "true" if anywhere else "false")
@@ -85,7 +92,8 @@ class Report:
         self.write(P.REVIEWER_NOTE + "\n\n"
                    "SYSTEM 1 SIDE BAR - DIAGNOSTIC REPORT\n"
                    "What should happen: the app starts this program; it joins the 'systems Edge' (the Edge window the tool\n"
-                   "opens, debugging port from setup) and draws a panel on the right of every tab on the System 1 host.\n"
+                   "opens, debugging port from setup) and draws a panel on the right of every tab whose address starts like\n"
+                   "system1_url in the settings (its address up to the last '/').\n"
                    "Every 3 s it looks at every tab again and re-draws the panel where it is missing.  The panel exists ONLY\n"
                    "in the systems Edge window - not in any other Edge window.\n"
                    "Below: each step with the time, then every change in what the tabs looked like.\n")
@@ -209,28 +217,98 @@ class Bar:
 # ---------------------------------------------------------------------------------------------- every tab, every 3 s
 
 async def look(page, origin: str, report: Report) -> dict:
-    """One tab: is it System 1 (or does it hold System 1 in a frame), is the panel there - and if not, draw it."""
-    url = page.url
-    system1 = url.startswith(origin)
-    framed = not system1 and any(f.url.startswith(origin) for f in page.frames[1:])
-    row = {"host": report.host(url), "system1": system1, "framed": framed, "bar": False, "note": ""}
-    if not (system1 or framed):
-        return row
-    try:
-        row["bar"] = await asyncio.wait_for(page.evaluate(HAS_BAR), 5)
-        if not row["bar"]:
-            await asyncio.wait_for(page.evaluate(script_for(origin, anywhere=framed)), 5)
+    """One tab: is it System 1 (or does it hold System 1 in a frame), is the panel there - and if not, draw it.
+    Like Part 1 (page_is_usable): a closed tab is skipped, every look has a time limit, and a page caught mid-reload
+    ("execution context was destroyed", "navigating") is looked at once more half a second later."""
+    row = {"host": "", "system1": False, "framed": False, "bar": False, "note": ""}
+    for attempt in (1, 2):
+        try:
+            if page.is_closed():
+                return {**row, "host": "closed tab"}
+            url = page.url
+            row.update(host=report.host(url), system1=bool(origin) and url.startswith(origin), note="")
+            row["framed"] = bool(origin) and not row["system1"] and any(f.url.startswith(origin) for f in page.frames[1:])
+            if not (row["system1"] or row["framed"]):
+                if origin and urlparse(url).netloc.lower() == urlparse(origin).netloc.lower():
+                    row["note"] = "on the System 1 host but its address does not start like system1_url - no panel here"
+                return row
             row["bar"] = await asyncio.wait_for(page.evaluate(HAS_BAR), 5)
-            row["note"] = "panel was missing - drawn again" if row["bar"] else "panel was missing and could not be drawn"
-    except Exception as exc:
-        row["note"] = f"could not look inside the page ({type(exc).__name__}: {str(exc).splitlines()[0][:200]})"
+            if not row["bar"]:
+                await asyncio.wait_for(page.evaluate(script_for(origin, anywhere=row["framed"])), 5)
+                row["bar"] = await asyncio.wait_for(page.evaluate(HAS_BAR), 5)
+                row["note"] = "panel was missing - drawn again" if row["bar"] else "panel was missing and could not be drawn"
+            return row
+        except Exception as exc:
+            text = str(exc).splitlines()[0][:200] if str(exc) else ""
+            if attempt == 1 and any(w in text.lower() for w in ("context", "navigat", "detached", "target")):
+                await asyncio.sleep(0.5)            # the page is reloading: its new document gets the panel
+                continue
+            row["note"] = f"could not look inside the page ({type(exc).__name__}: {text})"
     return row
+
+
+def stopping(folder: Path) -> bool:
+    return (folder / "stop").exists()
+
+
+async def serve(pw, port: int, origin: str, bar: Bar, report: Report, folder: Path) -> bool:
+    """Join the systems Edge once and keep the panel on every System 1 tab until asked to stop (True) or the
+    connection is lost (False: Edge closed or restarted - main_async joins it again)."""
+    browser = await pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=15000)
+    report.step(f"connected: {len(browser.contexts)} browser context(s); the panel is added to the first one")
+    context = browser.contexts[0]
+    await context.expose_binding("__qcBar", bar.handle)
+    await context.add_init_script(script=script_for(origin))   # every page opened or reloaded from now on
+    tasks = set()
+
+    def soon(page):                                 # as the purple pointer does: redraw on every load / navigation
+        if not page.is_closed():
+            task = asyncio.create_task(look(page, origin, report))
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+
+    def attach(page):
+        page.on("domcontentloaded", lambda *_: soon(page))
+        page.on("load", lambda *_: soon(page))
+        page.on("framenavigated", lambda frame: frame == page.main_frame and soon(page))
+        soon(page)
+
+    context.on("page", attach)
+    for page in context.pages:
+        attach(page)
+    report.step("panel installed; redrawn on every page load and checked on every tab every 3 s", "ready")
+    while not stopping(folder) and browser.is_connected():
+        report.tabs([await look(p, origin, report) for p in list(context.pages)])
+        await asyncio.sleep(LOOK_SECONDS)
+    if not browser.is_connected():
+        return False
+    for page in context.pages:                      # leave System 1 exactly as it was
+        try:
+            await asyncio.wait_for(page.evaluate("() => window.__cclaQcBarRemove && window.__cclaQcBarRemove()"), 5)
+        except Exception:
+            pass
+    return True
+
+
+async def keep_joined(pw, port: int, origin: str, bar: Bar, report: Report, folder: Path) -> None:
+    """Until the app asks to stop: serve the systems Edge; when it closes or restarts, wait for it and join it again."""
+    while not stopping(folder):
+        try:
+            if await serve(pw, port, origin, bar, report, folder):
+                break
+            report.step("lost the systems Edge (closed or restarted) - joining it again as soon as it is open", "starting")
+        except Exception as exc:
+            report.step("could not join the systems Edge - trying again", "starting", f"{type(exc).__name__}: {exc}")
+        while not stopping(folder) and not sender.endpoint_valid(sender.cdp_http(port, "/json/version", 1), port):
+            await asyncio.sleep(2)
+        await asyncio.sleep(1)
+    report.step("stopped (the app asked)", "stopped")
 
 
 async def main_async() -> int:
     cfg = sender.load_config()
     s1 = urlparse(getattr(cfg, "system1_url", "") or "")
-    origin = f"{s1.scheme}://{s1.netloc}"
+    origin = start_of(getattr(cfg, "system1_url", ""))     # pages starting like system1_url get the panel
     report = Report(cfg, s1.netloc.lower()) if getattr(cfg, "runtime_root", "") else None
     policy, problems = sender.validate_config(cfg)
     if problems:
@@ -244,6 +322,9 @@ async def main_async() -> int:
     (folder / "stop").unlink(missing_ok=True)
     port = int(cfg.systems_cdp_port)
     try:
+        if not origin:
+            report.step("system1_url", "failed", "system1_url is empty in the settings - fill it in on the Settings screen")
+            return 1
         report.step(f"systems Edge (port {port}): {RP.open_systems_edge(cfg, rt, '12')}")
         version = (sender.cdp_http(port, "/json/version", 2) or {}).get("Browser", "unknown")
         report.step(f"browser version: {version}")
@@ -254,26 +335,9 @@ async def main_async() -> int:
     except Exception as exc:
         report.step("opening the systems Edge / Playwright", "failed", f"{type(exc).__name__}: {exc}")
         return 1
+    bar = Bar(cfg, rt, report)                      # one for the whole life of the bar: a System 2 run survives a rejoin
     try:
-        browser = await pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=15000)
-        report.step(f"connected: {len(browser.contexts)} browser context(s); the panel is added to the first one")
-        context = browser.contexts[0]
-        bar = Bar(cfg, rt, report)
-        await context.expose_binding("__qcBar", bar.handle)
-        await context.add_init_script(script=script_for(origin))   # every System 1 page opened or reloaded from now on
-        report.step("panel installed for new System 1 pages; now looking at every tab every 3 s", "ready")
-        while not (folder / "stop").exists() and browser.is_connected():
-            report.tabs([await look(p, origin, report) for p in list(context.pages)])
-            await asyncio.sleep(LOOK_SECONDS)
-        report.step("stopping (the app asked, or the systems Edge closed)", "stopped")
-        for page in context.pages:                      # leave System 1 exactly as it was
-            try:
-                await page.evaluate("() => window.__cclaQcBarRemove && window.__cclaQcBarRemove()")
-            except Exception:
-                pass
-    except Exception as exc:
-        report.step("the side bar stopped on an error", "failed", f"{type(exc).__name__}: {exc}")
-        return 1
+        await keep_joined(pw, port, origin, bar, report, folder)
     finally:
         await pw.stop()                                 # disconnects only: the systems Edge stays open
     return 0

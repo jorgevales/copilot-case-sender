@@ -198,6 +198,13 @@ class Job:
         return out
 
 
+class UnknownRoute(KeyError):
+    """A request this server does not know: almost always a page newer than the running server (git pull updates the
+    page at once, the server only when its Run.cmd window is closed and started again)."""
+
+
+LIVE_ONLY = "Not available in the live folder - if the app was just updated, close the Run.cmd window and start Run.cmd again"
+RESTART = "The app was updated but its server is still the old one - close the Run.cmd window and start Run.cmd again"
 JOB: Job | None = None
 JOB_LOCK = threading.Lock()
 
@@ -711,11 +718,69 @@ def save_settings(body) -> dict:
             "names": DL.default_names(sender.load_config(required=False))}
 
 
+# The Settings screen's form: every setting setup asks, read and saved here (test and live).
+FORM_KEYS = [k for k in [*sender.REQUIRED, *sender.DEFAULTS] if k != "last_csv_path"]
+
+
+def settings_view() -> dict:
+    """Every setting's current value for the form.  A secret is never sent back: only whether it is set."""
+    c = sender.load_config(required=False)
+    exists = sender.config_path().exists()
+    values = {k: ("" if k in sender.SECRET_KEYS else getattr(c, k, "")) for k in FORM_KEYS}
+    return {"values": values, "secrets": {k: bool(getattr(c, k, "")) for k in sender.SECRET_KEYS},
+            "problems": sender.validate_config(c)[1] if exists else [], "configured": exists}
+
+
+def form_value(key: str, value):
+    """A form answer in the setting's own type (as setup stores it)."""
+    default = sender.DEFAULTS.get(key, "")
+    if isinstance(default, bool):
+        return bool(value)
+    if isinstance(default, int):
+        text = str(value).strip()
+        try:
+            return float(text) if "." in text else int(text)
+        except ValueError:
+            raise ValueError(f"{key} must be a number") from None
+    if isinstance(default, list):
+        items = value if isinstance(value, list) else str(value).splitlines()
+        return [str(x).strip() for x in items if str(x).strip()]
+    if isinstance(default, dict):                   # the nine account-detail pages
+        value = value if isinstance(value, dict) else {}
+        return {name: str(value.get(name) or "").strip() for name in sender.DETAIL_SECTIONS}
+    text = str(value if value is not None else "").strip()
+    return sender.clean_path(text) if key in sender.PATH_KEYS else text
+
+
+def save_settings_form(body) -> dict:
+    """Saved only if the change brings no NEW problem (setup's own checks); problems already there before stay listed
+    but never block, so e.g. the names can be changed while a folder is still missing.  An empty secret keeps it."""
+    values = body.get("values") if isinstance(body, dict) else None
+    if not isinstance(values, dict):
+        raise ValueError("no settings were sent")
+    cur = sender.load_config(required=False)
+    exists = sender.config_path().exists()
+    new = dict(vars(cur))
+    for key, value in values.items():
+        if key not in FORM_KEYS or (key in sender.SECRET_KEYS and not str(value or "").strip()):
+            continue
+        new[key] = form_value(key, value)
+    before = set(sender.validate_config(cur)[1]) if exists else set()
+    after = sender.validate_config(types.SimpleNamespace(**new))[1]
+    fresh = [p for p in after if p not in before]
+    if fresh:
+        raise ValueError("Not saved - please fix: " + "; ".join(fresh))
+    sender.save_config(types.SimpleNamespace(**new))
+    return {"ok": True, "problems": after, "names": DL.default_names(sender.load_config(required=False))}
+
+
 # Answer requests from the app for settings, run progress, maps and available files.
 def api_get(route: str, q: dict):
     if route == "env":                              # the system names too: every module, test and live, shows them
         return {"env": ENV, "names": DL.default_names(sender.load_config(required=False)),
                 "configured": sender.config_path().exists()}
+    if route == "settings":                         # the Settings form (works before any setup)
+        return settings_view()
     c = cfg()
     arg = lambda k: (q.get(k) or [""])[0]
     if route == "qc-bar/status":
@@ -768,7 +833,7 @@ def api_get(route: str, q: dict):
         r = P.read_json(MC.outbox(c, safe_name(arg("run"))) / MC.RESULTS / f"{safe_name(arg('gid'))}.json") or {}
         r.pop("run", None)
         return r
-    raise KeyError(route)
+    raise UnknownRoute(route)
 
 
 # Handle app actions such as starting a run, uploading a report or answering a question.
@@ -782,6 +847,8 @@ def api_post(route: str, body: dict, raw: bytes, headers):
                                              if any(BAM.as_text(v) for v in r)]}
     if route == "settings":                         # a dropped sender_config.json becomes this folder's settings (test or live)
         return save_settings(body)
+    if route == "settings/form":                    # the Settings screen's form (replaces the console setup)
+        return save_settings_form(body)
     c = cfg()
     if route == "upload":
         name = Path(unquote(headers.get("X-Name", ""))).name
@@ -870,7 +937,7 @@ def api_post(route: str, body: dict, raw: bytes, headers):
                 raise ValueError("this job is no longer running")
             JOB.stop(c)
         return {"ok": True}
-    raise KeyError(route)
+    raise UnknownRoute(route)
 
 
 # Receive requests from the window and decide what page or reply to send back.
@@ -899,6 +966,8 @@ class Handler(BaseHTTPRequestHandler):
     def _api(self, fn, *args):
         try:
             self._json(200, fn(*args))
+        except UnknownRoute:
+            self._json(404, {"error": RESTART})
         except KeyError:
             self._json(404, {"error": "not found"})
         except (ValueError, RuntimeError, P.CsvError, RS.ScopeError, sender.SenderError, BAM.ReportError) as exc:
@@ -911,7 +980,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, b"forbidden", "text/plain")
         url = urlsplit(self.path)
         if ENV == "live" and url.path.startswith("/api/") and not url.path[5:].startswith(LIVE_ROUTES):
-            return self._json(404, {"error": "not found"})
+            return self._json(404, {"error": LIVE_ONLY})
         if url.path == "/api/mc/workbook":
             try:
                 q = parse_qs(url.query, keep_blank_values=True)
@@ -977,7 +1046,7 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(size) if size else b""
         route = urlsplit(self.path).path[5:]
         if ENV == "live" and not route.startswith(LIVE_ROUTES):
-            return self._json(404, {"error": "not found"})
+            return self._json(404, {"error": LIVE_ONLY})
         body = {}
         if route not in ("upload", "explore/bam") and raw:
             try:

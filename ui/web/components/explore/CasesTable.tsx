@@ -9,7 +9,7 @@ import { Button, cx } from "../ui"
 // The Population module's first view: every static and dealing case in one table, coloured, sortable, with filters
 // that combine (e.g. PSDF + not linked + same customer).  Colours (user, 2026-12-11): linked static + dealing = soft
 // red row, ROLE:QCOfficer = violet, PSDF = the account cell in navy, Investment fund = soft yellow, a Client Number with
-// 2+ cases = its own soft colour.  Table black like the app; the filter bar cream so it stands out.  Opens on the
+// 2+ cases = its own soft colour.  Filter bar cream, the table a much lighter cream (user, 2026-12-11); the System 1 side bar\n// stays black.  Opens on the
 // "QC Dealing" view (dealing, not linked, QC Officer).
 
 type Table = { headers: string[]; rows: string[][] }
@@ -22,9 +22,9 @@ const COLS: [string, string, (r: Row) => string][] = [
   ["client", "Client number", (r) => r.client], ["sub", "Sub WorkType", (r) => r.f.sub], ["id", "Instruction ID", (r) => r.id],
 ]
 const VIEWS: [string, Filters][] = [["QC Dealing", QC_DEALING], ["All cases", NO_FILTERS]]
-const NAVY = "bg-[#15234a] text-[#bccbff]"
-const GOLD = "bg-[rgb(240_200_80/.14)] text-[#f3dc8a]"
-const QC = "bg-violet-500/25 text-violet-100 shadow-[inset_0_0_0_1px_rgb(196_181_253/.45)]"
+const NAVY = "bg-[#dce5fb] text-[#1d2f66]"                    // light cream table: soft light blue, navy type
+const GOLD = "bg-[#fbefc2] text-[#6b5200]"
+const QC = "bg-[#ebe3ff] text-[#4a2a99] shadow-[inset_0_0_0_1px_rgb(124_92_214/.3)]"
 const pill = "inline-flex h-6 items-center rounded-full px-2.5 text-[12px] font-medium whitespace-nowrap"
 const hue = (i: number) => (i * 137.508 + 200) % 360   // golden angle: neighbouring clients get far-apart colours
 const same = (a: Filters, b: Filters) => (Object.keys(a) as (keyof Filters)[]).every((k) => a[k] === b[k])
@@ -97,23 +97,23 @@ export function CasesTable({ p, actions }: { p: Population; actions: (t: Table, 
       <div className="mt-5 mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[12.5px] text-ink-3">
           <span className="text-[13.5px] text-ink-2"><span className="font-semibold text-ink tabular">{shown.length.toLocaleString()}</span> of {rows.length.toLocaleString()} cases</span>
-          <Key swatch={<span className="h-3 w-5 rounded-[4px] bg-fail/25 shadow-[inset_2px_0_0_rgb(242_107_107/.8)]" />}>Linked static + dealing</Key>
+          <Key swatch={<span className="h-3 w-5 rounded-[4px] bg-[#f8dcd6] shadow-[inset_2px_0_0_#d9534f]" />}>Linked static + dealing</Key>
           <Key swatch={<span className={cx(pill, QC, "h-4 px-1.5 text-[10px]")}>QC</span>}>ROLE:QCOfficer</Key>
           <Key swatch={<span className={cx("h-3 w-5 rounded-[4px]", NAVY)} />}>PSDF account</Key>
           <Key swatch={<span className={cx("h-3 w-5 rounded-[4px]", GOLD)} />}>Investment fund</Key>
-          <Key swatch={<span className="flex">{[0, 1, 2].map((i) => <span key={i} className="-ml-1 h-3 w-3 rounded-full first:ml-0 ring-2 ring-night" style={{ background: `hsl(${hue(i)} 70% 70%)` }} />)}</span>}>Same client, 2+ cases</Key>
+          <Key swatch={<span className="flex">{[0, 1, 2].map((i) => <span key={i} className="-ml-1 h-3 w-3 rounded-full first:ml-0 ring-2 ring-night" style={{ background: `hsl(${hue(i)} 65% 82%)` }} />)}</span>}>Same client, 2+ cases</Key>
         </div>
         {actions(caseTable(shown), shown.length)}
       </div>
 
-      <div className="card overflow-hidden">
+      <div className="overflow-hidden rounded-2xl bg-[#fcfaf5] text-[#1c1b18] shadow-[0_1px_2px_rgb(0_0_0/.3),0_18px_40px_-24px_rgb(0_0_0/.8)]">
         <div className="scroll-thin max-h-[72vh] overflow-auto">
           <table className="w-full text-left text-[12.5px]">
-            <thead className="sticky top-0 z-10 bg-surface/90 text-ink-3 backdrop-blur-md">
+            <thead className="sticky top-0 z-10 bg-[#f3efe6]/95 text-[#6b665b] backdrop-blur-md">
               <tr>{COLS.map(([k, label]) => (
                 <th key={k} className="px-3 py-2.5 font-medium whitespace-nowrap first:pl-5 last:pr-5">
                   <button onClick={() => setSort({ k, up: sort.k === k ? !sort.up : true })}
-                    className={cx("inline-flex items-center gap-1 transition-colors hover:text-ink", sort.k === k && "text-ink")}>
+                    className={cx("inline-flex items-center gap-1 transition-colors hover:text-[#1c1b18]", sort.k === k && "text-[#1c1b18]")}>
                     {label}{sort.k === k && (sort.up ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />)}
                   </button>
                 </th>))}
@@ -123,34 +123,34 @@ export function CasesTable({ p, actions }: { p: Population; actions: (t: Table, 
               {shown.slice(0, limit).map((r, n) => {
                 const h = colour.get(r.client)
                 return (
-                  <tr key={n + r.id + r.client} className={cx("border-t border-line transition-colors duration-150",
-                    r.linked ? "bg-fail/[.12] hover:bg-fail/[.17]" : "hover:bg-white/[.03]")}>
-                    <td className={cx("py-2 pr-3 pl-5 whitespace-nowrap", r.linked && "shadow-[inset_2px_0_0_rgb(242_107_107/.75)]")}>
-                      {r.qc ? <span className={cx(pill, QC)} title={r.f.assigned}>QC Officer</span> : <span className="text-ink-2">{r.f.assigned}</span>}
+                  <tr key={n + r.id + r.client} className={cx("border-t border-black/[.06] transition-colors duration-150",
+                    r.linked ? "bg-[#f8dcd6] hover:bg-[#f4d0c8]" : "hover:bg-black/[.03]")}>
+                    <td className={cx("py-2 pr-3 pl-5 whitespace-nowrap", r.linked && "shadow-[inset_3px_0_0_#d9534f]")}>
+                      {r.qc ? <span className={cx(pill, QC)} title={r.f.assigned}>QC Officer</span> : <span className="text-[#4f4b43]">{r.f.assigned}</span>}
                     </td>
-                    <td className="px-3 py-2 whitespace-nowrap text-ink-2">{r.f.stage}</td>
-                    <td className={cx("px-3 py-2 whitespace-nowrap", r.dealing ? "font-medium text-ink" : "text-ink-2")}>{r.f.type}</td>
+                    <td className="px-3 py-2 whitespace-nowrap text-[#4f4b43]">{r.f.stage}</td>
+                    <td className={cx("px-3 py-2 whitespace-nowrap", r.dealing ? "font-semibold" : "text-[#4f4b43]")}>{r.f.type}</td>
                     <td className={cx("px-3 py-2 font-mono text-[12px] whitespace-nowrap", r.psdf && NAVY)} title={r.psdf ? "PSDF account" : undefined}>{r.f.account}</td>
-                    <td className={cx("px-3 py-2 whitespace-nowrap", r.fundType === "Investment" ? GOLD : "text-ink-2")} title={r.f.fund}>{r.fundType}</td>
+                    <td className={cx("px-3 py-2 whitespace-nowrap", r.fundType === "Investment" ? GOLD : "text-[#4f4b43]")} title={r.f.fund}>{r.fundType}</td>
                     <td className="px-3 py-2 whitespace-nowrap">
                       {h !== undefined ? <span className={cx(pill, "font-mono text-[12px]")} title={r.name}
-                        style={{ background: `hsl(${h} 70% 62% / .15)`, color: `hsl(${h} 85% 82%)`, boxShadow: `inset 0 0 0 1px hsl(${h} 70% 70% / .22)` }}>{r.client}</span>
-                        : <span className="font-mono text-[12px] text-ink-2" title={r.name}>{r.client}</span>}
+                        style={{ background: `hsl(${h} 65% 88%)`, color: `hsl(${h} 55% 25%)`, boxShadow: `inset 0 0 0 1px hsl(${h} 45% 68% / .5)` }}>{r.client}</span>
+                        : <span className="font-mono text-[12px] text-[#4f4b43]" title={r.name}>{r.client}</span>}
                     </td>
-                    <td className="px-3 py-2 whitespace-nowrap text-ink-2">{r.f.sub}</td>
+                    <td className="px-3 py-2 whitespace-nowrap text-[#4f4b43]">{r.f.sub}</td>
                     <td className="py-2 pr-5 pl-3 font-mono text-[12px] whitespace-nowrap tabular">{r.id}</td>
                   </tr>
                 )
               })}
             </tbody>
           </table>
-          {!shown.length && <p className="px-5 py-12 text-center text-[13.5px] text-ink-3">No case matches these filters.</p>}
+          {!shown.length && <p className="px-5 py-12 text-center text-[13.5px] text-[#6b665b]">No case matches these filters.</p>}
         </div>
         {shown.length > limit && (
-          <div className="flex items-center justify-center gap-3 border-t border-line py-3 text-[13px] text-ink-3">
+          <div className="flex items-center justify-center gap-3 border-t border-black/[.06] py-3 text-[13px] text-[#6b665b]">
             Showing {limit.toLocaleString()} of {shown.length.toLocaleString()}
-            <button onClick={() => setLimit(limit + PAGE * 2)} className="rounded-lg px-3 py-1.5 font-medium text-ink-2 transition-colors hover:bg-white/[.05] hover:text-ink">Show more</button>
-            <button onClick={() => setLimit(shown.length)} className="rounded-lg px-3 py-1.5 font-medium text-ink-2 transition-colors hover:bg-white/[.05] hover:text-ink">Show all</button>
+            <button onClick={() => setLimit(limit + PAGE * 2)} className="rounded-lg px-3 py-1.5 font-medium text-[#1c1b18] transition-colors hover:bg-black/[.05]">Show more</button>
+            <button onClick={() => setLimit(shown.length)} className="rounded-lg px-3 py-1.5 font-medium text-[#1c1b18] transition-colors hover:bg-black/[.05]">Show all</button>
           </div>
         )}
       </div>
