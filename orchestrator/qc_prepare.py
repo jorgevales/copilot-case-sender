@@ -90,6 +90,14 @@ CLICK_VIEW_JS = ("()=>{const e=document.querySelector('[data-s4view=\"1\"]');if(
 INSTRUCTION_OPEN_JS = "()=>{" + _VISIBLE + "return visible(document.querySelector('#aua-hub-sidebar-sections'))}"
 
 
+ON_CHECKLISTS = "the checklists"
+# System 1's Back on the checklists view (the All good Repo script's own buttons first, then a visible "Back")
+CLICK_BACK_JS = ("async ()=>{" + _VISIBLE + "let e=null;for(const s of ['button[data-testing-id=\"process-action-back\"]','button[aria-label=\"Back\"]',"
+                 "'button[title=\"Back\"]','button[data-fnz-studio-ui-location*=\"back\"]']){e=[...document.querySelectorAll(s)].find(x=>!x.disabled&&visible(x));if(e)break}"
+                 "if(!e)e=[...document.querySelectorAll('button,a,[role=button]')].find(x=>visible(x)&&!x.disabled&&clean(x.innerText||x.textContent)==='back');"
+                 "if(!e)return false;" + PREVIEW + "e.click();return true}")
+
+
 class WrongCase(Exception):
     """System 1 shows another instruction / account than the one asked for: nothing is done inside it."""
 
@@ -123,10 +131,13 @@ async def open_case(context, page, iid: str, say, seconds: float = 20) -> tuple:
         try:
             page, has_sidebar = await step(context, page, INSTRUCTION_OPEN_JS, None, 5)
             opened = await S1.detect_open_section(page) if has_sidebar else ""
+            on_questions = False if has_sidebar else (await step(context, page, QUESTIONS_JS, None, 5))[1]
         except Exception:
-            has_sidebar, opened = False, ""
+            has_sidebar, opened, on_questions = False, "", False
         if has_sidebar:
             return page, opened or "another section"
+        if on_questions:                         # straight into the checklist questions: no sidebar until Back
+            return page, ON_CHECKLISTS
         await asyncio.sleep(0.15)
     raise TimeoutError("the instruction did not open within 30 s after View")
 
@@ -329,19 +340,55 @@ async def duplicates(context, page, say, notes: list, tick) -> object:
     return page
 
 
+async def to_sections(context, page, seconds: float = 30) -> tuple:
+    """Back to the instruction's sections (its sidebar): already there = nothing; else System 1's Back is clicked (from
+    the checklists view).  -> (page, the sidebar shows).  Back can also land on an error page: then False."""
+    page, ok = await wait_until(context, page, INSTRUCTION_OPEN_JS, 0)
+    if ok:
+        return page, True
+    page, clicked = await step(context, page, CLICK_BACK_JS)
+    if not clicked:
+        return page, False
+    return await wait_until(context, page, INSTRUCTION_OPEN_JS, seconds)
+
+
+async def all_good(context, page, kind: str, say, tick):
+    """The All good script once (ticked only when it ended well)."""
+    say("All good " + ("Purchase" if kind == "purchase" else "Repo"))
+    page, said = await run_all_good(context, page, kind)
+    if not said:
+        raise RuntimeError("All good did not finish: System 1 left the page while it ran (it is run again on the retry)")
+    if not all(s.get("ok") for s in said):
+        raise RuntimeError("All good: " + " | ".join(s.get("text", "") for s in said)[:400])
+    tick("allgood")
+    return page
+
+
 async def prepare_case(context, page, case: dict, folder_root: Path, say, on_tick=None) -> tuple:
     """One instruction from My Inbox to prepared and back to My Inbox -> (page, notes for you).
     Overview, Documents, History, Multiple And Duplicates (warning only), Capture, Checklists, My Inbox.  Every finished
     step is ticked in case["steps"] (and saved through on_tick): a retry skips it - never two downloads, PROCEEDs or
-    All goods on one case (downloads count only while their folder is still there)."""
+    All goods on one case (downloads count only while their folder is still there).
+    A case that opens straight on its checklist questions (no sidebar): All good runs there at once when not done yet,
+    then Back to its sections (user, 2026-12-11).  The sections still showing a warning are read at the END (finishing
+    a section, e.g. its checklists, clears its warning)."""
     events, iid, notes = [], case["id"], []
     steps = case.setdefault("steps", [])
+    kind = KIND.get(str(case.get("type") or "").strip().upper())
 
     def tick(name):
         steps.append(name)
         if on_tick:
             on_tick(list(steps))
     page, opened = await open_case(context, page, iid, say)
+    if opened == ON_CHECKLISTS:
+        if kind and "allgood" not in steps:     # the View's card showed THIS instruction ID
+            page = await all_good(context, page, kind, say, tick)
+        say("Back to the sections")
+        page, back = await to_sections(context, page)
+        if not back:
+            raise TimeoutError("Back on the checklists did not lead to the instruction's sections (System 1 error page?)")
+        opened = "another section"
     page, meta = await verify(context, page, case, opened, say)
     folder = folder_root / S1.safe(f"{iid} - {meta['accountNumber']}", max_length=140)
     if not folder.is_dir():
@@ -359,13 +406,10 @@ async def prepare_case(context, page, case: dict, folder_root: Path, say, on_tic
         page, _ = await open_sidebar(context, page, "History", HISTORY_OPEN_JS)
         await S1.download_audit(context, page, folder, events)
         tick("audit")
-    page, warned = await step(context, page, WARNINGS_JS, None, 5)
-    warned = [w for w in (warned or [])]
-    if "duplicates" not in steps and any(w.casefold() == MD.casefold() for w in warned):
-        page = await duplicates(context, page, say, notes, tick)
-    others = [w for w in warned if w.casefold() != MD.casefold()]
-    if others:
-        notes.append("warning on: " + ", ".join(others))
+    if "duplicates" not in steps:
+        page, warned = await step(context, page, WARNINGS_JS, None, 5)
+        if any(w.casefold() == MD.casefold() for w in (warned or [])):
+            page = await duplicates(context, page, say, notes, tick)
     if "capture" not in steps:
         say("capture")
         page, has_capture = await open_sidebar(context, page, "Capture", CAPTURE_READY_JS, optional=True)
@@ -381,7 +425,6 @@ async def prepare_case(context, page, case: dict, folder_root: Path, say, on_tic
                 tick("capture")
             else:
                 notes.append("Capture left for you (no System 2 values yet)")
-    kind = KIND.get(str(case.get("type") or "").strip().upper())
     if "allgood" not in steps:
         say("checklists")
         page, _ = await open_sidebar(context, page, "Checklists", CHECKLISTS_ENTRY_JS)
@@ -392,13 +435,15 @@ async def prepare_case(context, page, case: dict, folder_root: Path, say, on_tic
         if not kind:
             notes.append("no All good for this type - checklists left for you")
         else:
-            say("All good " + ("Purchase" if kind == "purchase" else "Repo"))
-            page, said = await run_all_good(context, page, kind)   # once per try; ticked only when it ended well
-            if not said:
-                raise RuntimeError("All good did not finish: System 1 left the page while it ran (it is run again on the retry)")
-            if not all(s.get("ok") for s in said):
-                raise RuntimeError("All good: " + " | ".join(s.get("text", "") for s in said)[:400])
-            tick("allgood")
+            page = await all_good(context, page, kind, say, tick)
+    say("warnings left")                            # at the end: what is done has cleared its own warning
+    page, back = await to_sections(context, page, 15)
+    if back:
+        page, warned = await step(context, page, WARNINGS_JS, None, 5)
+        if warned:
+            notes.append("warning on: " + ", ".join(warned))
+    else:
+        notes.append("warnings not read (the sections did not come back)")
     say("back to My Inbox")
     page = await S1.return_to_my_inbox(context, page, events)
     return page, "; ".join(notes)
@@ -409,6 +454,11 @@ async def take_ownership(context, page, iid: str, say, account: str = "") -> tup
     processor owns it: never clicked.  -> (page, "taken" | "steal" | "none" (no button: it is yours already))."""
     events = []
     page, opened = await open_case(context, page, iid, say)
+    if opened == ON_CHECKLISTS:                     # opened on its checklist questions: Back to the sections first
+        page, back = await to_sections(context, page)
+        if not back:
+            raise TimeoutError("Back on the checklists did not lead to the instruction's sections")
+        opened = "another section"
     page, _meta = await verify(context, page, {"id": iid, "account": account}, opened, say)   # never another case
     end, seen = time.monotonic() + 10, ""
     while time.monotonic() < end and not seen:      # the button comes a moment after Overview

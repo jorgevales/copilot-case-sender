@@ -140,7 +140,8 @@
   let mode = sessionStorage.getItem(KEY + "-mode") || "queue", lastWarn = ""   // queue = the dealing list, mine = only your cases
   let open = localStorage.getItem(KEY + "-open") !== "0"
   // Talking to qc_bar.py: a request is a console.debug line it reads; it answers by calling __cclaQcAnswer in the page
-  // (the purple pointer's channel on System 1).  No answer within 15 s = the link is lost.
+  // (the purple pointer's channel on System 1).  The link counts as lost only after 30 s without any answer (the
+  // assistant restarting after a new version, or busy for a moment, is not a lost link); an error answer is not either.
   const ASK = "__ccla_qc__:", waiting = new Map(); let seq = 0
   window.__cclaQcAnswer = (id, r) => { const done = waiting.get(id); if (done) { waiting.delete(id); done(r) } }
   const ask = (action, payload) => new Promise((resolve, reject) => {
@@ -149,7 +150,11 @@
     console.debug(ASK + JSON.stringify({ id, action, payload }))
     setTimeout(() => { if (waiting.delete(id)) reject(new Error("no answer")) }, 15000)
   })
-  const call = async (action, payload) => { try { const r = await ask(action, payload); lost = !r || !!r.error; return r && !r.error ? r : null } catch { lost = true; return null } }
+  let heard = Date.now()
+  const call = async (action, payload) => {
+    try { const r = await ask(action, payload); if (r) heard = Date.now(); lost = Date.now() - heard > 30000; return r && !r.error ? r : null }
+    catch { lost = Date.now() - heard > 30000; return null }
+  }
 
   const mount = () => {
     if (!document.documentElement || !document.body) return setTimeout(mount, 50)   // init scripts run before the page exists
@@ -328,8 +333,11 @@
       assign.title = `Opens each one in ${S1} and clicks Take ownership (never Steal); then they move to My cases and their ${S2} snapshots start` + (signedOut ? " once you are signed in" : "")
       // my cases
       mineSec.style.display = mode === "mine" && data.mine.length ? "" : "none"
-      mineHead.replaceChildren(el("span", "eyebrow", `My cases · ${data.mine.length}`))
-      mineList.replaceChildren(...data.mine.map(mineItem))
+      // while Prepare all instructions runs: only the cases it is preparing
+      const preparing = (data.prep || {}).state === "running" && Array.isArray(data.prep.ids)
+      const shownMine = preparing ? data.mine.filter((m) => data.prep.ids.includes(m.id)) : data.mine
+      mineHead.replaceChildren(el("span", "eyebrow", preparing ? `Being prepared · ${shownMine.length}` : `My cases · ${data.mine.length}`))
+      mineList.replaceChildren(...shownMine.map(mineItem))
       // today's ended cases, for Excel: Account Number, Worktype, Completed, Referred, Status
       const ended = data.ended, fresh = ended.filter((r) => !r.copied)
       endSec.style.display = mode === "mine" && ended.length ? "" : "none"
@@ -347,7 +355,7 @@
       box.className = "status" + (needed ? " show " + (lost ? "failed" : st.state) : "")
       footer.style.display = needed ? "" : "none"
       box.replaceChildren()
-      if (lost) box.append(el("span", "", "The assistant lost its link to the app. Start Run.cmd ui again."))
+      if (lost) box.append(el("span", "", "The assistant has not answered for 30 s. If Run.cmd ui is closed, start it again; otherwise it reconnects by itself."))
       else if (needed) {
         box.append(el("span", "", st.text))
         const b = el("button", "", "Continue"); b.onclick = () => call("resume").then(refresh); box.append(b)
@@ -372,7 +380,9 @@
     bPurchase.onclick = () => ALL_GOOD.purchase(bPurchase, say)
     bTransfer.onclick = () => ALL_GOOD.repo(bTransfer, say)
     bPrepare.onclick = () => { const running = (data.prep || {}).state === "running"
-      if (!running) { data.prep = { state: "running", text: "Preparing… (leave this tab to the assistant until it ends)" }; paint() }
+      if (!running) { mode = "mine"; sessionStorage.setItem(KEY + "-mode", mode)      // My cases, only the ones being prepared
+        data.prep = { state: "running", text: "Preparing… (leave this tab to the assistant until it ends)",
+                      ids: data.mine.filter((m) => !["done", "check"].includes((m.prep || {}).state)).map((m) => m.id) }; paint() }
       call(running ? "prepare-stop" : "prepare").then(refresh) }
     icon.onclick = () => show(false)
     tab.onclick = () => show(true)

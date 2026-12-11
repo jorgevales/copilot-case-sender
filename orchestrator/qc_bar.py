@@ -359,7 +359,7 @@ class Bar:
                 self.assign = {"state": "running", "text": "Taking ownership…", "warnings": []}
                 job = self.assign_run(page, rows)
             else:
-                self.prep = {"state": "running", "text": "Preparing…"}
+                self.prep = {"state": "running", "text": "Preparing…", "ids": self.to_prepare()}   # My cases shows only these
                 job = self.prepare_all(page)
             self.busy = action
             asyncio.create_task(self.in_system1(page, job))
@@ -480,6 +480,9 @@ class Bar:
     def set_prep(self, iid: str, state: str, note: str = "") -> None:
         self.save_mine([{**c, "prep": {"state": state, "note": note}} if c["id"] == iid else c for c in self.mine()])
 
+    def to_prepare(self) -> list:
+        return [c["id"] for c in self.mine() if (c.get("prep") or {}).get("state") not in ("done", "check")]
+
     async def until_stopped(self, job):
         """Stop preparing cuts the case short at once - whatever step it is in (an All good script already running in
         System 1 finishes there by itself, but nothing follows it)."""
@@ -498,7 +501,8 @@ class Bar:
     async def prepare_all(self, page):
         self.prep_stop = False
         context = page.context
-        todo = [c["id"] for c in self.mine() if (c.get("prep") or {}).get("state") not in ("done", "check")]
+        todo = self.to_prepare()
+        self.prep["ids"] = todo
         done = failed = 0
         for n, iid in enumerate(todo, 1):
             case = next((c for c in self.mine() if c["id"] == iid), None)
@@ -538,7 +542,7 @@ class Bar:
             if self.report:
                 self.report.step(f"prepare: case {n} of {len(todo)} {'failed' if problem else 'prepared'}")
         stopped = " - stopped" if self.prep_stop else ""
-        self.prep = {"state": "failed" if failed else "done",
+        self.prep = {"state": "failed" if failed else "done", "ids": todo,
                      "text": f"Prepared {done} of {len(todo)}{stopped}" + (f" - {failed} need you (see My cases)" if failed else "")}
 
     # Extract all cases - the bookmarklet's loop, each page action a short step (System 1 can rebuild its page)
@@ -844,6 +848,15 @@ async def serve(pw, port: int, origin: str, bar: Bar, report: Report, folder: Pa
     return True
 
 
+async def heartbeat(report: Report, folder: Path) -> None:
+    """"Alive" for the app every 3 s, whatever else is going on: looking at the tabs can take half a minute while System 1
+    is busy, and a status older than the app's limit made it start a second assistant that took over (and cut a running
+    Prepare short) - the side bar "disconnected" (user, 2026-12-11)."""
+    while not stopping(folder):
+        await asyncio.to_thread(report.save)
+        await asyncio.sleep(3)
+
+
 async def keep_joined(pw, port: int, origin: str, bar: Bar, report: Report, folder: Path) -> None:
     """Until the app asks to stop: serve the systems Edge; when it closes or restarts, wait for it and join it again."""
     while not stopping(folder):
@@ -904,10 +917,12 @@ async def main_async() -> int:
     bar = Bar(cfg, rt, report)                      # one for the whole life of the bar: a System 2 run survives a rejoin
     shutil.rmtree(bar.prepared, ignore_errors=True)   # prepared documents of an earlier session (the app was closed)
     worker = asyncio.create_task(bar.work())        # My cases' snapshots, in the background
+    beat = asyncio.create_task(heartbeat(report, folder))
     try:
         await keep_joined(pw, port, origin, bar, report, folder)
     finally:
         worker.cancel()
+        beat.cancel()
         shutil.rmtree(bar.prepared, ignore_errors=True)   # temporary: they only live while the app is open
         await pw.stop()                                 # disconnects only: the systems Edge stays open
     return 0

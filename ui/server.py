@@ -235,6 +235,8 @@ def start_qc_bar(c, edge_by_app: bool = False) -> dict:
     folder = qb().bar_folder(c)
     folder.mkdir(parents=True, exist_ok=True)
     st = qc_bar_status(c)
+    if QC_BAR is not None and QC_BAR.poll() is None:   # ours is still running: never a second one (it would take over)
+        return {"ok": True, "started": False}
     if st["running"] and st.get("port") == int(c.systems_cdp_port):
         return {"ok": True, "started": False}
     (folder / "stop").unlink(missing_ok=True)
@@ -269,7 +271,7 @@ def qc_bar_status(c) -> dict:
         age = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(state.get("at", ""))).total_seconds()
     except (TypeError, ValueError):
         age = 1e9
-    return {**state, "running": age < 15 and state.get("state") not in ("stopped", "failed")}
+    return {**state, "running": age < 30 and state.get("state") not in ("stopped", "failed")}   # alive every 3 s
 
 
 def open_app(url: str) -> None:
