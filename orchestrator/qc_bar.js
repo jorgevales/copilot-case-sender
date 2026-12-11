@@ -193,8 +193,11 @@
     nameOk.onclick = saveName; nameIn.onkeydown = (e) => { if (e.key === "Enter") saveName() }
     you.onclick = () => { naming = true; nameIn.value = data.name || ""; paint(); setTimeout(() => nameIn.focus(), 50) }
     bar.append(ask)
-    if (!sessionStorage.getItem(KEY + "-intro")) {          // the app's opening: logos rise out of a blur, a light draws, it lifts
-      sessionStorage.setItem(KEY + "-intro", "1")
+    // the app's opening (logos rise out of a blur, a light draws, it lifts): the first time in a tab, on every reload, and
+    // whenever a new version of the assistant shows - not while System 1 moves between its own pages
+    const reload = (performance.getEntriesByType("navigation")[0] || {}).type === "reload"
+    if (reload || sessionStorage.getItem(KEY + "-intro") !== VERSION) {
+      sessionStorage.setItem(KEY + "-intro", VERSION)
       const intro = el("div", "intro"); intro.append(brand(), el("div", "line"), el("div", "eyebrow", "Assistant"))
       bar.append(intro); setTimeout(() => intro.remove(), 2000)
     }

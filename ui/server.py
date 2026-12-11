@@ -220,7 +220,7 @@ def start_job(kind, cmd, label, groups=(), *, config=None, run_dir=None):
 QC_BAR_SCRIPT = PROJECT / "orchestrator" / "qc_bar.py"
 QC_BAR: subprocess.Popen | None = None
 APP_URL = ""                                        # this window's own address (set when the server starts)
-KEEP_EVERY = 20                                     # seconds between the looks that keep the assistant running
+KEEP_EVERY = 5                                      # seconds between the looks that keep the assistant running (a new version restarts it)
 
 
 def qb():

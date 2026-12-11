@@ -720,6 +720,28 @@ async def look(page, origin: str, report: Report) -> dict:
 
 
 OWNER = str(os.getpid())
+# The assistant's own code: a git pull that changes any of it restarts the assistant (the app starts it again within
+# seconds) - so you only reload the System 1 page to get the new version (user, 2026-12-11).
+CODE = [HERE / n for n in ("qc_bar.py", "qc_prepare.py", "qc_bar.js", "qc_allgood.js", "qc_extract.js", "qc_fill.js",
+                           "run_pipeline.py")] + [HERE.parent / "1_system1_documents" / "system1_documents.py"]
+
+
+def code_stamp() -> tuple:
+    out = []
+    for p in CODE:
+        try:
+            out.append(p.stat().st_mtime_ns)
+        except OSError:
+            out.append(0)
+    return tuple(out)
+
+
+STARTED_WITH = code_stamp()
+
+
+def new_version(bar) -> bool:
+    """A newer version is on disk - and nothing is running that a restart would cut short."""
+    return code_stamp() != STARTED_WITH and not bar.busy and bar.status.get("state") not in ("checking", "running", "paused")
 
 
 def stopping(folder: Path) -> bool:
@@ -784,7 +806,7 @@ async def serve(pw, port: int, origin: str, bar: Bar, report: Report, folder: Pa
         attach(page)
     report.step("panel installed; redrawn on every page load and checked on every tab every 3 s", "ready")
     try:
-        while not stopping(folder) and browser.is_connected():
+        while not stopping(folder) and browser.is_connected() and not new_version(bar):
             report.tabs([await look(p, origin, report) for p in list(context.pages)])
             await asyncio.sleep(LOOK_SECONDS)
     finally:
@@ -792,6 +814,8 @@ async def serve(pw, port: int, origin: str, bar: Bar, report: Report, folder: Pa
             t.cancel()
     if not browser.is_connected():
         return False
+    if new_version(bar):                            # the new assistant replaces this panel on every tab by itself
+        return True
     for page in context.pages:                      # leave System 1 exactly as it was
         try:
             await asyncio.wait_for(page.evaluate("() => window.__cclaQcBarRemove && window.__cclaQcBarRemove()"), 5)
@@ -805,6 +829,9 @@ async def keep_joined(pw, port: int, origin: str, bar: Bar, report: Report, fold
     while not stopping(folder):
         try:
             if await serve(pw, port, origin, bar, report, folder):
+                if new_version(bar):
+                    report.step("a new version of the assistant is on disk - restarting with it", "stopped")
+                    return
                 break
             report.step("lost the systems Edge (closed or restarted) - joining it again as soon as it is open", "starting")
         except Exception as exc:

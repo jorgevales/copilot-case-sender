@@ -995,3 +995,15 @@ def test_the_inbox_search_opens_show_more_to_find_the_id(base):
             return first, second
     first, second = asyncio.run(go())
     assert second["hits"] == 1, (first, second)
+
+
+def test_a_new_version_on_disk_restarts_the_assistant_only_when_nothing_runs(base, monkeypatch):
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
+    bar = QB.Bar(cfg, None)
+    assert not QB.new_version(bar)
+    monkeypatch.setattr(QB, "STARTED_WITH", tuple(0 for _ in QB.CODE))       # as if the files changed since the start
+    assert QB.new_version(bar)
+    bar.busy = "prepare"                                                      # never in the middle of a job
+    assert not QB.new_version(bar)
+    bar.busy, bar.status = None, {"state": "running", "text": ""}           # nor during a System 2 run
+    assert not QB.new_version(bar)
