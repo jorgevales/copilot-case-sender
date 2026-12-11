@@ -120,14 +120,21 @@ async def open_case(context, page, iid: str, say, seconds: float = 20) -> tuple:
     raise TimeoutError("the instruction did not open within 30 s after View")
 
 
+# Overview in the sidebar, as Part 1 finds it (its own id first, else the label) - without waiting for Part 1's page
+# test (it looks for Customer Details / Client Name, which a dealing case's Overview may not show)
+CLICK_OVERVIEW_JS = ("async ()=>{" + _VISIBLE + "const c=[...document.querySelectorAll('#aua-hub-sidebar-sections span,#aua-hub-sidebar-sections a,"
+                     "#aua-hub-sidebar-sections button,#aua-hub-sidebar-sections [role=button]')].filter(visible);"
+                     "const e=document.getElementById('sectionTitle1')||c.find(x=>clean(x.innerText||x.textContent)==='overview');if(!e)return false;"
+                     "const t=e.closest('[onclick],a,button,[role=button]')||e;try{await window.__studio_visual_cursor_v1__?.previewElement(t)}catch{};t.click();return true}")
+
+
 async def verify(context, page, case: dict, opened: str, say, seconds: float = 20):
-    """Overview (moved to when it opened elsewhere): as soon as its instruction details can be read, the Instruction ID
-    must be the one asked for and the account the case's - decided at once, no waiting on a wrong case.  Only while the
-    fields cannot be read yet is there a wait (at most `seconds`).  -> (page, details)."""
+    """Overview: the Instruction ID it shows must be the one asked for - it is unique, nothing else is needed (user,
+    2026-12-11; a dealing case's Overview may not show the other details).  Read with Part 1's own reader; when it is
+    not on screen, Overview is clicked in the sidebar (again every 1.5 s) and read again.  Decided the moment the ID can
+    be read: a match goes on at once, another ID stops the case at once.  -> (page, details)."""
     say("checking Overview")
-    if opened != "Overview":
-        page = await S1.section(context, page, "Overview", [])
-    want, end = case["id"].casefold(), time.monotonic() + seconds
+    want, end, clicked = case["id"].casefold(), time.monotonic() + seconds, 0.0
     while time.monotonic() < end:
         page = await S1.live(context, page)
         try:
@@ -135,16 +142,18 @@ async def verify(context, page, case: dict, opened: str, say, seconds: float = 2
         except Exception:
             meta = {}
         shown = (meta.get("instructionId") or "").casefold()
-        if shown and shown != want:
-            raise WrongCase("the wrong instruction opened (Overview shows another Instruction ID) - nothing was done in it")
-        account = meta.get("accountNumber") or ""
-        if shown and account:
-            if case.get("account") and S1.P.norm_account(account) != S1.P.norm_account(case["account"]):
-                raise WrongCase("Overview shows another Client Account Number than this case - nothing was done in it")
+        if shown:
+            if shown != want:
+                raise WrongCase("the wrong instruction opened (Overview shows another Instruction ID) - nothing was done in it")
             return page, meta
+        if time.monotonic() - clicked >= 1.5:
+            try:
+                page, _ = await step(context, page, CLICK_OVERVIEW_JS, None, 5)
+            except Exception:
+                pass
+            clicked = time.monotonic()
         await asyncio.sleep(0.15)
-    raise TimeoutError(f"Overview's instruction details could not be read within {seconds:.0f} s")
-
+    raise TimeoutError(f"Overview's Instruction ID could not be read within {seconds:.0f} s")
 
 class Stopped(Exception):
     """You pressed Stop preparing: the case is left as it is (no retry)."""

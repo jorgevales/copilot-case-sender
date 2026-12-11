@@ -913,34 +913,33 @@ def test_the_panel_builds_in_a_real_browser_without_an_error(base):
     assert ok and not errors, errors
 
 
-def test_the_overview_check_stops_at_once_on_another_instruction_or_account(monkeypatch):
+def test_the_overview_check_needs_only_the_instruction_id_and_decides_at_once(monkeypatch):
     import asyncio
     import qc_prepare as QP
-    shown = {}
+    shown, clicks = {}, []
 
     async def identity(page):
-        return shown
+        return dict(shown)
 
     async def live(context, page=None):
         return page
 
-    async def section(context, page, name, events):
-        shown.setdefault("moved", name)
-        return page
+    class Page:
+        async def evaluate(self, js, arg=None):
+            assert js == QP.CLICK_OVERVIEW_JS
+            clicks.append("Overview")
+            shown.update(instructionId="q1")         # Overview is now on screen (no account shown on it)
+            return True
     monkeypatch.setattr(QP.S1, "identity", identity)
     monkeypatch.setattr(QP.S1, "live", live)
-    monkeypatch.setattr(QP.S1, "section", section)
-    shown.update(instructionId="other", accountNumber="PS7")
+    t0 = time.monotonic()
+    page, meta = asyncio.run(QP.verify(None, Page(), {"id": "Q1", "account": "PS7"}, "Documents", lambda t: None))
+    assert meta["instructionId"] == "q1" and clicks == ["Overview"] and time.monotonic() - t0 < 2
+    shown.clear(); shown.update(instructionId="other")
     t0 = time.monotonic()
     with pytest.raises(QP.WrongCase, match="wrong instruction"):
-        asyncio.run(QP.verify(None, None, {"id": "Q1", "account": "PS7"}, "Documents", lambda t: None))
-    assert time.monotonic() - t0 < 2 and shown["moved"] == "Overview"         # at once, after moving to Overview
-    shown.update(instructionId="q1", accountNumber="AC9")
-    with pytest.raises(QP.WrongCase, match="Account Number"):
-        asyncio.run(QP.verify(None, None, {"id": "Q1", "account": "PS7"}, "Overview", lambda t: None))
-    shown.update(accountNumber="ps7")
-    assert asyncio.run(QP.verify(None, None, {"id": "Q1", "account": "PS7"}, "Overview", lambda t: None))[1]["accountNumber"] == "ps7"
-
+        asyncio.run(QP.verify(None, Page(), {"id": "Q1"}, "Overview", lambda t: None))
+    assert time.monotonic() - t0 < 1                                             # at once
 
 def test_the_inbox_search_only_clicks_the_card_with_the_searched_id(base):
     """In a real browser: an older single result still on screen is never clicked."""
