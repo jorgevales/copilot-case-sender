@@ -451,7 +451,7 @@ class Bar:
             result, problem = "", ""
             for attempt in (1, 2):                  # Part 1's rule: one more try, then the next case
                 try:
-                    page, result = await QP.take_ownership(context, page, r["id"], say)
+                    page, result = await QP.take_ownership(context, page, r["id"], say, r.get("account", ""))
                     problem = ""
                     break
                 except Exception as exc:            # noqa: BLE001

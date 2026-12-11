@@ -674,6 +674,17 @@ def fake_system1(monkeypatch, has_capture=True, all_good=None, all_good_navigate
                      ("return_to_my_inbox", home), ("live", live)):
         monkeypatch.setattr(S1, name, fn)
 
+    async def open_case(context, page, iid, say, seconds=20):
+        await inbox(context, page)
+        log.append(f"search {iid}")
+        return page, "Overview"
+
+    async def verify(context, page, case, opened, say, seconds=20):
+        log.append("Overview checked")
+        return page, {"accountNumber": "PS7"}
+    monkeypatch.setattr(QP, "open_case", open_case)
+    monkeypatch.setattr(QP, "verify", verify)
+
     class Page:
         context = None
         opened = None
@@ -713,7 +724,7 @@ def test_prepare_goes_documents_capture_checklists_all_good_and_back_to_my_inbox
     QP, page, log = fake_system1(monkeypatch)
     case = {"id": "Q1", "type": "TRANSFER", "capture": {"customer": "CUST-1", "account": "PS7", "fund": "Fund A"}}
     _, note = asyncio.run(QP.prepare_case(None, page, case, base / "prepared", lambda t: None))
-    assert log == ["inbox", "search Q1", "Documents", "documents downloaded", "History", "audit downloaded", "sidebar Capture",
+    assert log == ["inbox", "search Q1", "Overview checked", "Documents", "documents downloaded", "History", "audit downloaded", "sidebar Capture",
                    "fill ['CUST-1', 'PS7', 'Fund A']", "sidebar Checklists", "Open All", "all good repo", "CCLA logo"], log
     assert note == "" and (base / "prepared" / "Q1 - PS7" / "doc.pdf").exists()      # a Transfer uses All good Repo
 
@@ -762,7 +773,7 @@ def test_assign_takes_ownership_never_steals_and_keeps_going(base, monkeypatch):
     answers = {"Q1": ["taken"], "Q2": ["steal"], "Q3": [TimeoutError("Overview did not open"), TimeoutError("Overview did not open")],
                "Q4": [RuntimeError("Execution context was destroyed"), "none"]}
 
-    async def take(context, page, iid, say):
+    async def take(context, page, iid, say, account=""):
         a = answers[iid].pop(0)
         if isinstance(a, Exception):
             raise a
@@ -841,7 +852,7 @@ def test_take_ownership_clicks_take_but_never_steal(monkeypatch):
     page, result = asyncio.run(QP.take_ownership(None, Page("steal"), "Q1", lambda t: None))
     assert result == "steal" and "clicked Take ownership" not in log and log[-1] == "CCLA logo"
     page, result = asyncio.run(QP.take_ownership(None, Page("take"), "Q2", lambda t: None))
-    assert result == "taken" and "clicked Take ownership" in log and "Overview" in log
+    assert result == "taken" and "clicked Take ownership" in log and "Overview checked" in log
 
 
 def test_the_panel_builds_in_a_real_browser_without_an_error(base):
@@ -900,3 +911,62 @@ def test_the_panel_builds_in_a_real_browser_without_an_error(base):
     ok, errors = asyncio.run(go())
     srv.shutdown()
     assert ok and not errors, errors
+
+
+def test_the_overview_check_stops_at_once_on_another_instruction_or_account(monkeypatch):
+    import asyncio
+    import qc_prepare as QP
+    shown = {}
+
+    async def identity(page):
+        return shown
+
+    async def live(context, page=None):
+        return page
+
+    async def section(context, page, name, events):
+        shown.setdefault("moved", name)
+        return page
+    monkeypatch.setattr(QP.S1, "identity", identity)
+    monkeypatch.setattr(QP.S1, "live", live)
+    monkeypatch.setattr(QP.S1, "section", section)
+    shown.update(instructionId="other", accountNumber="PS7")
+    t0 = time.monotonic()
+    with pytest.raises(QP.WrongCase, match="wrong instruction"):
+        asyncio.run(QP.verify(None, None, {"id": "Q1", "account": "PS7"}, "Documents", lambda t: None))
+    assert time.monotonic() - t0 < 2 and shown["moved"] == "Overview"         # at once, after moving to Overview
+    shown.update(instructionId="q1", accountNumber="AC9")
+    with pytest.raises(QP.WrongCase, match="Account Number"):
+        asyncio.run(QP.verify(None, None, {"id": "Q1", "account": "PS7"}, "Overview", lambda t: None))
+    shown.update(accountNumber="ps7")
+    assert asyncio.run(QP.verify(None, None, {"id": "Q1", "account": "PS7"}, "Overview", lambda t: None))[1]["accountNumber"] == "ps7"
+
+
+def test_the_inbox_search_only_clicks_the_card_with_the_searched_id(base):
+    """In a real browser: an older single result still on screen is never clicked."""
+    import asyncio
+    import qc_prepare as QP
+    edge = next((p for p in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                             r"C:\Program Files\Microsoft\Edge\Application\msedge.exe") if TP.Path(p).exists()), None)
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError:
+        pytest.skip("Playwright is not installed")
+    if not edge:
+        pytest.skip("no Edge here")
+    card = lambda iid: f"<div class='card'><div>CCLA</div><div>QC</div><div>Instruction ID: {iid}</div><button>View</button></div>"
+
+    async def go():
+        async with async_playwright() as pw:
+            b = await pw.chromium.launch(executable_path=edge, headless=True)
+            p = await b.new_page()
+            await p.set_content("<html><body><div id='list'>" + card("OLD-SECOND-CASE") + "</div></body></html>")
+            stale = await p.evaluate(QP.MATCH_VIEW_JS, "WANTED-FIRST-CASE")
+            await p.evaluate("(h) => { document.getElementById('list').innerHTML = h }", card("other-1") + card("WANTED-FIRST-CASE"))
+            fresh = await p.evaluate(QP.MATCH_VIEW_JS, "wanted-first-case")
+            marked = await p.evaluate("() => document.querySelector('[data-s4view=\"1\"]').parentElement.innerText")
+            await b.close()
+            return stale, fresh, marked
+    stale, fresh, marked = asyncio.run(go())
+    assert stale["hits"] == 0 and stale["views"] == 1                            # the old single View is not this case
+    assert fresh["hits"] == 1 and "WANTED-FIRST-CASE" in marked

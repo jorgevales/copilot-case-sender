@@ -60,6 +60,86 @@ CLICK_TAKE_JS = ("async ()=>{" + _VISIBLE + "const e=[...document.querySelectorA
 POINTER_JS = "(hide)=>{document.querySelectorAll('[data-studio-visual-cursor]').forEach(e=>e.style.visibility=hide?'hidden':'');return true}"
 
 
+# My Inbox after a search: the visible View whose result card shows THIS instruction ID (Part 1 clicks the only View
+# after a fixed 1.5 s - fine for the AI review, but here My Inbox can still show the previous search's single result,
+# e.g. right after Assign to me, and that View would open the wrong instruction).  A card = the nearest block around a
+# View holding exactly one "Instruction ID:".
+MATCH_VIEW_JS = ("(iid)=>{" + _VISIBLE + "const want=clean(iid);"
+                 "const views=[...document.querySelectorAll('button,a,[role=button]')].filter(e=>visible(e)&&clean(e.innerText||e.value||e.textContent)==='view');"
+                 "document.querySelectorAll('[data-s4view]').forEach(e=>e.removeAttribute('data-s4view'));const hits=[];"
+                 "for(const v of views){let n=v,card='';for(let i=0;i<14&&n&&n!==document.body;i++,n=n.parentElement){const t=clean(n.innerText||'');"
+                 "const k=(t.match(/instruction id:/g)||[]).length;if(k>1)break;if(k===1){card=t;break}}if(card&&card.includes(want))hits.push(v)}"
+                 "if(hits.length===1)hits[0].setAttribute('data-s4view','1');"
+                 "return {hits:hits.length,views:views.length,empty:/your inbox is empty|there are no tasks available/.test(clean(document.body.innerText))}}")
+CLICK_VIEW_JS = "async ()=>{const e=document.querySelector('[data-s4view=\"1\"]');if(!e)return false;" + PREVIEW + "e.click();return true}"
+
+
+class WrongCase(Exception):
+    """System 1 shows another instruction / account than the one asked for: nothing is done inside it."""
+
+
+async def open_case(context, page, iid: str, say, seconds: float = 20) -> tuple:
+    """My Inbox: search the instruction ID (Part 1's search field) and click the View of the card that shows that ID -
+    never an older result still on screen.  -> (page, the section it opened on)."""
+    say("finding it in My Inbox")
+    page = await S1.open_or_recover_inbox(context, page)
+    page = await S1.ensure_clean_inbox_search(page, timeout=30)
+    field = page.locator('[data-bulk-search="1"]')
+    await field.fill(iid)
+    if await field.input_value() != iid:
+        raise RuntimeError("the instruction ID was not written into the My Inbox search")
+    await field.press("Enter")
+    start, state = time.monotonic(), {}
+    while True:
+        page, state = await step(context, page, MATCH_VIEW_JS, iid, 5)
+        if (state or {}).get("hits") == 1:
+            break
+        waited = time.monotonic() - start
+        if (state or {}).get("empty") and waited > 3:        # the label must last a moment (it flickers while loading)
+            raise WrongCase("not in My Inbox with the filters on now (My Inbox said it is empty for this ID)")
+        if waited > seconds:
+            raise WrongCase(f"My Inbox did not show this instruction ({(state or {}).get('views', 0)} other result(s) on screen)")
+        await asyncio.sleep(0.25)
+    page, _ = await step(context, page, CLICK_VIEW_JS)
+    end = time.monotonic() + 30
+    while time.monotonic() < end:                # the instruction's page (Part 1's own section detection)
+        page = await S1.live(context, page)
+        try:
+            opened = await S1.detect_open_section(page)
+        except Exception:
+            opened = ""
+        if opened:
+            return page, opened
+        await asyncio.sleep(0.15)
+    raise TimeoutError("the instruction did not open within 30 s after View")
+
+
+async def verify(context, page, case: dict, opened: str, say, seconds: float = 20):
+    """Overview (moved to when it opened elsewhere): as soon as its instruction details can be read, the Instruction ID
+    must be the one asked for and the account the case's - decided at once, no waiting on a wrong case.  Only while the
+    fields cannot be read yet is there a wait (at most `seconds`).  -> (page, details)."""
+    say("checking Overview")
+    if opened != "Overview":
+        page = await S1.section(context, page, "Overview", [])
+    want, end = case["id"].casefold(), time.monotonic() + seconds
+    while time.monotonic() < end:
+        page = await S1.live(context, page)
+        try:
+            meta = await S1.identity(page)
+        except Exception:
+            meta = {}
+        shown = (meta.get("instructionId") or "").casefold()
+        if shown and shown != want:
+            raise WrongCase("the wrong instruction opened (Overview shows another Instruction ID) - nothing was done in it")
+        account = meta.get("accountNumber") or ""
+        if shown and account:
+            if case.get("account") and S1.P.norm_account(account) != S1.P.norm_account(case["account"]):
+                raise WrongCase("Overview shows another Client Account Number than this case - nothing was done in it")
+            return page, meta
+        await asyncio.sleep(0.15)
+    raise TimeoutError(f"Overview's instruction details could not be read within {seconds:.0f} s")
+
+
 class Stopped(Exception):
     """You pressed Stop preparing: the case is left as it is (no retry)."""
 
@@ -135,10 +215,8 @@ async def fill(context, page, capture: dict):
 async def prepare_case(context, page, case: dict, folder_root: Path, say) -> tuple:
     """One instruction from My Inbox to prepared and back to My Inbox -> (page, notes for you)."""
     events, iid, notes = [], case["id"], []
-    say("finding it in My Inbox")
-    page = await S1.open_or_recover_inbox(context, page)
-    page, _sub, _first = await S1.search_open(context, page, iid, events)
-    page, meta = await S1.verified_overview_identity(context, page, iid, events)
+    page, opened = await open_case(context, page, iid, say)
+    page, meta = await verify(context, page, case, opened, say)
     folder = folder_root / S1.safe(f"{iid} - {meta['accountNumber']}", max_length=140)
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True, exist_ok=True)
@@ -192,15 +270,12 @@ async def prepare_case(context, page, case: dict, folder_root: Path, say) -> tup
     return page, "; ".join(notes)
 
 
-async def take_ownership(context, page, iid: str, say) -> tuple:
+async def take_ownership(context, page, iid: str, say, account: str = "") -> tuple:
     """Assign to me in System 1: open the instruction, Overview, click "Take ownership".  "Steal" on the page = another
     processor owns it: never clicked.  -> (page, "taken" | "steal" | "none" (no button: it is yours already))."""
     events = []
-    say("finding it in My Inbox")
-    page = await S1.open_or_recover_inbox(context, page)
-    page, _sub, _first = await S1.search_open(context, page, iid, events)
-    say("Overview")
-    page = await S1.section(context, page, "Overview", events)
+    page, opened = await open_case(context, page, iid, say)
+    page, _meta = await verify(context, page, {"id": iid, "account": account}, opened, say)   # never another case
     end, seen = time.monotonic() + 10, ""
     while time.monotonic() < end and not seen:      # the button comes a moment after Overview
         page, seen = await step(context, page, OWNER_JS, None, 5)
