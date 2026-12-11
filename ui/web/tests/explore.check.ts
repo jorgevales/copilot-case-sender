@@ -1,6 +1,6 @@
 // Self-check for lib/explore.ts (run: node ui/web/tests/explore.check.ts - Node 22.18+ reads TypeScript; run by tests/test_ui.py)
 import assert from "node:assert/strict"
-import { exportRows, fromBam, fromFrontEnd, linked, parseCsv, toHtml } from "../lib/explore.ts"
+import { allCases, caseTable, exportRows, filterRows, fromBam, fromFrontEnd, linked, NO_FILTERS, parseCsv, toHtml } from "../lib/explore.ts"
 
 const head = "Stage,Assigned_to,Type,Account Number,Client Number,Received Date,Due Date,Pended Until,Creation Date,Amount,Instruction ID,Fund Name,Client Name,Sub WorkType"
 const statics = [head,
@@ -31,4 +31,20 @@ assert.equal(out.rows[0].at(-1), "Change of Address (1)")
 const bam = fromBam({ headers: ["RequestId", "Worktype", "Sub Worktype", "Client Number"],
   rows: [["r1", "Statics", "Change of Address", "C1"], ["r2", "purchase", "", "C1"], ["r3", "TRANSFER", "", "C3"]] })
 assert.deepEqual(linked(bam).map((x) => x.dealing.map((d) => d.id)), [["r2"]])
+
+// All cases: linked / same client / PSDF / QC Officer, and filters that combine
+const mix = fromFrontEnd([head, "Review,ROLE:QCOfficer,CHANGE OF ADDRESS,PS123,C1,,,,,,S1,F,x,Change of Address",
+  "Review,bob,SIGNATORY,A9,C9,,,,,,S4,F,y,Signatory", "Review,bob,SIGNATORY,PS9,C7,,,,,,S5,F,z,Signatory",
+  "Review,bob,BANK DETAILS,PS8,C7,,,,,,S6,F,z,Bank Details"].join("\n"), ["", dealing, ""])
+const rows = allCases(mix)
+const by = (id: string) => rows.find((r) => r.id === id)!
+assert.deepEqual([by("S1").linked, by("D1").linked, by("D2").linked, by("S4").linked], [true, true, false, false])
+assert.deepEqual([by("S1").psdf, by("S1").qc, by("S4").qc, by("S1").f.assigned, by("D1").f.type], [true, true, false, "ROLE:QCOfficer", "PURCHASE"])
+assert.deepEqual([by("S5").shared, by("S4").shared, by("D2").shared], [true, false, false])
+const ids = (f: Partial<typeof NO_FILTERS>) => filterRows(rows, { ...NO_FILTERS, ...f }).map((r) => r.id).sort()
+assert.deepEqual(ids({ psdf: "yes", linked: "no", shared: "yes" }), ["S5", "S6"])
+assert.deepEqual(ids({ kind: "dealing", linked: "no" }), ["D2"])
+assert.deepEqual(ids({ qc: "yes" }), ["S1"])
+assert.deepEqual(ids({ sub: "Signatory", text: "c7" }), ["S5"])
+assert.equal(caseTable([by("S1")]).rows[0].join("|"), "ROLE:QCOfficer|Review|CHANGE OF ADDRESS|PS123|PSDF|C1|Change of Address|S1|Yes")
 console.log("explore checks passed")

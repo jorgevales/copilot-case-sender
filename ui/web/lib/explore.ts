@@ -4,8 +4,10 @@
 export const DEALING = ["REPURCHASE", "PURCHASE", "TRANSFER"]
 
 export type Table = { headers: string[]; rows: string[][] }
-/** kind = the static's Sub WorkType, or the dealing's Type (BAM: Worktype) */
-export type Case = { id: string; client: string; name: string; dealing: boolean; kind: string; values: string[] }
+/** kind = the static's Sub WorkType, or the dealing's Type (BAM: Worktype); f = the All cases table's own columns,
+ *  read from each case's own report (All Statics and QC Dealing have different columns) */
+export type Fields = { assigned: string; stage: string; type: string; account: string; sub: string }
+export type Case = { id: string; client: string; name: string; dealing: boolean; kind: string; values: string[]; f: Fields }
 export type Population = { headers: string[]; statics: Case[]; dealing: Case[] }
 export type Group = { client: string; name: string; statics: Case[]; dealing: Case[] }
 
@@ -37,9 +39,13 @@ function read(t: Table, id: string, type: string, sub: string): Case[] {
   const missing = ["Client Number", type, sub].filter((n) => col(t.headers, n) < 0)
   if (missing.length) throw new Error(`No ${missing.join(", ")} column - check the report's first line`)
   const [c, n, ty, s, i] = ["Client Number", "Client Name", type, sub, id].map((h) => col(t.headers, h))
+  const first = (...names: string[]) => names.map((h) => col(t.headers, h)).find((k) => k >= 0) ?? -1
+  const [as, st, ac] = [first("Assigned_to"), first("Stage", "Process Status"), first("Account Number", "Client Account Number")]
+  const at = (r: string[], k: number) => (k >= 0 && r[k]) || ""
   return t.rows.filter((r) => r[c]).map((r) => {
     const dealing = DEALING.includes((r[ty] || "").trim().toUpperCase())
-    return { id: r[i] || "", client: r[c], name: r[n] || "", dealing, kind: (dealing ? r[ty] : r[s]) || "(blank)", values: r }
+    return { id: r[i] || "", client: r[c], name: r[n] || "", dealing, kind: (dealing ? r[ty] : r[s]) || "(blank)", values: r,
+      f: { assigned: at(r, as), stage: at(r, st), type: at(r, ty), account: at(r, ac), sub: at(r, s) } }
   })
 }
 
@@ -82,6 +88,45 @@ export function linked(p: Population): Group[] {
   p.dealing.forEach((x) => of(x).dealing.push(x))
   return [...by.values()].filter((g) => g.statics.length && g.dealing.length)
     .sort((a, b) => b.dealing.length - a.dealing.length || a.client.localeCompare(b.client))
+}
+
+// ---- All cases: every static and dealing case in one table, with filters that combine (AND) ----
+
+/** linked = its Client Number has both a static and a dealing case; shared = its Client Number has 2+ cases;
+ *  psdf = Account Number starts with "PS"; qc = Assigned_to is ROLE:QCOfficer. */
+export type Row = Case & { linked: boolean; shared: boolean; psdf: boolean; qc: boolean }
+
+export function allCases(p: Population): Row[] {
+  const all = [...p.statics, ...p.dealing]
+  const n = new Map<string, { s: number; d: number }>()
+  all.forEach((x) => { const c = n.get(x.client) ?? { s: 0, d: 0 }; x.dealing ? c.d++ : c.s++; n.set(x.client, c) })
+  return all.map((x) => {
+    const c = n.get(x.client)!
+    return { ...x, linked: c.s > 0 && c.d > 0, shared: c.s + c.d > 1,
+      psdf: x.f.account.trim().toUpperCase().startsWith("PS"), qc: norm(x.f.assigned) === "roleqcofficer" }
+  })
+}
+
+/** Yes / no switches ("" = either) and one value per list column ("" = any). */
+export type Filters = { psdf: string; linked: string; shared: string; qc: string; kind: string
+  stage: string; type: string; sub: string; text: string }
+export const NO_FILTERS: Filters = { psdf: "", linked: "", shared: "", qc: "", kind: "", stage: "", type: "", sub: "", text: "" }
+
+export function filterRows(rows: Row[], f: Filters): Row[] {
+  const yes = (want: string, v: boolean) => !want || (want === "yes") === v
+  const words = f.text.toLowerCase().split(/\s+/).filter(Boolean)
+  return rows.filter((r) => yes(f.psdf, r.psdf) && yes(f.linked, r.linked) && yes(f.shared, r.shared) && yes(f.qc, r.qc)
+    && (!f.kind || (f.kind === "dealing") === r.dealing)
+    && (!f.stage || r.f.stage === f.stage) && (!f.type || r.f.type === f.type) && (!f.sub || r.f.sub === f.sub)
+    && words.every((w) => [r.id, r.client, r.name, r.f.account, r.f.assigned].some((v) => v.toLowerCase().includes(w))))
+}
+
+/** The All cases table as plain rows, for Copy / Download Excel. */
+export function caseTable(rows: Row[]) {
+  return {
+    headers: ["Assigned to", "Stage", "Type", "Account Number", "PSDF", "Client Number", "Sub WorkType", "Instruction ID", "Linked static + dealing"],
+    rows: rows.map((r) => [r.f.assigned, r.f.stage, r.f.type, r.f.account, r.psdf ? "PSDF" : "", r.client, r.f.sub, r.id, r.linked ? "Yes" : "No"]),
+  }
 }
 
 /** [label, count] by kind, biggest first. */

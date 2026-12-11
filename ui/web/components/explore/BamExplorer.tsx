@@ -5,6 +5,7 @@ import { useMemo, useRef, useState } from "react"
 import { post, spring } from "@/lib/api"
 import { col, countBy, exportRows, fromBam, fromFrontEnd, Group, linked, Population, Table, toHtml, toTsv } from "@/lib/explore"
 import { Button, Chip, cx, Empty, PageHead, Spinner } from "../ui"
+import { CasesTable } from "./CasesTable"
 
 type Source = { bam?: { name: string; table: Table }; statics: string; dealing: string[] }
 const NONE = ["", "", ""]                                // the QC Dealing pastes: Repurchases, Purchases, Transfers
@@ -18,7 +19,7 @@ const SHOWN = ["Instruction ID", "RequestId", "Type", "Worktype", "Sub WorkType"
 export function BamExplorer({ system1 }: { system1: string }) {
   const [src, setSrc] = useState<Source>(kept)
   const set = (s: Source) => { kept = s; setSrc(s) }
-  const [tab, setTab] = useState<"list" | "map">("list")
+  const [tab, setTab] = useState<"cases" | "list" | "map">("cases")
   const result = useMemo(() => {
     try {
       const p = src.bam ? fromBam(src.bam.table) : [src.statics, ...src.dealing].some((t) => t.trim()) ? fromFrontEnd(src.statics, src.dealing) : null
@@ -32,27 +33,28 @@ export function BamExplorer({ system1 }: { system1: string }) {
   return (
     <div>
       <PageHead eyebrow="Population" title={`Explore ${system1} queues`}
-        sub={`Drop the BAM report, or paste the ${system1} reports, to see every dealing case whose client also has a static case.`} />
+        sub={`Drop the BAM report, or paste the ${system1} reports, to see every case with filters, and every dealing case whose client also has a static case.`} />
       <Sources src={src} set={set} system1={system1} />
       {error && <p role="alert" className="mt-4 text-[14px] text-fail">{error}</p>}
       {p && <>
         <div className="mt-8 flex flex-wrap items-end justify-between gap-4">
           <Totals p={p} groups={groups} />
-          <Actions p={p} groups={groups} />
         </div>
         <div className="mt-6 mb-5 flex gap-1">
-          {([["list", "Dealing related to statics"], ["map", "Link map"]] as const).map(([k, label]) => (
+          {([["cases", "All cases"], ["list", "Dealing related to statics"], ["map", "Link map"]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setTab(k)} className={cx("relative h-9 rounded-xl px-4 text-[13.5px] font-medium transition-colors", tab === k ? "text-ink" : "text-ink-3 hover:text-ink-2")}>
               {tab === k && <motion.span layoutId="explore-tab" transition={spring} className="absolute inset-0 rounded-xl bg-surface shadow-[var(--lift)]" />}
               <span className="relative">{label}</span>
             </button>
           ))}
         </div>
-        {!groups.length ? <Empty icon={<FileSpreadsheet className="h-6 w-6" />} title="No dealing linked to a static"
+        {tab !== "cases" && groups.length > 0 && <div className="mb-5 flex justify-end"><Actions table={() => exportRows(p, groups)} count={groups.length} /></div>}
+        {tab !== "cases" && !groups.length ? <Empty icon={<FileSpreadsheet className="h-6 w-6" />} title="No dealing linked to a static"
           text="No Client Number has both a static case and a dealing case in this population." /> :
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={tab} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4, transition: { duration: 0.12 } }} transition={spring}>
-              {tab === "list" ? <Clients p={p} groups={groups} /> : <LinkMap p={p} groups={groups} />}
+              {tab === "cases" ? <CasesTable p={p} actions={(t, n) => <Actions table={() => t} count={n} file="Cases" />} />
+                : tab === "list" ? <Clients p={p} groups={groups} /> : <LinkMap p={p} groups={groups} />}
             </motion.div>
           </AnimatePresence>}
       </>}
@@ -133,11 +135,11 @@ function Totals({ p, groups }: { p: Population; groups: Group[] }) {
 }
 
 /** Copies the given dealing cases as a table with grid lines (Teams, Outlook) and as columns (Excel, plain text). */
-function CopyButton({ p, groups, size = "md", label = "Copy" }: { p: Population; groups: Group[]; size?: "sm" | "md"; label?: string }) {
+function CopyButton({ table, count, size = "md", label = "Copy" }: { table: () => Table; count: number; size?: "sm" | "md"; label?: string }) {
   const [copied, setCopied] = useState(false)
   const [err, setErr] = useState("")
   const copy = async () => {
-    const { headers, rows } = exportRows(p, groups)
+    const { headers, rows } = table()
     setErr("")
     try {
       await navigator.clipboard.write([new ClipboardItem({
@@ -152,29 +154,29 @@ function CopyButton({ p, groups, size = "md", label = "Copy" }: { p: Population;
   }
   return <>
     {err && <span className="text-[13px] text-fail">{err}</span>}
-    <Button kind="ghost" size={size} onClick={copy} disabled={!groups.length}>
+    <Button kind="ghost" size={size} onClick={copy} disabled={!count}>
       {copied ? <Check className="h-4 w-4 text-pass" /> : <ClipboardCopy className="h-4 w-4" />} {copied ? "Copied" : label}</Button>
   </>
 }
 
-/** Copy or download a small .xlsx of the given dealing cases (`name` = the link-map choice, in the file name). */
-function Actions({ p, groups, name }: { p: Population; groups: Group[]; name?: string }) {
+/** Copy or download a small .xlsx of the given table (`name` = the link-map choice, in the file name). */
+function Actions({ table, count, name, file = "Dealing related to statics" }: { table: () => Table; count: number; name?: string; file?: string }) {
   const [err, setErr] = useState("")
   const download = async () => {
     setErr("")
-    const r = await fetch("/api/explore/xlsx", { method: "POST", headers: { "X-CCLA": "1", "Content-Type": "application/json" }, body: JSON.stringify(exportRows(p, groups)) })
+    const r = await fetch("/api/explore/xlsx", { method: "POST", headers: { "X-CCLA": "1", "Content-Type": "application/json" }, body: JSON.stringify(table()) })
     if (!r.ok) return setErr("The Excel file could not be made.")
     const a = document.createElement("a")
     a.href = URL.createObjectURL(await r.blob())
-    a.download = `Dealing related to statics${name ? " - " + name.replace(/[\\/:*?"<>|]/g, "") : ""}.xlsx`
+    a.download = `${file}${name ? " - " + name.replace(/[\\/:*?"<>|]/g, "") : ""}.xlsx`
     a.click()
     URL.revokeObjectURL(a.href)
   }
   return (
     <div className="flex items-center gap-2">
       {err && <span className="text-[13px] text-fail">{err}</span>}
-      <CopyButton p={p} groups={groups} label="Copy all" />
-      <Button onClick={download} disabled={!groups.length}><Download className="h-4 w-4" /> Download Excel</Button>
+      <CopyButton table={table} count={count} label="Copy all" />
+      <Button onClick={download} disabled={!count}><Download className="h-4 w-4" /> Download Excel</Button>
     </div>
   )
 }
@@ -196,7 +198,7 @@ function Clients({ p, groups }: { p: Population; groups: Group[] }) {
             <div className="flex flex-wrap gap-1.5">
               {countBy(g.statics).map(([k, n]) => <Chip key={k} tone="blue">{k} · {n}</Chip>)}
             </div>
-            <CopyButton p={p} groups={[g]} size="sm" />
+            <CopyButton table={() => exportRows(p, [g])} count={g.dealing.length} size="sm" />
           </div>
           <div className="scroll-thin overflow-x-auto border-t border-line">
             <table className="w-full text-left text-[12.5px]">
@@ -287,7 +289,7 @@ function LinkMap({ p, groups }: { p: Population; groups: Group[] }) {
       {pick && <div className="mt-6">
         <div className="mb-4 flex items-center justify-between gap-4">
           <div className="title text-[20px] font-medium">{pick.key} <span className="text-ink-3">· {picked.reduce((n, g) => n + g.dealing.length, 0)} dealing</span></div>
-          <Actions p={p} groups={picked} name={pick.key} />
+          <Actions table={() => exportRows(p, picked)} count={picked.length} name={pick.key} />
         </div>
         <Clients p={p} groups={picked} />
       </div>}

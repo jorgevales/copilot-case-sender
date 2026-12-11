@@ -65,7 +65,12 @@ published from inside the VDI; changes are made outside and pushed):
 row, any Process Status; dealing = Worktype REPURCHASE / PURCHASE / TRANSFER, the rest static), or paste the two
 FrontEnd reports as comma-separated text: **All Statics** (gives the statics) and the QC Dealing report pasted once
 per type into **Repurchases**, **Purchases**, **Transfers** (any of them may be left empty; together they give the
-dealing, Type REPURCHASE / PURCHASE / TRANSFER); rows with a blank Stage or Stage "Static" are dropped. **Dealing related to
+dealing, Type REPURCHASE / PURCHASE / TRANSFER); rows with a blank Stage or Stage "Static" are dropped. **All cases** (the first view, 2026-12-11): every static and
+dealing case in one table - Assigned to, Stage, Type, Account number, Client number, Sub WorkType,
+Instruction ID - sortable by any column. Colours: a case whose Client Number has both a static and a dealing case =
+soft red row; `ROLE:QCOfficer` = violet "QC Officer"; an Account Number starting with "PS" = navy "PSDF"; a Client
+Number with 2+ cases = its own soft colour. Filters combine (PSDF / linked / same client / static or dealing / QC
+Officer, plus Stage, Type, Sub WorkType and a search); Copy all / Download Excel take the filtered rows. **Dealing related to
 statics** = every dealing case whose Client Number also has a static case (any Sub WorkType), one block per client.
 **Link map** = static Sub WorkTypes -> clients -> dealing Types; click a box to follow it and get that selection's own
 list. **Copy all** (a table with grid lines for Teams / Outlook, columns for Excel) / **Download Excel** export the list shown (a selection
