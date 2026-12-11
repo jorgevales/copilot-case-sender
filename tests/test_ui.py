@@ -422,3 +422,83 @@ def test_a_second_window_never_shares_the_port_of_the_first():
             UI.Server(("127.0.0.1", first.server_address[1]), UI.Handler)
     finally:
         first.server_close()
+
+
+# ---- the System 1 side bar (orchestrator/qc_bar.py + qc_bar.js)
+
+sys.path.insert(0, str(TP.PROJECT / "orchestrator"))
+import qc_bar as QB                                  # noqa: E402
+
+
+def test_the_side_bar_plans_one_system2_case_per_account_with_its_client_number():
+    plan = QB.plan_for([{"id": "Q1", "account": " ps7 ", "client": "C2", "name": "x", "type": "PURCHASE", "fund": "F"},
+                        {"id": "Q2", "account": "PS7", "client": "C2"}, {"id": "Q3", "account": "", "client": "C9"}])
+    assert [c["account"] for c in plan["cases"]] == ["PS7"]
+    c = plan["cases"][0]
+    assert c["needs"] == "download" and c["row"]["Client Number"] == "C2" and c["row"]["Client Account Number"] == "PS7"
+    assert plan["mode"] == "s2" and plan["day"]
+
+
+def test_the_side_bar_runs_part2_and_reports_completed(base, monkeypatch):
+    """Sign-in check answered -> go -> Part 2 finishes -> the panel's status says Completed."""
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"))
+
+    class Proc:
+        def poll(self):
+            return None
+
+    def fake_part(part, paths, rt):
+        def work():
+            c = TP.P.Control(paths)
+            seq = wait_for(c.check_seq)
+            c.answer_check("part2", seq, True)
+            wait_for(c.is_go)
+            c.finished("part2", saved=1, failed=0)
+        threading.Thread(target=work, daemon=True).start()
+        return Proc()
+
+    monkeypatch.setattr(QB.RP, "start_part", fake_part)
+    bar = QB.Bar(cfg, None)
+
+    async def go():
+        import asyncio
+        status = await bar.handle(None, "run", {"rows": [{"id": "Q1", "account": "PS7", "client": "C2"}]})
+        assert status["state"] == "checking"
+        for _ in range(200):
+            if bar.status["state"] in ("done", "failed"):
+                break
+            await asyncio.sleep(0.05)
+    import asyncio
+    asyncio.run(go())
+    assert bar.status["state"] == "done" and "1 of 1 account snapshot ready" in bar.status["text"], bar.status
+
+
+def test_the_side_bar_refuses_a_second_run_while_one_is_going(base):
+    bar = QB.Bar(types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases")), None)
+    bar.status = {"state": "running", "text": "x"}
+    import asyncio
+    assert asyncio.run(bar.handle(None, "run", {"rows": [{"id": "Q", "account": "A"}]}))["state"] == "running"
+
+
+def test_the_app_saves_only_the_side_bar_fields_and_reuses_a_running_bar(base, monkeypatch):
+    c = types.SimpleNamespace(runtime_root=str(base / "rt"))
+    monkeypatch.setattr(UI, "QC_BAR", types.SimpleNamespace(poll=lambda: None))
+    assert UI.start_qc_bar(c, [{"id": "Q1", "account": "PS7", "psdf": True, "secret": "never kept"}]) == {"ok": True, "started": False}
+    saved = TP.P.read_json(base / "rt" / "qc-bar" / "queue.json")
+    assert saved["rows"][0]["account"] == "PS7" and saved["rows"][0]["psdf"] is True and "secret" not in saved["rows"][0]
+    with pytest.raises(ValueError):
+        UI.start_qc_bar(c, "not a list")
+    UI.stop_qc_bar(c)
+    assert (base / "rt" / "qc-bar" / "stop").exists()
+
+
+def test_the_side_bar_script_parses(base):
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is not installed")
+    f = base / "bar.js"
+    f.write_text(QB.BAR_JS.replace("__ORIGIN__", '"https://example.invalid"'), "utf-8")
+    out = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr

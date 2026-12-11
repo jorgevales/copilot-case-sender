@@ -1,0 +1,149 @@
+// The System 1 side bar (QC Dealing), drawn by orchestrator/qc_bar.py on every System 1 tab of the systems Edge.
+// Its own closed shadow root: System 1's styles never reach it and it never reads or changes System 1's page.
+// Every value from the reports is set as text (never as HTML).  The ORIGIN placeholder is filled in by qc_bar.py.
+(() => {
+  const ORIGIN = __ORIGIN__
+  if (window.top !== window || !location.href.startsWith(ORIGIN) || window.__cclaQcBar) return
+  window.__cclaQcBar = true
+  const KEY = "ccla-qc-bar", W = 392
+  const CSS = `
+    :host { all: initial }
+    * { box-sizing: border-box; margin: 0; font-family: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif }
+    .bar { position: fixed; z-index: 2147483646; top: 0; right: 0; height: 100vh; width: ${W}px; display: flex; flex-direction: column;
+      background: rgb(16 16 16 / .94); backdrop-filter: blur(24px) saturate(160%); color: #f5f4f0;
+      box-shadow: -1px 0 0 rgb(255 255 255 / .08), -24px 0 60px -30px rgb(0 0 0 / .8);
+      transform: translateX(0); transition: transform .42s cubic-bezier(.22,1,.36,1); font-size: 13px }
+    .bar.shut { transform: translateX(${W}px) }
+    .tab { position: fixed; z-index: 2147483646; top: 50%; right: 0; transform: translateY(-50%); width: 30px; padding: 14px 0; border: 0;
+      cursor: pointer; background: #f3efe6; color: #1c1b18; border-radius: 8px 0 0 8px; writing-mode: vertical-rl;
+      font: 600 12px/1 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; letter-spacing: .04em;
+      box-shadow: -8px 0 24px -12px rgb(0 0 0 / .6); transition: transform .42s cubic-bezier(.22,1,.36,1), opacity .2s }
+    .tab:active { transform: translateY(-50%) scale(.96) }
+    .tab.hide { opacity: 0; pointer-events: none; transform: translateY(-50%) translateX(30px) }
+    header { padding: 18px 18px 14px; display: flex; align-items: flex-start; gap: 10px }
+    .eyebrow { font: 500 10.5px/1 "IBM Plex Mono", Consolas, monospace; letter-spacing: .08em; text-transform: uppercase; color: rgb(245 244 240 / .46) }
+    h1 { font-size: 21px; font-weight: 400; letter-spacing: -.02em; margin-top: 7px }
+    h1 b { font-weight: 600 }
+    .icon { margin-left: auto; width: 30px; height: 30px; border: 0; border-radius: 6px; cursor: pointer; background: rgb(255 255 255 / .06);
+      color: #f5f4f0; font-size: 16px; transition: background .15s }
+    .icon:hover { background: rgb(255 255 255 / .12) }
+    .tools { display: flex; align-items: center; gap: 10px; padding: 9px 18px; border-block: 1px solid rgb(255 255 255 / .08);
+      color: rgb(245 244 240 / .68); font-size: 12.5px }
+    .tools label { display: flex; align-items: center; gap: 9px; cursor: pointer }
+    .tools span:last-child { margin-left: auto }
+    input[type=checkbox] { appearance: none; width: 16px; height: 16px; border-radius: 4px; flex: none; cursor: pointer; margin: 0;
+      box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .3); display: grid; place-content: center; transition: background .12s, box-shadow .12s }
+    input[type=checkbox]:checked, input[type=checkbox]:indeterminate { background: #f3efe6; box-shadow: none }
+    input[type=checkbox]:checked::after { content: ""; width: 8px; height: 4px; border: solid #1c1b18; border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg) }
+    input[type=checkbox]:indeterminate::after { content: ""; width: 8px; height: 2px; background: #1c1b18 }
+    ul { list-style: none; padding: 6px 8px; overflow-y: auto; flex: 1; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .15) transparent }
+    li { display: grid; grid-template-columns: 16px 1fr auto; gap: 4px 11px; align-items: center; padding: 10px; border-radius: 6px; cursor: pointer;
+      transition: background .12s }
+    li:hover { background: rgb(255 255 255 / .04) }
+    li.on { background: rgb(243 239 230 / .07) }
+    li > input { grid-row: span 2 }
+    .id { font: 500 12.5px "IBM Plex Mono", Consolas, monospace }
+    .type { font-size: 11.5px; font-weight: 600; letter-spacing: .02em; color: rgb(245 244 240 / .68); text-align: right }
+    .meta { grid-column: 2 / 4; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: rgb(245 244 240 / .46); font-size: 11.5px }
+    .chip { font: 500 11px "IBM Plex Mono", Consolas, monospace; padding: 2px 6px; border-radius: 4px; background: rgb(255 255 255 / .06); color: rgb(245 244 240 / .8) }
+    .psdf { background: #15234a; color: #bccbff }
+    .inv { background: rgb(240 200 80 / .14); color: #f3dc8a; font-family: inherit }
+    .empty { padding: 40px 24px; text-align: center; color: rgb(245 244 240 / .46); line-height: 1.5 }
+    footer { padding: 14px 18px 18px; border-top: 1px solid rgb(255 255 255 / .08); display: grid; gap: 10px }
+    .run { height: 42px; border: 0; border-radius: 8px; cursor: pointer; background: #f3efe6; color: #1c1b18; font-size: 14px; font-weight: 600;
+      transition: transform .1s ease-out, opacity .15s, background .15s }
+    .run:hover { background: #fbfaf7 }
+    .run:active { transform: scale(.98) }
+    .run:disabled { opacity: .35; pointer-events: none }
+    .status { display: none; gap: 9px; align-items: flex-start; padding: 10px 12px; border-radius: 6px; line-height: 1.45; font-size: 12.5px;
+      background: rgb(255 255 255 / .05) }
+    .status.show { display: flex }
+    .status.done { background: rgb(60 207 145 / .12); color: #a6f0cf }
+    .status.failed { background: rgb(242 107 107 / .13); color: #ffb4b4 }
+    .status.paused { background: rgb(232 169 58 / .13); color: #f6d39a }
+    .status button { margin-left: auto; flex: none; border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer; background: #f3efe6; color: #1c1b18; font-weight: 600; font-size: 12px }
+    .spin { width: 14px; height: 14px; flex: none; margin-top: 2px; border-radius: 50%; border: 2px solid rgb(255 255 255 / .2); border-top-color: #f5f4f0; animation: s .8s linear infinite }
+    @keyframes s { to { transform: rotate(360deg) } }
+    @media (prefers-reduced-motion: reduce) { .bar, .tab { transition: opacity .2s } .spin { animation-duration: 2s } }`
+
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e }
+  let rows = [], status = { state: "idle" }, last = "", lost = false, loaded = false
+  let sel = new Set(JSON.parse(sessionStorage.getItem(KEY + "-sel") || "[]"))
+  let open = localStorage.getItem(KEY + "-open") !== "0"
+
+  const mount = () => {
+    if (!document.documentElement || !document.body) return setTimeout(mount, 50)   // init scripts run before the page exists
+    const host = el("div"); host.id = "ccla-qc-bar"
+    const root = host.attachShadow({ mode: "closed" })
+    root.innerHTML = `<style>${CSS}</style>
+      <button class="tab" title="Show the QC Dealing bar">QC Dealing</button>
+      <aside class="bar" aria-label="QC Dealing">
+        <header><div><div class="eyebrow">CCLA AI · Explore queues</div><h1><b>QC Dealing</b> <span class="n"></span></h1></div>
+          <button class="icon" title="Hide (the tab on the right brings it back)" aria-label="Hide">›</button></header>
+        <div class="tools"><label><input type="checkbox" class="all"> Select all</label><span class="count"></span></div>
+        <ul></ul>
+        <footer><div class="status"></div><button class="run">Run System 2</button></footer>
+      </aside>`
+    document.documentElement.appendChild(host)
+    window.__cclaQcBarRemove = () => { host.remove(); clearInterval(timer); window.__cclaQcBar = false }
+    const $ = (s) => root.querySelector(s)
+    const bar = $(".bar"), tab = $(".tab"), list = $("ul"), all = $(".all"), run = $(".run"), box = $(".status")
+
+    const show = (v) => {
+      open = v; localStorage.setItem(KEY + "-open", v ? "1" : "0")
+      bar.classList.toggle("shut", !v); tab.classList.toggle("hide", v); tab.textContent = `QC Dealing · ${rows.length}`
+    }
+    const keep = () => sessionStorage.setItem(KEY + "-sel", JSON.stringify([...sel]))
+    const busy = () => ["checking", "running", "paused"].includes(status.state)
+
+    const paint = () => {
+      if (loaded) sel = new Set([...sel].filter((id) => rows.some((r) => r.id === id)))   // a new paste drops cases that left
+      $(".n").textContent = `· ${rows.length}`
+      tab.textContent = `QC Dealing · ${rows.length}`
+      list.replaceChildren(...(rows.length ? rows.map((r) => {
+        const li = el("li", sel.has(r.id) ? "on" : "")
+        const cb = el("input"); cb.type = "checkbox"; cb.checked = sel.has(r.id); cb.tabIndex = -1
+        const meta = el("div", "meta")
+        meta.append(el("span", "chip" + (r.psdf ? " psdf" : ""), r.account || "no account"))
+        if (r.fundType) meta.append(el("span", "chip" + (r.fundType === "Investment" ? " inv" : ""), r.fundType))
+        meta.append(el("span", "", r.name || r.client))
+        li.append(cb, el("span", "id", r.id), el("span", "type", r.type), meta)
+        li.title = r.fund || ""
+        li.onclick = () => { sel.has(r.id) ? sel.delete(r.id) : sel.add(r.id); keep(); paint() }
+        return li
+      }) : [el("li", "empty", "No QC Dealing cases yet. Paste the reports in the app's Explore queues, then press “Show in System 1 side bar”.")]))
+      const n = sel.size
+      all.checked = n > 0 && n === rows.length; all.indeterminate = n > 0 && n < rows.length
+      $(".count").textContent = n ? `${n} selected` : ""
+      run.disabled = !n || busy() || lost
+      run.textContent = busy() ? "System 2 is running…" : `Run System 2${n ? ` for ${n} case${n > 1 ? "s" : ""}` : ""}`
+      box.className = "status" + (status.state !== "idle" || lost ? " show " + (lost ? "failed" : status.state) : "")
+      box.replaceChildren()
+      if (lost) box.append(el("span", "", "The side bar lost its link to the app. Open it again from Explore queues."))
+      else if (status.state !== "idle") {
+        if (["checking", "running"].includes(status.state)) box.append(el("span", "spin"))
+        box.append(el("span", "", (status.state === "done" ? "✓ " : "") + status.text))
+        if (status.state === "paused") { const b = el("button", "", "Continue"); b.onclick = () => call("resume"); box.append(b) }
+      }
+    }
+    const call = async (action, data) => {
+      try { status = await window.__qcBar(action, data); lost = false } catch { lost = true }
+      paint()
+    }
+    const refresh = async () => {
+      try {
+        const res = await window.__qcBar("list")
+        const now = JSON.stringify(res)
+        lost = false
+        if (now !== last) { last = now; loaded = true; rows = res.rows || []; status = res.status || status; paint() }
+      } catch { if (!lost) { lost = true; paint() } }
+    }
+    all.onchange = () => { sel = all.checked ? new Set(rows.map((r) => r.id)) : new Set(); keep(); paint() }
+    run.onclick = () => call("run", { rows: rows.filter((r) => sel.has(r.id)) })
+    $(".icon").onclick = () => show(false)
+    tab.onclick = () => show(true)
+    const timer = setInterval(refresh, 2000)
+    show(open); paint(); refresh()
+  }
+  mount()
+})()

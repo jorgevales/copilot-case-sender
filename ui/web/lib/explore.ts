@@ -6,7 +6,7 @@ export const DEALING = ["REPURCHASE", "PURCHASE", "TRANSFER"]
 export type Table = { headers: string[]; rows: string[][] }
 /** kind = the static's Sub WorkType, or the dealing's Type (BAM: Worktype); f = the All cases table's own columns,
  *  read from each case's own report (All Statics and QC Dealing have different columns) */
-export type Fields = { assigned: string; stage: string; type: string; account: string; sub: string }
+export type Fields = { assigned: string; stage: string; type: string; account: string; sub: string; fund: string }
 export type Case = { id: string; client: string; name: string; dealing: boolean; kind: string; values: string[]; f: Fields }
 export type Population = { headers: string[]; statics: Case[]; dealing: Case[] }
 export type Group = { client: string; name: string; statics: Case[]; dealing: Case[] }
@@ -40,12 +40,12 @@ function read(t: Table, id: string, type: string, sub: string): Case[] {
   if (missing.length) throw new Error(`No ${missing.join(", ")} column - check the report's first line`)
   const [c, n, ty, s, i] = ["Client Number", "Client Name", type, sub, id].map((h) => col(t.headers, h))
   const first = (...names: string[]) => names.map((h) => col(t.headers, h)).find((k) => k >= 0) ?? -1
-  const [as, st, ac] = [first("Assigned_to"), first("Stage", "Process Status"), first("Account Number", "Client Account Number")]
+  const [as, st, ac, fu] = [first("Assigned_to"), first("Stage", "Process Status"), first("Account Number", "Client Account Number"), first("Fund Name", "Fund")]
   const at = (r: string[], k: number) => (k >= 0 && r[k]) || ""
   return t.rows.filter((r) => r[c]).map((r) => {
     const dealing = DEALING.includes((r[ty] || "").trim().toUpperCase())
     return { id: r[i] || "", client: r[c], name: r[n] || "", dealing, kind: (dealing ? r[ty] : r[s]) || "(blank)", values: r,
-      f: { assigned: at(r, as), stage: at(r, st), type: at(r, ty), account: at(r, ac), sub: at(r, s) } }
+      f: { assigned: at(r, as), stage: at(r, st), type: at(r, ty), account: at(r, ac), sub: at(r, s), fund: at(r, fu) } }
   })
 }
 
@@ -94,7 +94,17 @@ export function linked(p: Population): Group[] {
 
 /** linked = its Client Number has both a static and a dealing case; shared = its Client Number has 2+ cases;
  *  psdf = Account Number starts with "PS"; qc = Assigned_to is ROLE:QCOfficer. */
-export type Row = Case & { linked: boolean; shared: boolean; psdf: boolean; qc: boolean }
+export type Row = Case & { linked: boolean; shared: boolean; psdf: boolean; qc: boolean; fundType: string }
+
+/** CCLA's funds (ccla.co.uk, 2026-12): the cash funds are the three Deposit funds - CBF Church of England Deposit,
+ *  COIF Charities Deposit and the Public Sector Deposit Fund (PSDF); every other one (Investment, Global Equity,
+ *  Property incl. the Local Authorities' Property Fund, Short Duration Bond, UK Equity, Ethical, Multi-Asset ...) is
+ *  an investment fund.  A name that fits neither stays blank rather than guessed. */
+export function fundType(name: string) {
+  if (/deposit|psdf|public sector/i.test(name)) return "Deposit"
+  if (/invest|equity|propert|bond|multi.?asset|fixed interest|income|ethical|better world|diversified|lamit|growth|balanced|cautious/i.test(name)) return "Investment"
+  return ""
+}
 
 export function allCases(p: Population): Row[] {
   const all = [...p.statics, ...p.dealing]
@@ -103,7 +113,7 @@ export function allCases(p: Population): Row[] {
   return all.map((x) => {
     const c = n.get(x.client)!
     return { ...x, linked: c.s > 0 && c.d > 0, shared: c.s + c.d > 1,
-      psdf: x.f.account.trim().toUpperCase().startsWith("PS"), qc: norm(x.f.assigned) === "roleqcofficer" }
+      psdf: x.f.account.trim().toUpperCase().startsWith("PS"), qc: norm(x.f.assigned) === "roleqcofficer", fundType: fundType(x.f.fund) }
   })
 }
 
@@ -111,6 +121,8 @@ export function allCases(p: Population): Row[] {
 export type Filters = { psdf: string; linked: string; shared: string; qc: string; kind: string
   stage: string; type: string; sub: string; text: string }
 export const NO_FILTERS: Filters = { psdf: "", linked: "", shared: "", qc: "", kind: "", stage: "", type: "", sub: "", text: "" }
+/** The first view after pasting (user, 2026-12-11): dealing, not linked to a static, assigned to ROLE:QCOfficer. */
+export const QC_DEALING: Filters = { ...NO_FILTERS, kind: "dealing", linked: "no", qc: "yes" }
 
 export function filterRows(rows: Row[], f: Filters): Row[] {
   const yes = (want: string, v: boolean) => !want || (want === "yes") === v
@@ -124,10 +136,14 @@ export function filterRows(rows: Row[], f: Filters): Row[] {
 /** The All cases table as plain rows, for Copy / Download Excel. */
 export function caseTable(rows: Row[]) {
   return {
-    headers: ["Assigned to", "Stage", "Type", "Account Number", "PSDF", "Client Number", "Sub WorkType", "Instruction ID", "Linked static + dealing"],
-    rows: rows.map((r) => [r.f.assigned, r.f.stage, r.f.type, r.f.account, r.psdf ? "PSDF" : "", r.client, r.f.sub, r.id, r.linked ? "Yes" : "No"]),
+    headers: ["Assigned to", "Stage", "Type", "Account Number", "PSDF", "Fund Name", "Fund type", "Client Number", "Sub WorkType", "Instruction ID", "Linked static + dealing"],
+    rows: rows.map((r) => [r.f.assigned, r.f.stage, r.f.type, r.f.account, r.psdf ? "PSDF" : "", r.f.fund, r.fundType, r.client, r.f.sub, r.id, r.linked ? "Yes" : "No"]),
   }
 }
+
+/** What the System 1 side bar gets: the QC Dealing cases, only the fields it shows and System 2 needs. */
+export const barRows = (rows: Row[]) => filterRows(rows, QC_DEALING).map((r) => ({
+  id: r.id, account: r.f.account, client: r.client, name: r.name, type: r.f.type, fund: r.f.fund, fundType: r.fundType, psdf: r.psdf }))
 
 /** [label, count] by kind, biggest first. */
 export function countBy(cases: Case[]): [string, number][] {

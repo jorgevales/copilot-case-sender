@@ -212,6 +212,42 @@ def start_job(kind, cmd, label, groups=(), *, config=None, run_dir=None):
         return JOB
 
 
+# ---------------------------------------------------------------------------------------------- the System 1 side bar
+
+QC_BAR_SCRIPT = PROJECT / "orchestrator" / "qc_bar.py"
+QC_BAR: subprocess.Popen | None = None
+QC_FIELDS = ("id", "account", "client", "name", "type", "fund", "fundType")
+
+
+def start_qc_bar(c, rows) -> dict:
+    """Save the QC Dealing list for the side bar (it reads it again every 2 s) and start the bar if it is not running."""
+    global QC_BAR
+    if not isinstance(rows, list) or len(rows) > 5000:
+        raise ValueError("no QC Dealing list was sent")
+    clean = [{**{k: str(r.get(k) or "")[:200] for k in QC_FIELDS}, "psdf": bool(r.get("psdf"))} for r in rows if isinstance(r, dict)]
+    folder = Path(c.runtime_root) / "qc-bar"
+    folder.mkdir(parents=True, exist_ok=True)
+    P.write_json(folder / "queue.json", {"rows": clean, "at": P.now()})
+    if QC_BAR is not None and QC_BAR.poll() is None:
+        return {"ok": True, "started": False}
+    (folder / "stop").unlink(missing_ok=True)
+    log = open(folder / "qc-bar.log", "ab")
+    QC_BAR = subprocess.Popen([sys.executable, "-B", "-E", "-s", str(QC_BAR_SCRIPT)], cwd=str(PROJECT),
+                              stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:                                            # a bar that cannot start says why at once
+        QC_BAR.wait(3)
+        tail = (folder / "qc-bar.log").read_text("utf-8", "replace").strip().splitlines()[-1:]
+        raise RuntimeError("the side bar could not start: " + (tail[0] if tail else "see qc-bar.log"))
+    except subprocess.TimeoutExpired:
+        return {"ok": True, "started": True}
+
+
+def stop_qc_bar(c) -> None:
+    if QC_BAR is not None and QC_BAR.poll() is None:
+        P.write_json(Path(c.runtime_root) / "qc-bar" / "stop", {"at": P.now()})
+
+
 # ---------------------------------------------------------------------------------------------- reading the files
 
 # List saved runs so the screens can show current and earlier work.
@@ -784,7 +820,10 @@ def api_post(route: str, body: dict, raw: bytes, headers):
             cmd += ["--send-too", "yes" if body.get("sendToo") else "no"]
         paths = P.Paths.new_run(c.runtime_root, c.cases_root)
         start_job("run", cmd, body.get("label") or mode, config=c, run_dir=paths.run)
+        stop_qc_bar(c)                                  # a review run drives System 1 itself: the side bar steps aside
         return {"ok": True}
+    if route == "qc-bar/start":                     # Explore queues -> the System 1 side bar (QC Dealing)
+        return start_qc_bar(c, body.get("rows"))
     if route == "clean":
         if body.get("confirmation") != "CLEAN":
             raise ValueError("type CLEAN to confirm")

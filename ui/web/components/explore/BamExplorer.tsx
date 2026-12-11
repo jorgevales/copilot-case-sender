@@ -16,7 +16,7 @@ let kept: Source = { statics: "", dealing: NONE }        // survives switching s
 const SHOWN = ["Instruction ID", "RequestId", "Type", "Worktype", "Sub WorkType", "Account Number", "Client Account Number",
   "Amount", "Fund Name", "Fund", "Stage", "Process Status", "Assigned_to", "Received Date", "Due Date"]
 
-export function BamExplorer({ system1 }: { system1: string }) {
+export function BamExplorer({ system1, test }: { system1: string; test?: boolean }) {
   const [src, setSrc] = useState<Source>(kept)
   const set = (s: Source) => { kept = s; setSrc(s) }
   const [tab, setTab] = useState<"cases" | "list" | "map">("cases")
@@ -41,7 +41,7 @@ export function BamExplorer({ system1 }: { system1: string }) {
           <Totals p={p} groups={groups} />
         </div>
         <div className="mt-6 mb-5 flex gap-1">
-          {([["cases", "All cases"], ["list", "Dealing related to statics"], ["map", "Link map"]] as const).map(([k, label]) => (
+          {([["cases", "Cases"], ["list", "Dealing related to statics"], ["map", "Link map"]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setTab(k)} className={cx("relative h-9 rounded-xl px-4 text-[13.5px] font-medium transition-colors", tab === k ? "text-ink" : "text-ink-3 hover:text-ink-2")}>
               {tab === k && <motion.span layoutId="explore-tab" transition={spring} className="absolute inset-0 rounded-xl bg-surface shadow-[var(--lift)]" />}
               <span className="relative">{label}</span>
@@ -53,7 +53,7 @@ export function BamExplorer({ system1 }: { system1: string }) {
           text="No Client Number has both a static case and a dealing case in this population." /> :
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={tab} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4, transition: { duration: 0.12 } }} transition={spring}>
-              {tab === "cases" ? <CasesTable p={p} actions={(t, n) => <Actions table={() => t} count={n} file="Cases" />} />
+              {tab === "cases" ? <CasesTable p={p} test={test} actions={(t, n) => <Actions table={() => t} count={n} file="Cases" />} />
                 : tab === "list" ? <Clients p={p} groups={groups} /> : <LinkMap p={p} groups={groups} />}
             </motion.div>
           </AnimatePresence>}

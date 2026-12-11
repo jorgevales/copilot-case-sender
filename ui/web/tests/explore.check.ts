@@ -1,6 +1,6 @@
 // Self-check for lib/explore.ts (run: node ui/web/tests/explore.check.ts - Node 22.18+ reads TypeScript; run by tests/test_ui.py)
 import assert from "node:assert/strict"
-import { allCases, caseTable, exportRows, filterRows, fromBam, fromFrontEnd, linked, NO_FILTERS, parseCsv, toHtml } from "../lib/explore.ts"
+import { allCases, barRows, caseTable, exportRows, filterRows, fromBam, fromFrontEnd, fundType, linked, NO_FILTERS, parseCsv, QC_DEALING, toHtml } from "../lib/explore.ts"
 
 const head = "Stage,Assigned_to,Type,Account Number,Client Number,Received Date,Due Date,Pended Until,Creation Date,Amount,Instruction ID,Fund Name,Client Name,Sub WorkType"
 const statics = [head,
@@ -46,5 +46,12 @@ assert.deepEqual(ids({ psdf: "yes", linked: "no", shared: "yes" }), ["S5", "S6"]
 assert.deepEqual(ids({ kind: "dealing", linked: "no" }), ["D2"])
 assert.deepEqual(ids({ qc: "yes" }), ["S1"])
 assert.deepEqual(ids({ sub: "Signatory", text: "c7" }), ["S5"])
-assert.equal(caseTable([by("S1")]).rows[0].join("|"), "ROLE:QCOfficer|Review|CHANGE OF ADDRESS|PS123|PSDF|C1|Change of Address|S1|Yes")
+assert.equal(caseTable([by("S1")]).rows[0].join("|"), "ROLE:QCOfficer|Review|CHANGE OF ADDRESS|PS123|PSDF|F||C1|Change of Address|S1|Yes")
+assert.deepEqual(["CBF Church of England Deposit Fund", "Public Sector Deposit Fund", "COIF Charities Investment Fund",
+  "COIF Charities Property Fund", "Short Duration Bond Fund", "", "F"].map(fundType), ["Deposit", "Deposit", "Investment", "Investment", "Investment", "", ""])
+// QC Dealing = dealing, not linked to a static, ROLE:QCOfficer; the side bar gets exactly those
+const qc = allCases(fromFrontEnd(statics, ["", [head, "QC,ROLE:QCOfficer,PURCHASE,PS7,C2,,,,,1,Q1,COIF Charities Investment Fund,x,",
+  "QC,ROLE:QCOfficer,PURCHASE,A1,C1,,,,,1,Q2,F,x,", "QC,cat,PURCHASE,A5,C5,,,,,1,Q3,F,x,"].join("\n"), ""]))
+assert.deepEqual(filterRows(qc, QC_DEALING).map((r) => r.id), ["Q1"])
+assert.deepEqual(barRows(qc), [{ id: "Q1", account: "PS7", client: "C2", name: "x", type: "PURCHASE", fund: "COIF Charities Investment Fund", fundType: "Investment", psdf: true }])
 console.log("explore checks passed")
