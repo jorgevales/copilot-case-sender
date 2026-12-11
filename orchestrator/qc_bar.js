@@ -38,11 +38,11 @@
     .icon { width: 30px; height: 30px; border: 0; border-radius: 6px; cursor: pointer; background: rgb(255 255 255 / .06); color: #f5f4f0; font-size: 16px; flex: none }
     .icon:hover { background: rgb(255 255 255 / .12) }
     .intro { position: absolute; inset: 0; z-index: 5; display: grid; place-content: center; justify-items: center; gap: 18px; background: #0e0e0e;
-      animation: curtain .7s cubic-bezier(.4,0,1,1) 1.9s forwards }
-    .intro .brand svg { height: 30px; opacity: 0; animation: rise 1.1s cubic-bezier(.22,1,.36,1) forwards }
-    .intro .brand .x { opacity: 0; animation: rise 1.1s cubic-bezier(.22,1,.36,1) .25s forwards }
-    .intro .brand svg:last-child { animation-delay: .45s }
-    .intro .line { width: 160px; height: 1px; background: linear-gradient(90deg, transparent, #f5f4f0, transparent); transform: scaleX(0); animation: draw 1.2s cubic-bezier(.22,1,.36,1) .6s forwards }
+      animation: curtain .5s cubic-bezier(.4,0,1,1) 1.3s forwards }
+    .intro .brand svg { height: 30px; opacity: 0; animation: rise .8s cubic-bezier(.22,1,.36,1) forwards }
+    .intro .brand .x { opacity: 0; animation: rise .8s cubic-bezier(.22,1,.36,1) .15s forwards }
+    .intro .brand svg:last-child { animation-delay: .3s }
+    .intro .line { width: 160px; height: 1px; background: linear-gradient(90deg, transparent, #f5f4f0, transparent); transform: scaleX(0); animation: draw .9s cubic-bezier(.22,1,.36,1) .4s forwards }
     @keyframes rise { from { opacity: 0; transform: translateY(14px); filter: blur(10px) } to { opacity: 1; transform: none; filter: none } }
     @keyframes draw { to { transform: scaleX(1) } }
     @keyframes curtain { to { opacity: 0; visibility: hidden } }
@@ -196,7 +196,7 @@
     if (!sessionStorage.getItem(KEY + "-intro")) {          // the app's opening: logos rise out of a blur, a light draws, it lifts
       sessionStorage.setItem(KEY + "-intro", "1")
       const intro = el("div", "intro"); intro.append(brand(), el("div", "line"), el("div", "eyebrow", "Assistant"))
-      bar.append(intro); setTimeout(() => intro.remove(), 3000)
+      bar.append(intro); setTimeout(() => intro.remove(), 2000)
     }
     root.append(tab, bar)
     document.documentElement.appendChild(host)

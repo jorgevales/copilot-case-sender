@@ -64,14 +64,20 @@ POINTER_JS = "(hide)=>{document.querySelectorAll('[data-studio-visual-cursor]').
 # after a fixed 1.5 s - fine for the AI review, but here My Inbox can still show the previous search's single result,
 # e.g. right after Assign to me, and that View would open the wrong instruction).  A card = the nearest block around a
 # View holding exactly one "Instruction ID:".
+# The ID shows only once a result's "Show more" is open: every visible Show more is clicked at once (a press, no
+# pointer move - the pointer just taps where it is) before the cards are read.
 MATCH_VIEW_JS = ("(iid)=>{" + _VISIBLE + "const want=clean(iid);"
+                 "const more=[...document.querySelectorAll('button,a,[role=button]')].filter(e=>visible(e)&&clean(e.innerText||e.textContent)==='show more');"
+                 "if(more.length){try{window.__studio_visual_cursor_v1__?.tap?.()}catch{}}"
+                 "more.forEach(e=>{try{['mousedown','mouseup','click'].forEach(t=>e.dispatchEvent(new MouseEvent(t,{bubbles:true})))}catch{try{e.click()}catch{}}});"
                  "const views=[...document.querySelectorAll('button,a,[role=button]')].filter(e=>visible(e)&&clean(e.innerText||e.value||e.textContent)==='view');"
                  "document.querySelectorAll('[data-s4view]').forEach(e=>e.removeAttribute('data-s4view'));const hits=[];"
                  "for(const v of views){let n=v,card='';for(let i=0;i<14&&n&&n!==document.body;i++,n=n.parentElement){const t=clean(n.innerText||'');"
                  "const k=(t.match(/instruction id:/g)||[]).length;if(k>1)break;if(k===1){card=t;break}}if(card&&card.includes(want))hits.push(v)}"
                  "if(hits.length===1)hits[0].setAttribute('data-s4view','1');"
                  "return {hits:hits.length,views:views.length,empty:/your inbox is empty|there are no tasks available/.test(clean(document.body.innerText))}}")
-CLICK_VIEW_JS = "async ()=>{const e=document.querySelector('[data-s4view=\"1\"]');if(!e)return false;" + PREVIEW + "e.click();return true}"
+CLICK_VIEW_JS = ("()=>{const e=document.querySelector('[data-s4view=\"1\"]');if(!e)return false;"   # at once: the pointer glides there meanwhile
+                 "try{window.__studio_visual_cursor_v1__?.previewElement(e)}catch{};e.click();return true}")
 
 
 class WrongCase(Exception):
@@ -99,7 +105,7 @@ async def open_case(context, page, iid: str, say, seconds: float = 20) -> tuple:
             raise WrongCase("not in My Inbox with the filters on now (My Inbox said it is empty for this ID)")
         if waited > seconds:
             raise WrongCase(f"My Inbox did not show this instruction ({(state or {}).get('views', 0)} other result(s) on screen)")
-        await asyncio.sleep(0.25)
+        await asyncio.sleep(0.1)
     page, _ = await step(context, page, CLICK_VIEW_JS)
     end = time.monotonic() + 30
     while time.monotonic() < end:                # the instruction's page (Part 1's own section detection)

@@ -841,13 +841,15 @@ async def main_async() -> int:
         if not origin:
             report.step("system1_url", "failed", "system1_url is empty in the settings - fill it in on the Settings screen")
             return 1
-        report.step(f"systems Edge (port {port}): {RP.open_systems_edge(cfg, rt, '12', extra=APP)}")
-        version = (sender.cdp_http(port, "/json/version", 2) or {}).get("Browser", "unknown")
-        report.step(f"browser version: {version}")
         t0 = time.monotonic()
-        pw, where, _secs = await sender.start_driver(sender.load_playwright()[0], lambda *a, **k: None,
-                                                     bool(cfg.node_executable), refresh=False)
-        report.step(f"Playwright driver started from {where} in {time.monotonic() - t0:.1f}s")
+        driver = asyncio.create_task(sender.start_driver(sender.load_playwright()[0], lambda *a, **k: None,
+                                                         bool(cfg.node_executable), refresh=False))
+        if "--edge-by-app" in sys.argv:             # the app is opening Edge right now: the bar joins it when it is up
+            report.step(f"systems Edge (port {port}): being opened by the app")
+        else:                                       # side by side with the driver start
+            report.step(f"systems Edge (port {port}): {await asyncio.to_thread(RP.open_systems_edge, cfg, rt, '12', APP)}")
+        pw, where, _secs = await driver
+        report.step(f"Playwright driver started from {where}; ready {time.monotonic() - t0:.1f}s after the start")
     except Exception as exc:
         report.step("opening the systems Edge / Playwright", "failed", f"{type(exc).__name__}: {exc}")
         return 1

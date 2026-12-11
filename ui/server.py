@@ -228,7 +228,7 @@ def qb():
     return QB
 
 
-def start_qc_bar(c) -> dict:
+def start_qc_bar(c, edge_by_app: bool = False) -> dict:
     """Start the assistant unless one is already running on the port in Settings (it opens that Edge itself, with the
     app and the System 1 / System 2 tabs that are not open yet)."""
     global QC_BAR
@@ -239,7 +239,7 @@ def start_qc_bar(c) -> dict:
         return {"ok": True, "started": False}
     (folder / "stop").unlink(missing_ok=True)
     log = open(folder / "qc-bar.log", "ab")
-    QC_BAR = subprocess.Popen([sys.executable, "-B", "-E", "-s", str(QC_BAR_SCRIPT),
+    QC_BAR = subprocess.Popen([sys.executable, "-B", "-E", "-s", str(QC_BAR_SCRIPT), *(["--edge-by-app"] if edge_by_app else []),
                                *([f"--app={APP_URL}"] if APP_URL else [])], cwd=str(PROJECT),
                               stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -249,11 +249,13 @@ def start_qc_bar(c) -> dict:
 def keep_qc_bar() -> None:
     """While the app is open the assistant is always there (user, 2026-12-11): started with the app, started again if
     it stopped - except while a review run drives System 1 itself."""
+    first = True
     while True:
         try:
             c = sender.load_config()
             if JOB is None or JOB.code() is not None or JOB.kind != "run":
-                start_qc_bar(c)
+                start_qc_bar(c, edge_by_app=first)  # the first one: the app is opening Edge right now
+            first = False
         except Exception:                           # noqa: BLE001 - no settings yet: nothing to start
             pass
         time.sleep(KEEP_EVERY)
@@ -1114,9 +1116,9 @@ def serve(port: int | None = None, open_browser: bool = True):
     url = APP_URL = f"http://127.0.0.1:{httpd.server_address[1]}/"
     print(f"CCLA AI - Statics Daily Oversight is open at {url}\nKeep this window open while you use it: closing it "
           "closes the UI and ends a run it started.", flush=True)
-    if open_browser:
-        open_app(url)                               # the app + System 1 + System 2 tabs in the systems Edge
-        threading.Thread(target=keep_qc_bar, daemon=True).start()   # the assistant starts at once, beside the intro
+    if open_browser:                                # all side by side: the page is served at once, Edge opens (the app +
+        threading.Thread(target=open_app, args=(url,), daemon=True).start()   # System 1 + System 2 tabs) while the
+        threading.Thread(target=keep_qc_bar, daemon=True).start()            # assistant starts and waits for it
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

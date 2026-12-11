@@ -970,3 +970,29 @@ def test_the_inbox_search_only_clicks_the_card_with_the_searched_id(base):
     stale, fresh, marked = asyncio.run(go())
     assert stale["hits"] == 0 and stale["views"] == 1                            # the old single View is not this case
     assert fresh["hits"] == 1 and "WANTED-FIRST-CASE" in marked
+
+def test_the_inbox_search_opens_show_more_to_find_the_id(base):
+    import asyncio
+    import qc_prepare as QP
+    edge = next((p for p in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                             r"C:\Program Files\Microsoft\Edge\Application\msedge.exe") if TP.Path(p).exists()), None)
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError:
+        pytest.skip("Playwright is not installed")
+    if not edge:
+        pytest.skip("no Edge here")
+    html = ("<div class='card'><div>CCLA</div><div id='more' style='display:none'>Instruction ID: WANTED-1</div>"
+            "<button onclick=\"document.getElementById('more').style.display='block';this.remove()\">Show more</button><button>View</button></div>")
+
+    async def go():
+        async with async_playwright() as pw:
+            b = await pw.chromium.launch(executable_path=edge, headless=True)
+            p = await b.new_page()
+            await p.set_content("<html><body>" + html + "</body></html>")
+            first = await p.evaluate(QP.MATCH_VIEW_JS, "WANTED-1")       # presses Show more; the ID is read next look
+            second = await p.evaluate(QP.MATCH_VIEW_JS, "WANTED-1")
+            await b.close()
+            return first, second
+    first, second = asyncio.run(go())
+    assert second["hits"] == 1, (first, second)
