@@ -63,7 +63,7 @@ RUN_MODES = ("full", "s1", "s2", "s12")
 
 environment = sender.environment                    # test or live (shared with setup, which asks less in live)
 ENV = environment()
-LIVE_ROUTES = ("env", "settings", "explore/")       # live serves only the approved modules (keep in step with page.tsx LIVE)
+LIVE_ROUTES = ("env", "settings", "explore/", "qc-bar/")   # live serves only the approved modules (keep in step with page.tsx LIVE)
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("image/svg+xml", ".svg")

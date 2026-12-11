@@ -76,7 +76,7 @@ them; a stash `azure-reviewer-wip` is parked). The shared core moved from `3_cop
   Move `live` (`git push origin main:live`) ONLY when the user says to approve; never publish from inside the VDI.
   Population's first view = **All cases** (`explore/CasesTable.tsx`, 2026-12-11, user): colours + combined
   filters (`allCases` / `filterRows` / `caseTable` in `lib/explore.ts`, checked by `web/tests/explore.check.ts`).
-  Opens on the QC Dealing view (`QC_DEALING`); `fundType` = CCLA fund rule; **System 1 side bar** (test only):
+  Opens on the QC Dealing view (`QC_DEALING`); `fundType` = CCLA fund rule; **System 1 side bar** (test AND live, `qc-bar/` in LIVE_ROUTES):
   `orchestrator/qc_bar.py` + `qc_bar.js` (binding `__qcBar`: list / run / resume), server `qc-bar/start` writes
   `RUNTIME_ROOT\qc-bar\queue.json`; Run = a Part 2 run via `RP.start_part`; a review run writes `qc-bar\stop`.
 - **Site redesign** (2026-12-10, user): black/grey + the template's cream type (no navy/purple/pink), CCLA × FNZ logo

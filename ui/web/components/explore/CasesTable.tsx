@@ -29,7 +29,7 @@ const pill = "inline-flex h-6 items-center rounded-full px-2.5 text-[12px] font-
 const hue = (i: number) => (i * 137.508 + 200) % 360   // golden angle: neighbouring clients get far-apart colours
 const same = (a: Filters, b: Filters) => (Object.keys(a) as (keyof Filters)[]).every((k) => a[k] === b[k])
 
-export function CasesTable({ p, actions, test }: { p: Population; actions: (t: Table, count: number) => ReactNode; test?: boolean }) {
+export function CasesTable({ p, actions }: { p: Population; actions: (t: Table, count: number) => ReactNode }) {
   const rows = useMemo(() => allCases(p), [p])
   const [f, setF] = useState<Filters>(keptFilters)
   const [sort, setSort] = useState({ k: "client", up: true })
@@ -70,7 +70,7 @@ export function CasesTable({ p, actions, test }: { p: Population; actions: (t: T
               {name}</button>
           ))}
           {!view && <span className="ml-1 text-[12.5px] text-[#7a7468]">Your own filters</span>}
-          {test && <QcBarButton rows={rows} />}
+          <QcBarButton rows={rows} />
         </div>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <Seg label="Case" value={f.kind} set={(v) => set({ kind: v })} options={[["", "All"], ["static", "Static"], ["dealing", "Dealing"]]} />
@@ -162,7 +162,7 @@ const INPUT = "h-9 rounded-lg bg-white px-3 text-[13px] text-[#1c1b18] placehold
 
 type BarState = { state?: string; step?: string; problem?: string; report?: string; running?: boolean; tabs?: { tabs: number; system1: number; withBar: number } }
 
-/** Sends the QC Dealing cases to the System 1 side bar and opens it (test only: it needs the systems Edge + System 2). */
+/** Sends the QC Dealing cases to the System 1 side bar and opens it (test and live: it needs the systems Edge + System 2 settings). */
 function QcBarButton({ rows }: { rows: Row[] }) {
   const [state, setState] = useState<"" | "busy" | "ok">("")
   const [err, setErr] = useState("")
