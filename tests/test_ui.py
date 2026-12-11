@@ -692,6 +692,10 @@ def fake_system1(monkeypatch, has_capture=True, all_good=None, all_good_navigate
         async def evaluate(self, js, arg=None):
             if js == QP.SIDEBAR_HAS_JS:
                 return arg != "Capture" or has_capture
+            if js == QP.DOCUMENTS_OPEN_JS:
+                return self.opened == "Documents"
+            if js == QP.HISTORY_OPEN_JS:
+                return self.opened == "History"
             if js == QP.SIDEBAR_CLICK_JS:
                 self.opened = arg
                 log.append(f"sidebar {arg}")
@@ -724,7 +728,7 @@ def test_prepare_goes_documents_capture_checklists_all_good_and_back_to_my_inbox
     QP, page, log = fake_system1(monkeypatch)
     case = {"id": "Q1", "type": "TRANSFER", "capture": {"customer": "CUST-1", "account": "PS7", "fund": "Fund A"}}
     _, note = asyncio.run(QP.prepare_case(None, page, case, base / "prepared", lambda t: None))
-    assert log == ["inbox", "search Q1", "Overview checked", "Documents", "documents downloaded", "History", "audit downloaded", "sidebar Capture",
+    assert log == ["inbox", "search Q1", "Overview checked", "sidebar Documents", "documents downloaded", "sidebar History", "audit downloaded", "sidebar Capture",
                    "fill ['CUST-1', 'PS7', 'Fund A']", "sidebar Checklists", "Open All", "all good repo", "CCLA logo"], log
     assert note == "" and (base / "prepared" / "Q1 - PS7" / "doc.pdf").exists()      # a Transfer uses All good Repo
 
@@ -1007,3 +1011,30 @@ def test_a_new_version_on_disk_restarts_the_assistant_only_when_nothing_runs(bas
     assert not QB.new_version(bar)
     bar.busy, bar.status = None, {"state": "running", "text": ""}           # nor during a System 2 run
     assert not QB.new_version(bar)
+
+
+def test_history_is_opened_by_its_label_even_when_position_4_is_capture(base):
+    import asyncio
+    import qc_prepare as QP
+    edge = next((p for p in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                             r"C:\Program Files\Microsoft\Edge\Application\msedge.exe") if TP.Path(p).exists()), None)
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError:
+        pytest.skip("Playwright is not installed")
+    if not edge:
+        pytest.skip("no Edge here")
+    side = "".join(f"<span id='sectionTitle{i}' onclick=\"document.getElementById('main').innerText='{label} page'\">{label}</span>"
+                   for i, label in enumerate(["Overview", "Documents", "Notes", "Capture", "History", "Checklists"], 1))
+    html = f"<div id='aua-hub-sidebar-sections'>{side}</div><main id='main'>Overview page</main>"
+
+    async def go():
+        async with async_playwright() as pw:
+            b = await pw.chromium.launch(executable_path=edge, headless=True)
+            p = await b.new_page()
+            await p.set_content(f"<html><body>{html}</body></html>")
+            await p.evaluate(QP.SIDEBAR_CLICK_JS, "History")
+            shown = await p.evaluate("() => document.getElementById('main').innerText")
+            await b.close()
+            return shown
+    assert asyncio.run(go()) == "History page"

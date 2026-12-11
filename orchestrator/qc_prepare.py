@@ -120,11 +120,12 @@ async def open_case(context, page, iid: str, say, seconds: float = 20) -> tuple:
     raise TimeoutError("the instruction did not open within 30 s after View")
 
 
-# Overview in the sidebar, as Part 1 finds it (its own id first, else the label) - without waiting for Part 1's page
+# Overview in the sidebar by its label (positions change from case to case: dealing cases always have Overview,
+# Documents, Multiple and Duplicates, Notes and History, and sometimes Capture), its id only as a fallback - without waiting for Part 1's page
 # test (it looks for Customer Details / Client Name, which a dealing case's Overview may not show)
 CLICK_OVERVIEW_JS = ("async ()=>{" + _VISIBLE + "const c=[...document.querySelectorAll('#aua-hub-sidebar-sections span,#aua-hub-sidebar-sections a,"
                      "#aua-hub-sidebar-sections button,#aua-hub-sidebar-sections [role=button]')].filter(visible);"
-                     "const e=document.getElementById('sectionTitle1')||c.find(x=>clean(x.innerText||x.textContent)==='overview');if(!e)return false;"
+                     "const e=c.find(x=>clean(x.innerText||x.textContent)==='overview')||document.getElementById('sectionTitle1');if(!e)return false;"
                      "const t=e.closest('[onclick],a,button,[role=button]')||e;try{await window.__studio_visual_cursor_v1__?.previewElement(t)}catch{};t.click();return true}")
 
 
@@ -165,6 +166,13 @@ async def pointer(context, page, hide: bool):
         return (await step(context, page, POINTER_JS, hide, 5))[0]
     except Exception:
         return page
+# Documents / History open = the page text Part 1's detect_open_section looks for, outside the sidebar.  They are opened
+# by their LABEL: Part 1's section() tries the element id first (History = sectionTitle4), and in a dealing case the
+# sidebar has more sections, so that id is Capture (user, 2026-12-11: it kept clicking Capture).
+_OUTSIDE = ("const sb=document.querySelector('#aua-hub-sidebar-sections');const out=[...document.querySelectorAll('main,[role=main],"
+            "[class*=HubMainContainer],[class*=ContentNextToSidebar]')].filter(e=>!sb||!sb.contains(e)).map(e=>e.innerText||e.textContent||'').join(' ');")
+DOCUMENTS_OPEN_JS = "()=>{" + _OUTSIDE + "return /Received Documents|Document Name/.test(out)}"
+HISTORY_OPEN_JS = "()=>{" + _OUTSIDE + "return /Audit Trail|Audit Trial|Download Audit Trail|View Process/.test(out)}"
 CHECKLISTS_OPEN_JS = ("()=>{" + _VISIBLE + "return [...document.querySelectorAll('section[data-fnz-studio-rendered-behavior=\"SUMMARY\"]')].some(visible)"
                       "||[...document.querySelectorAll('li[role=\"tab\"][title=\"MANUAL\"]')].some(visible)}")
 
@@ -237,10 +245,10 @@ async def prepare_case(context, page, case: dict, folder_root: Path, say) -> tup
     folder.mkdir(parents=True, exist_ok=True)
     S1.RESERVED.pop(folder, None)
     say("documents")
-    page = await S1.section(context, page, "Documents", events)
+    page, _ = await open_sidebar(context, page, "Documents", DOCUMENTS_OPEN_JS)
     await S1.download_documents(context, page, folder, events)
     say("audit trail")
-    page = await S1.section(context, page, "History", events)
+    page, _ = await open_sidebar(context, page, "History", HISTORY_OPEN_JS)
     await S1.download_audit(context, page, folder, events)
     say("capture")
     page, has_capture = await open_sidebar(context, page, "Capture", CAPTURE_READY_JS, optional=True)
