@@ -40,6 +40,8 @@ if str(HERE) not in sys.path:
 import run_pipeline as RP                          # noqa: E402  the menu's Edge opener and part starter
 from run_pipeline import P, sender                 # noqa: E402
 import qc_prepare as QP                            # noqa: E402  Prepare all instructions (Part 1's System 1 steps)
+import qc_checks as QC                             # noqa: E402  automatic checks from the snapshot + "Needs you"
+from notify import notify                          # noqa: E402  Windows notifications (never take focus)
 
 BAR_JS = (HERE / "qc_bar.js").read_text("utf-8")
 ALLGOOD_JS = (HERE / "qc_allgood.js").read_text("utf-8")
@@ -317,7 +319,7 @@ class Bar:
         self.prep, self.prep_stop = {"state": "idle", "text": ""}, False   # Prepare all instructions (one run at a time)
         self.assign = {"state": "idle", "text": "", "warnings": []}       # Assign to me (Take ownership in System 1)
         self.busy = None                             # the job driving the System 1 tab now: extract / assign / prepare
-        self.prepared = self.folder / "prepared"    # its documents: temporary, deleted when a case ends / the app closes
+        self.prepared = self.folder / "prepared"    # its documents: kept until the case is ended / unassigned (user, 2026-12-11)
         self.s1 = getattr(cfg, "system1_name", "") or "System 1"
         self.s2 = getattr(cfg, "system2_name", "") or "System 2"
         # Mission Control (TESTING): OFF at every start (user); at most 2 cases with it at once; what each is doing now
@@ -341,6 +343,8 @@ class Bar:
         return (P.read_json(self.folder / "profile.json", {}) or {}).get("name", "")
 
     def set(self, state: str, text: str, **extra):
+        if state == "paused" and self.status.get("state") != "paused":
+            notify("CCLA assistant - sign in needed", f"Sign in to {self.s2} again in the systems Edge, then press Continue")
         self.status = {"state": state, "text": text, **extra}
         print(f"{state}: {text}", flush=True)
         if self.report:
@@ -422,10 +426,15 @@ class Bar:
     def view(self) -> dict:
         mine = [{**c, "mc": {**(c.get("mc") or {}), "state": "running", "note": self.mc_live[c["id"]]}} if c["id"] in self.mc_live
                 else c for c in self.mine()]
+        for c in mine:                              # snapshots fetched before the checks existed: checked once
+            if "checks" not in c and c.get("snapshot") and str(c.get("type") or "").strip().upper() in QC.CHECKED:
+                c["checks"] = QC.checks(c, P.read_json(Path(c["snapshot"]), None))
+                self.set_case(c["id"], checks=c["checks"])
+        mine = [{**c, "needs": QC.needs_you(c)} for c in mine]
         return {"rows": self.cases(), "status": self.status, "extract": self.extract, "signin": self.signin,
                 "mine": mine, "ended": self.ended(), "name": self.name(), "prep": self.prep,
                 "assign": self.assign, "busy": self.busy, "counts": self.counts(),
-                "mcOn": self.mc_on, "mcProblem": qm().ready(self.cfg)}
+                "mcOn": self.mc_on, "mcProblem": qm().ready(self.cfg), "app": APP[0] if APP else ""}
 
     # Mission Control (TESTING): a prepared Repurchase -> the converter, then the Repurchase reviewer (qc_mission.py)
     def set_case(self, iid: str, **values) -> None:
@@ -442,6 +451,7 @@ class Bar:
     async def send_mc(self, iid: str) -> None:
         """One case: one automatic retry a minute after a failure (user); sent-but-no-answer is never sent again."""
         QM, result = qm(), {"state": "failed", "note": "its prepared files are gone"}
+        self.log(iid, "Sent to the AI review")
         try:
             async with self.mc_slots:
                 for attempt in (1, 2):
@@ -461,6 +471,8 @@ class Bar:
         if case is not None:                        # done / unknown are never sent again by themselves
             steps = list(case.get("steps") or []) + (["mc"] if result["state"] in ("done", "unknown") else [])
             self.set_case(iid, mc={**result, "at": P.now()}, steps=steps)
+            self.log(iid, f"AI review {result['state']}" + (f": {result['note'][:120]}" if result.get("note") else ""))
+            notify("CCLA assistant", f"An AI review is back ({result['state']})")
         if self.report:
             self.report.step(f"Mission Control: a case {result['state']}")
 
@@ -475,14 +487,21 @@ class Bar:
         for done in self.prepared.glob(f"{iid} - *"):   # its prepared documents are not needed any more
             shutil.rmtree(done, ignore_errors=True)
 
+    def log(self, iid: str, text: str) -> None:
+        """The case's activity log (what the assistant did, live on its card and in the app); the last 80 kept."""
+        self.save_mine([{**c, "log": (c.get("log") or [])[-79:] + [{"at": P.now(), "text": text}]} if c["id"] == iid else c
+                        for c in self.mine()])
+
     def add_mine(self, rows: list, how: str) -> None:
         """Into My cases (their System 2 snapshots then start in the background)."""
         mine, have = self.mine(), {c["id"] for c in self.mine()}
         for r in rows:
             if r.get("id") and r["id"] not in have:
                 have.add(r["id"])
-                mine.append({k: str(r.get(k) or "") for k in ("id", "account", "client", "name", "type", "fund", "amount", "sub")}
-                            | {"state": "queued", "note": "", "capture": None, "assigned": P.now(), "how": how})
+                mine.append({k: str(r.get(k) or "") for k in ("id", "account", "client", "name", "type", "fund", "amount", "sub",
+                                                              "created", "received")}
+                            | {"state": "queued", "note": "", "capture": None, "assigned": P.now(), "how": how,
+                               "log": [{"at": P.now(), "text": f"Added to My cases ({how})"}]})
         self.save_mine(mine)
 
     async def in_system1(self, page, job):
@@ -526,6 +545,7 @@ class Bar:
                 taken += 1
         self.assign = {"state": "failed" if warnings else "done", "warnings": warnings,
                        "text": f"{taken} of {len(rows)} assigned to you" + (f" - {len(warnings)} not" if warnings else "")}
+        notify("CCLA assistant", self.assign["text"])
 
     async def back_to_inbox(self, context, page):
         try:
@@ -572,10 +592,11 @@ class Bar:
                 continue
             head = f"Preparing {n} of {len(todo)} · {case['account'] or iid}"
 
-            def say(what, head=head, n=n):          # Stop preparing takes effect at the next step
+            def say(what, head=head, n=n, iid=iid):  # Stop preparing takes effect at the next step
                 if self.prep_stop:
                     raise QP.Stopped()
                 self.prep.update(state="running", text=f"{head} - {what}")
+                self.log(iid, what[:1].upper() + what[1:])
                 if self.report:                     # every step is kept in the report on S: (no account in it)
                     self.report.step(f"prepare: case {n} of {len(todo)} - {what}")
 
@@ -598,6 +619,7 @@ class Bar:
                     if self.prep_stop:
                         break
             self.set_prep(iid, "failed" if problem else "check" if QP.CHECK in note else "done", problem or note)
+            self.log(iid, f"Prepare stopped: {problem}" if problem else "Prepared" + (f" - {note}" if note else ""))
             if not problem:
                 self.send_later({**case, "steps": case.get("steps") or []})
             failed, done = failed + bool(problem and problem != "stopped by you"), done + (not problem)
@@ -606,6 +628,8 @@ class Bar:
         stopped = " - stopped" if self.prep_stop else ""
         self.prep = {"state": "failed" if failed else "done", "ids": todo,
                      "text": f"Prepared {done} of {len(todo)}{stopped}" + (f" - {failed} need you (see My cases)" if failed else "")}
+        need = sum(not QC.needs_you(c)["ready"] for c in self.mine() if c["id"] in todo)
+        notify("CCLA assistant - Prepare finished", f"Prepared {done} of {len(todo)}{stopped}" + (f" - {need} need you" if need else " - all ready for you"))
 
     # Extract all cases - the bookmarklet's loop, each page action a short step (System 1 can rebuild its page)
     async def run_extract(self, page):
@@ -619,6 +643,7 @@ class Bar:
                             + (f" - {len(mine)} already yours" if mine else "")}
         except Exception as exc:
             self.extract = {"state": "failed", "text": f"Extract stopped: {str(exc).splitlines()[0][:160] if str(exc) else type(exc).__name__}"}
+        notify("CCLA assistant", self.extract.get("text", "Extract finished"))
         if self.report:
             self.report.step(f"extract all cases: {self.extract['state']}")
     # My cases: their System 2 snapshots, one run at a time, in the background
@@ -649,7 +674,10 @@ class Bar:
         self.mark(ids, "running", f"{self.s2} snapshot running")
         paths, problem = await self.run_part2(plan_for(batch))
         if problem:
-            return self.mark(ids, "failed", problem)
+            self.mark(ids, "failed", problem)
+            for i in ids:
+                self.log(i, f"{self.s2} snapshot failed: {problem[:160]}")
+            return notify("CCLA assistant", f"{self.s2} snapshots could not be fetched - see My cases")
         failed = P.read_json(paths.sub("status") / "part2-failed.json", {}) or {}
         captures, snapshots = {}, {}
         for c in batch:
@@ -663,6 +691,14 @@ class Bar:
                 snapshots[c["id"]] = str(paths.snapshot(account, P.today()))   # the whole snapshot goes to Mission Control
         self.mark(ids, "ready", "", captures)
         self.save_mine([{**c, "snapshot": snapshots[c["id"]]} if c["id"] in snapshots else c for c in self.mine()])
+        for c in [c for c in self.mine() if c["id"] in ids]:
+            self.log(c["id"], f"{self.s2} snapshot ready" if c["id"] in snapshots else f"{self.s2} snapshot: {c.get('note') or 'failed'}")
+            if c["id"] in snapshots and str(c.get("type") or "").strip().upper() in QC.CHECKED:
+                found = QC.checks(c, P.read_json(Path(snapshots[c["id"]]), None))
+                self.set_case(c["id"], checks=found)
+                bad = [x for x in found if x["state"] in ("fail", "warn")]
+                self.log(c["id"], f"Checks: {len(found) - len(bad)} of {len(found)} clear" + (f", {len(bad)} to look at" if bad else ""))
+        notify("CCLA assistant", f"{len(snapshots)} of {len(ids)} {self.s2} snapshot(s) ready - checks done")
 
     async def run_part2(self, plan: dict) -> tuple:
         """A normal Part 2 run for the plan -> (paths, problem or "")."""
@@ -979,7 +1015,6 @@ async def main_async() -> int:
         return 1
     QP.S1.configure(cfg)                            # Part 1's System 1 settings (inbox page, brand logo, viewer)
     bar = Bar(cfg, rt, report)                      # one for the whole life of the bar: a System 2 run survives a rejoin
-    shutil.rmtree(bar.prepared, ignore_errors=True)   # prepared documents of an earlier session (the app was closed)
     worker = asyncio.create_task(bar.work())        # My cases' snapshots, in the background
     beat = asyncio.create_task(heartbeat(report, folder))
     try:
@@ -987,7 +1022,6 @@ async def main_async() -> int:
     finally:
         worker.cancel()
         beat.cancel()
-        shutil.rmtree(bar.prepared, ignore_errors=True)   # temporary: they only live while the app is open
         await pw.stop()                                 # disconnects only: the systems Edge stays open
     return 0
 

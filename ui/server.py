@@ -293,6 +293,26 @@ def snapshot_test_view(c) -> dict:
             "fileName": path.name if st.get("file") else ""}
 
 
+def assistant_cases(c) -> list:
+    """My cases as the side bar keeps them (mine.json), each with its "Needs you" verdict (qc_checks)."""
+    folder = qb().bar_folder(c)
+    import qc_checks as QC                          # noqa: E402  (orchestrator is on the path once qc_bar is loaded)
+    cases = (P.read_json(folder / "mine.json", {}) or {}).get("cases", [])
+    return [{**x, "needs": QC.needs_you(x)} for x in cases]
+
+
+def assistant_case(c, iid: str) -> dict:
+    case = next((x for x in assistant_cases(c) if x["id"] == iid), None)
+    if case is None:
+        raise ValueError("that case is not in your cases any more")
+    snap, path = None, Path(case.get("snapshot") or "")
+    if case.get("snapshot") and path.is_file() and path.stat().st_size <= SNAPSHOT_MAX:
+        snap = P.read_json(path, None)
+    folder = next(iter((qb().bar_folder(c) / "prepared").glob(f"{iid} - *")), None)
+    files = sorted(f.name for f in folder.iterdir() if f.is_file()) if folder else []
+    return {"case": {k: v for k, v in case.items() if k != "snapshot"}, "snapshot": snap, "files": files}
+
+
 def keep_qc_bar() -> None:
     """While the app is open the assistant is always there (user, 2026-12-11): started with the app, started again if
     it stopped - except while a review run drives System 1 itself."""
@@ -865,6 +885,10 @@ def api_get(route: str, q: dict):
         return qb().extracted_csv(qb().bar_folder(c))
     if route == "snapshot/test":                    # the Snapshot screen: the test's progress, then its snapshot
         return snapshot_test_view(c)
+    if route == "assistant/cases":                  # the Assistant screen: your cases, each with its verdict
+        return {"cases": assistant_cases(c)}
+    if route == "assistant/case":                   # one case: everything, with its snapshot and prepared files
+        return assistant_case(c, arg("id"))
     if route == "overview":
         folder = reports_folder(c)
         reports = sorted(({"name": n, "mtime": t} for n, t in names_in(folder).items()

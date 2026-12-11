@@ -78,6 +78,7 @@ def bundle_for(case: dict, folder: Path, snapshot: str = "") -> dict:
                               "createdDate": case.get("created", ""), "receivedDate": case.get("received", ""),
                               "documents": meta}],
             "documentsTable": {k: v for k, v in table.items() if k != "written"},
+            "automaticChecks": case.get("checks") or [],   # the snapshot checks shown to you (qc_checks.py)
             "registerSnapshots": [{"accountNumber": case.get("account", ""), "snapshot": snap}] if snap else [],
             "documents": entries}
 

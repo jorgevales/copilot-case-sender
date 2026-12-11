@@ -111,6 +111,10 @@
     th { text-align: left; font-weight: 500; color: rgb(245 244 240 / .46); padding: 4px 4px }
     td { padding: 5px 4px; border-top: 1px solid rgb(255 255 255 / .06); font-family: "IBM Plex Mono", Consolas, monospace }
     tr.new td { color: #f5f4f0 } tr.old td { color: rgb(245 244 240 / .45) }
+    .verdict { margin-top: 8px; display: flex; gap: 7px; align-items: center; font-size: 12.5px; font-weight: 600; line-height: 1.35 }
+    .verdict.ready { color: #a6f0cf } .verdict.needs { color: #f6d39a } .verdict.wait { color: rgb(245 244 240 / .6); font-weight: 500 }
+    .meta { margin-top: 4px; display: flex; gap: 10px; font-size: 11.5px; color: rgb(245 244 240 / .5); white-space: nowrap; overflow: hidden }
+    .meta span:last-child { overflow: hidden; text-overflow: ellipsis } .meta .okc { color: #a6f0cf } .meta .warnc { color: #f6d39a }
     .switch { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 9px 12px; border-radius: 7px; background: rgb(255 255 255 / .05); font-size: 12.5px }
     .switch .note { margin: 0 }
     .switch button { margin-left: auto; flex: none; width: 44px; height: 24px; border: 0; border-radius: 12px; cursor: pointer; position: relative;
@@ -265,17 +269,25 @@
       const li = el("li", "mine"), top = el("div", "row2")
       top.append(el("span", "acct", m.account || ""), el("span", "type", title(m.type)))
       const idl = el("div", "row2"); idl.append(el("span", "iid", m.id), copyBtn(m.id))
-      const state = el("div", "state " + m.state)
-      if (m.state === "queued" || m.state === "running") state.append(el("span", "spin"))
-      state.append(el("span", "", m.state === "queued" ? (data.signin === false ? `Waiting - sign in to ${S2}` : `${S2} snapshot waiting`)
-        : m.state === "running" ? `${S2} snapshot running` : m.state === "ready" ? "Capture details ready" : `Snapshot problem: ${m.note}`))
-      li.append(top, idl, state)
-      const prep = m.prep || {}
-      if (prep.state) {                             // Prepare all instructions, for this case
-        const p = el("div", "state " + (prep.state === "done" ? "ready" : prep.state === "failed" ? "failed" : prep.state === "check" ? "check" : ""))
-        if (prep.state === "running") p.append(el("span", "spin"))
-        p.append(el("span", "", prep.state === "done" ? "Prepared ✓" + (prep.note ? ` - ${prep.note}` : "") : prep.state === "running" ? "Preparing…" : prep.state === "check" ? `Prepared - ${prep.note}` : `Prepare problem: ${prep.note}`))
-        li.append(p)
+      li.append(top, idl)
+      // a small summary (user, 2026-12-11): the verdict, the latest activity, the checks; the details live in the app
+      const prep = m.prep || {}, needs = m.needs || {}, last = (m.log || []).slice(-1)[0]
+      const busy = m.state === "queued" || m.state === "running" || prep.state === "running"
+      const verdict = el("div", "verdict " + (needs.ready ? "ready" : needs.reasons && needs.reasons.length ? "needs" : "wait"))
+      if (busy) verdict.append(el("span", "spin"))
+      verdict.append(el("span", "", needs.ready ? "Ready for you to submit" : needs.reasons && needs.reasons.length
+        ? `Needs you · ${needs.reasons[0]}` + (needs.reasons.length > 1 ? ` (+${needs.reasons.length - 1})` : "")
+        : m.state === "queued" ? (data.signin === false ? `Waiting - sign in to ${S2}` : `${S2} snapshot waiting`)
+        : m.state === "running" ? `${S2} snapshot running` : prep.state === "running" ? "Preparing…" : "Not prepared yet"))
+      if (needs.reasons && needs.reasons.length) verdict.title = needs.reasons.join("\n")
+      li.append(verdict)
+      const ck = m.checks || []
+      if (ck.length || last) {
+        const meta = el("div", "meta")
+        if (ck.length) { const bad = ck.filter((c) => c.state === "fail" || c.state === "warn").length
+          meta.append(el("span", bad ? "warnc" : "okc", `Checks ${ck.length - bad}/${ck.length}`)); meta.lastChild.title = ck.map((c) => `${c.state === "ok" ? "✓" : c.state === "unknown" ? "?" : "!"} ${c.label}${c.detail ? " - " + c.detail : ""}`).join("\n") }
+        if (last) meta.append(el("span", "", `${new Date(last.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} ${last.text}`))
+        li.append(meta)
       }
       const mc = m.mc || {}
       if (mc.state) {                               // Mission Control's AI review, for this case
@@ -285,6 +297,8 @@
         if (mc.text) { const t = el("div", "ai", mc.text); t.title = "Click to show all of it"; t.onclick = () => t.classList.add("open"); li.append(t) }
       }
       const btns = el("div", "btns")
+      if (data.app) { const d = el("button", "small", "Details"); d.title = "Everything about this case in the app (checks, activity, snapshot)"
+        d.onclick = () => window.open(data.app.replace(/#.*$/, "") + "#assistant/" + encodeURIComponent(m.id), "ccla-app"); btns.append(d) }
       const preparing = (data.prep || {}).state === "running" && ((data.prep || {}).ids || []).includes(m.id)
       if (["done", "check", "failed"].includes(prep.state) && !preparing) {
         const ag = el("button", "small", "Prepare again"); ag.title = "Testing: every step runs again at the next Prepare all instructions (and Mission Control, when it is on)"

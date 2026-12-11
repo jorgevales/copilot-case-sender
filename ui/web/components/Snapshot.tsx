@@ -17,7 +17,7 @@ const tone = (outcome?: string) => outcome === "Extracted successfully" ? "ok" :
 
 export function Snapshot({ system2 }: { system2: string }) {
   const [account, setAccount] = useState(""), [client, setClient] = useState(""), [keep, setKeep] = useState(false)
-  const [problem, setProblem] = useState(""), [pick, setPick] = useState("summary")
+  const [problem, setProblem] = useState("")
   const poll = usePoll(() => get<Test>("snapshot/test").catch(() => ({} as Test)), 1500)
   const t = poll.data || {}
   const busy = !!t.running
@@ -26,21 +26,6 @@ export function Snapshot({ system2 }: { system2: string }) {
     post("snapshot/test", { account, client, keep }).then(() => poll.setData({ state: "checking", text: "Starting", account: account.trim().toUpperCase(), running: true })).catch((e) => setProblem(String(e.message || e)))
   }
   const snap = t.snapshot
-  // the side list: the three blocks, then every account-detail section with its outcome
-  const items = useMemo(() => {
-    if (!snap) return []
-    const details = snap[BLOCK_DETAILS] || {}
-    return [
-      { id: "summary", label: "Account Summary", sub: "", tone: "ok" },
-      { id: "parties", label: "Interested Parties", sub: `${(snap[BLOCK_PARTIES] || []).length}`, tone: "ok" },
-      { id: "links", label: "Party links", sub: `${(snap[BLOCK_LINKS] || []).length}`, tone: "ok" },
-      ...Object.entries(details).map(([name, e]: [string, any]) => ({ id: "d:" + name, label: name, sub: e?.completeness?.outcome || "", tone: tone(e?.completeness?.outcome) })),
-    ]
-  }, [snap])
-  useEffect(() => { if (snap && !items.some((i) => i.id === pick)) setPick("summary") }, [snap, items, pick])
-  const shown = !snap ? null : pick === "summary" ? snap["Account Summary"] : pick === "parties" ? snap[BLOCK_PARTIES]
-    : pick === "links" ? snap[BLOCK_LINKS] : (snap[BLOCK_DETAILS] || {})[pick.slice(2)]
-  const failed = items.filter((i) => i.id.startsWith("d:") && !OK.includes(i.sub)).length
 
   return (
     <div>
@@ -73,35 +58,56 @@ export function Snapshot({ system2 }: { system2: string }) {
           text={busy ? `Sign in to ${system2} in the systems Edge if it asks. The snapshot shows here when it is ready.`
             : `Type an account number and press Fetch snapshot. It opens ${system2} in the systems Edge if needed.`} />
       ) : (
-        <div className="grid grid-cols-[270px_1fr] gap-6">
-          <aside className="card sticky top-6 h-fit p-2">
-            <div className="break-all px-3 pb-2 pt-2.5 text-[12px] text-ink-3">
-              {t.fileName}{t.state === "failed" && <div className="mt-1 text-[#ffb4b4]">Not saved for runs: {failed} section{failed === 1 ? "" : "s"} not captured</div>}
-            </div>
-            {items.map((i) => (
-              <button key={i.id} onClick={() => setPick(i.id)}
-                className={cx("relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] transition-colors",
-                  pick === i.id ? "text-ink" : "text-ink-2 hover:text-ink")}>
-                {pick === i.id && <motion.span layoutId="snap-pick" transition={snappy} className="absolute inset-0 rounded-lg bg-white/[.07]" />}
-                <span className="relative"><Dot tone={i.tone as any} /></span>
-                <span className="relative min-w-0 flex-1 truncate">{i.label}</span>
-                {i.sub && !i.id.startsWith("d:") && <span className="relative text-[11.5px] text-ink-3">{i.sub}</span>}
-              </button>
-            ))}
-            <button onClick={() => navigator.clipboard.writeText(JSON.stringify(snap, null, 1))}
-              className="mt-2 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-[12.5px] text-ink-3 hover:text-ink">
-              <Copy className="h-3.5 w-3.5" /> Copy the whole snapshot (JSON)
-            </button>
-          </aside>
-          <AnimatePresence mode="wait">
-            <motion.section key={pick} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: { duration: 0.1 } }}
-              transition={snappy} className="card min-w-0 p-6">
-              <h2 className="mb-1 text-[20px] font-semibold">{items.find((i) => i.id === pick)?.label}</h2>
-              {pick.startsWith("d:") ? <Section entry={shown} /> : <Value v={shown} />}
-            </motion.section>
-          </AnimatePresence>
-        </div>
+        <SnapshotView snap={snap} note={t.fileName} failedNote={t.state === "failed"} />
       )}
+    </div>
+  )
+}
+
+/** A snapshot read out: a side list of its blocks and sections (a dot per outcome) and the chosen one as tables. */
+export function SnapshotView({ snap, note, failedNote }: { snap: any; note?: string; failedNote?: boolean }) {
+  const [pick, setPick] = useState("summary")
+  const items = useMemo(() => {
+    const details = snap[BLOCK_DETAILS] || {}
+    return [
+      { id: "summary", label: "Account Summary", sub: "", tone: "ok" },
+      { id: "parties", label: "Interested Parties", sub: `${(snap[BLOCK_PARTIES] || []).length}`, tone: "ok" },
+      { id: "links", label: "Party links", sub: `${(snap[BLOCK_LINKS] || []).length}`, tone: "ok" },
+      ...Object.entries(details).map(([name, e]: [string, any]) => ({ id: "d:" + name, label: name, sub: e?.completeness?.outcome || "", tone: tone(e?.completeness?.outcome) })),
+    ]
+  }, [snap])
+  useEffect(() => { if (!items.some((i) => i.id === pick)) setPick("summary") }, [items, pick])
+  const shown = pick === "summary" ? snap["Account Summary"] : pick === "parties" ? snap[BLOCK_PARTIES]
+    : pick === "links" ? snap[BLOCK_LINKS] : (snap[BLOCK_DETAILS] || {})[pick.slice(2)]
+  const failed = items.filter((i) => i.id.startsWith("d:") && !OK.includes(i.sub)).length
+  return (
+    <div className="grid grid-cols-[270px_1fr] gap-6">
+      <aside className="card sticky top-6 h-fit p-2">
+        {(note || failedNote) && <div className="break-all px-3 pb-2 pt-2.5 text-[12px] text-ink-3">
+          {note}{failedNote && <div className="mt-1 text-[#ffb4b4]">Not saved for runs: {failed} section{failed === 1 ? "" : "s"} not captured</div>}
+        </div>}
+        {items.map((i) => (
+          <button key={i.id} onClick={() => setPick(i.id)}
+            className={cx("relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] transition-colors",
+              pick === i.id ? "text-ink" : "text-ink-2 hover:text-ink")}>
+            {pick === i.id && <motion.span layoutId="snap-pick" transition={snappy} className="absolute inset-0 rounded-lg bg-white/[.07]" />}
+            <span className="relative"><Dot tone={i.tone as any} /></span>
+            <span className="relative min-w-0 flex-1 truncate">{i.label}</span>
+            {i.sub && !i.id.startsWith("d:") && <span className="relative text-[11.5px] text-ink-3">{i.sub}</span>}
+          </button>
+        ))}
+        <button onClick={() => navigator.clipboard.writeText(JSON.stringify(snap, null, 1))}
+          className="mt-2 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-[12.5px] text-ink-3 hover:text-ink">
+          <Copy className="h-3.5 w-3.5" /> Copy the whole snapshot (JSON)
+        </button>
+      </aside>
+      <AnimatePresence mode="wait">
+        <motion.section key={pick} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: { duration: 0.1 } }}
+          transition={snappy} className="card min-w-0 p-6">
+          <h2 className="mb-1 text-[20px] font-semibold">{items.find((i) => i.id === pick)?.label}</h2>
+          {pick.startsWith("d:") ? <Section entry={shown} /> : <Value v={shown} />}
+        </motion.section>
+      </AnimatePresence>
     </div>
   )
 }

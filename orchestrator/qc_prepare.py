@@ -3,7 +3,7 @@
 For each of your cases not prepared yet, in the System 1 tab, one case at a time, the way Part 1 drives System 1:
   1. find it in My Inbox (search its instruction ID, click its one View) and check its Overview   - Part 1's own steps
   2. Documents: download every Received Document; History: download the Audit Trail             - Part 1's own steps
-     (into a temporary folder on S:, deleted when the case is ended or the app closes; later they will go to a new
+     (into a folder on S:, kept until the case is ended or unassigned; later they will go to a new
      Mission Control workflow)
   2b. Multiple And Duplicates, only when its sidebar entry shows the "Has Warnings" icon: PROCEED when it says no
      duplicates, else the case is marked for a person

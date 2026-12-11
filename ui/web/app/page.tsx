@@ -18,11 +18,12 @@ import { ClearAll } from "@/components/ClearAll"
 import { BamExplorer } from "@/components/explore/BamExplorer"
 import { Settings } from "@/components/Settings"
 import { Snapshot } from "@/components/Snapshot"
+import { Assistant } from "@/components/Assistant"
 
-const VIEWS = ["landing", "tools", "settings", "home", "run", "live", "mc", "map", "report", "snapshot", "clean", "explore"] as const
+const VIEWS = ["landing", "tools", "settings", "home", "run", "live", "mc", "map", "report", "snapshot", "clean", "explore", "assistant"] as const
 export type View = (typeof VIEWS)[number]
 // Each screen is a step in the browser's history (#mc, #run ...), so the browser's Back / Forward move between screens.
-const fromHash = (): View => (VIEWS as readonly string[]).includes(location.hash.slice(1)) ? location.hash.slice(1) as View : "landing"
+const fromHash = (): View => { const v = location.hash.slice(1).split("/")[0]; return (VIEWS as readonly string[]).includes(v) ? v as View : "landing" }   // #assistant/<case>
 type Names = { system1: string; system2: string }
 
 // Each module is a card on the tools page; its screens become the tabs of the top bar once it is open.
@@ -42,6 +43,11 @@ const MODULES: { group: string; title: (n: Names) => string; text: (n: Names) =>
       { id: "snapshot", label: "Snapshot test" },
       { id: "clean", label: "Clear all" },
     ],
+  },
+  {
+    group: "Processor assistant", title: () => "Processor assistant", art: "/art/step-check.webp", testing: true,
+    text: (n) => `Everything the ${n.system1} side bar does for your cases: what needs you, the automatic checks, a live activity log and the snapshot.`,
+    screens: [{ id: "assistant", label: "My cases" }],
   },
   {
     group: "Population", title: (n) => `Explore ${n.system1} queues`, art: "/art/step-gather.webp",
@@ -117,6 +123,7 @@ export default function Page() {
                       {view === "map" && <MapView runs={overview.data?.runs || []} focus={focusRun} system1={names.system1} />}
                       {view === "report" && <Report />}
                       {view === "snapshot" && <Snapshot system2={names.system2} />}
+                      {view === "assistant" && <Assistant system2={names.system2} />}
                       {view === "clean" && <ClearAll job={job} onNewRun={() => go("run")} />}
                       {view === "explore" && <BamExplorer system1={names.system1} system2={names.system2} />}
                       {view === "settings" && <Settings names={names} configured={envPoll.data?.configured}

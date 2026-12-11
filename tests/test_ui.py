@@ -409,6 +409,7 @@ def test_a_second_window_never_shares_the_port_of_the_first():
 
 sys.path.insert(0, str(TP.PROJECT / "orchestrator"))
 import qc_bar as QB                                  # noqa: E402
+QB.notify = lambda *a, **k: False                     # tests never pop a Windows notification
 
 
 def test_the_side_bar_plans_one_system2_case_per_account_with_its_client_number():
@@ -1399,4 +1400,83 @@ def test_snapshot_test_fetches_one_account_fresh_and_the_app_shows_it(base, monk
     assert view["state"] == "done" and view["snapshot"]["Account Summary"] == {"sections": {}} and "file" not in view
     with pytest.raises(ValueError, match="account"):
         UI.start_snapshot_test(cfg, {"account": " "})
+
+
+# ---- Automatic checks, "Needs you", activity log, notifications
+
+def checks_snapshot(**over):
+    d = {"05 Banking Details": {"Bank Accounts": [{"Bank Account Label": "BANK ACCOUNT 1", "Settlements Account": "Yes"}]},
+         "07 Suspended Activity": {"Payments": {"Withdrawals": False}, "Transactional": {"Sells": False}},
+         "09 Flags and Custom Details": {"General": {"Gone Away": {"Active": False, "History": ""}}},
+         "10 Portfolio": {"Holdings": [{"columns": ["Instrument", "Market Value"], "rows": [{"Instrument": "FUND ALPHA INCOME", "Market Value": "£10,000.00"}]}]},
+         "11 Deals": {"Deals": []}}
+    d.update(over)
+    return {"Nine Account Detail Sections": {k: {"data": v} for k, v in d.items()}}
+
+
+def test_snapshot_checks_pass_fail_and_never_guess():
+    import qc_checks as QC
+    case = {"type": "REPURCHASE", "fund": "Fund Alpha Income", "amount": "£2,500.00"}
+    got = {c["id"]: c["state"] for c in QC.checks(case, checks_snapshot())}
+    assert got == {"fund": "ok", "amount": "ok", "suspended": "ok", "flags": "ok", "bank": "ok", "duplicate": "ok"}
+    bad = QC.checks({**case, "amount": "£20,000.00"}, checks_snapshot(**{
+        "07 Suspended Activity": {"Payments": {"Withdrawals": False}, "Transactional": {"Sells": True}},
+        "09 Flags and Custom Details": {"Fund": {"CCLA Managed Fund": {"Active": True}}},
+        "05 Banking Details": {"Bank Accounts": [{"Settlements Account": "No"}]},
+        "11 Deals": {"Deals": [{"Fund Name": "FUND ALPHA INCOME", "Net Consideration": "£20,000.00", "Date Created": "D1"}]}}))
+    states = {c["id"]: c["state"] for c in bad}
+    assert states == {"fund": "ok", "amount": "fail", "suspended": "fail", "flags": "fail", "bank": "warn", "duplicate": "warn"}
+    assert all(c.get("issue") for c in bad if c["state"] in ("warn", "fail"))
+    unknown = {c["id"]: c["state"] for c in QC.checks({"type": "REPURCHASE", "fund": "", "amount": "?"}, {"Nine Account Detail Sections": {}})}
+    assert unknown["fund"] == unknown["amount"] == unknown["suspended"] == "unknown"           # unread = unknown, never a pass
+    assert QC.checks(case, None)[0]["state"] == "unknown"
+
+
+def test_needs_you_lists_what_a_person_must_look_at():
+    import qc_checks as QC
+    ok = {"prep": {"state": "done"}, "checks": [{"label": "Fund is held", "state": "ok"}]}
+    assert QC.needs_you(ok) == {"ready": True, "reasons": [], "waiting": False}
+    n = QC.needs_you({**ok, "prep": {"state": "check", "note": "check by hand: Multiple And Duplicates; warning on: Notes"},
+                      "checks": [{"label": "No active flags", "state": "warn", "issue": "Active flag: Vulnerable"}]})
+    assert not n["ready"] and n["reasons"] == ["check by hand: Multiple And Duplicates", "warning on: Notes", "Active flag: Vulnerable"]
+    assert QC.needs_you({"state": "queued"})["waiting"]
+
+
+def test_a_ready_snapshot_runs_the_checks_and_logs_it_on_the_case(base, monkeypatch):
+    import asyncio
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
+    bar = QB.Bar(cfg, None)
+    told = []
+    monkeypatch.setattr(QB, "notify", lambda title, text: told.append(text))
+    bar.add_mine([{"id": "R1", "account": "AB1", "type": "REPURCHASE", "fund": "Fund Alpha Income", "amount": "£100.00", "created": "C"}], "test")
+    assert bar.mine()[0]["created"] == "C" and bar.mine()[0]["log"][0]["text"] == "Added to My cases (test)"
+
+    async def run_part2(plan):
+        paths = QB.P.Paths.new_run(cfg.runtime_root, cfg.cases_root).create()
+        target = paths.snapshot("AB1", QB.P.today())
+        QB.P.write_json(target, {**checks_snapshot(), "Account Summary": {"sections": {}}})
+        return paths, ""
+    monkeypatch.setattr(bar, "run_part2", run_part2)
+    asyncio.run(bar.run_batch(bar.mine()))
+    c = bar.mine()[0]
+    assert {k["id"] for k in c["checks"]} >= {"fund", "amount", "flags"} and any("Checks:" in e["text"] for e in c["log"])
+    assert told and "AB1" not in " ".join(told)                                      # counts only, never an account
+    for i in range(100):
+        bar.log("R1", f"step {i}")
+    assert len(bar.mine()[0]["log"]) == 80
+    assert any("Customer ID" in r for r in bar.view()["mine"][0]["needs"]["reasons"])   # no Capture values: it needs you
+
+
+def test_notifications_never_take_focus_and_carry_text_only_in_the_environment():
+    import notify as N
+    seen = {}
+    N.notify("Title", "Prepared 2 of 2", run=lambda cmd, **k: seen.update(cmd=cmd, **k))
+    if seen:                                                                          # Windows only
+        assert "Prepared" not in " ".join(seen["cmd"]) and seen["env"]["CCLA_TEXT"] == "Prepared 2 of 2"
+        assert seen["creationflags"] and "Hidden" in seen["cmd"]
+
+
+def test_prepared_files_are_kept_when_the_assistant_starts_or_stops():
+    src = (TP.Path(QB.__file__)).read_text("utf-8")
+    assert "rmtree(bar.prepared" not in src                                          # only Case ended / Unassign remove them
 
