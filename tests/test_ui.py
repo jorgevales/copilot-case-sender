@@ -633,7 +633,8 @@ def test_a_newer_side_bar_takes_over_and_the_older_one_stops(base):
 
 # ---- Prepare all instructions (orchestrator/qc_prepare.py) with a stand-in System 1
 
-def fake_system1(monkeypatch, has_capture=True, all_good=None, all_good_navigates=False, warnings=(), md_text=True):
+def fake_system1(monkeypatch, has_capture=True, all_good=None, all_good_navigates=False, warnings=(), md_text=True,
+                 opens_on_questions=False):
     """Part 1's own steps are stood in for (they have their own tests); the page answers the new steps' scripts."""
     import qc_prepare as QP
     log = []
@@ -688,8 +689,17 @@ def fake_system1(monkeypatch, has_capture=True, all_good=None, all_good_navigate
     class Page:
         context = None
         opened = None
+        listeners = []
+
+        def on(self, event, fn):
+            self.listeners.append(fn)
+
+        def remove_listener(self, event, fn):
+            self.listeners.remove(fn)
 
         async def evaluate(self, js, arg=None):
+            if js == QP.CHECKLISTS_ENTRY_JS:
+                return self.opened in ("Checklists", "questions")
             if js == QP.SIDEBAR_HAS_JS:
                 return arg != "Capture" or has_capture
             if js == QP.DOCUMENTS_OPEN_JS:
@@ -697,7 +707,7 @@ def fake_system1(monkeypatch, has_capture=True, all_good=None, all_good_navigate
             if js == QP.HISTORY_OPEN_JS:
                 return self.opened == "History"
             if js == QP.SIDEBAR_CLICK_JS:
-                self.opened = arg
+                self.opened = "questions" if arg == "Checklists" and opens_on_questions else arg
                 log.append(f"sidebar {arg}")
                 return True
             if js == QP.CAPTURE_READY_JS:
@@ -711,9 +721,9 @@ def fake_system1(monkeypatch, has_capture=True, all_good=None, all_good_navigate
                 log.append("Open All")
                 self.opened = "checklists open"
                 return True
-            if js == QP.CHECKLISTS_READY_JS:          # the tabs and 3 questions, a moment after Open All
+            if js == QP.CHECKLISTS_READY_JS:          # the MANUAL ... words, a moment after Open All
                 self.looks = getattr(self, "looks", 0) + 1
-                return 3 if self.opened == "checklists open" and self.looks > 2 else 0
+                return self.opened == "checklists open" and self.looks > 2
             if js == QP.WARNINGS_JS:
                 return list(warnings)
             if js == QP.MD_OPEN_JS:
@@ -731,7 +741,9 @@ def fake_system1(monkeypatch, has_capture=True, all_good=None, all_good_navigate
             if js == QP.RUN_ALL_GOOD:
                 log.append(f"all good {arg}")
                 self.opened = "Checklists"              # the userscripts end on the checklists view
-                if all_good_navigates:
+                if all_good_navigates:              # its message was sent as a console line, then Back reloaded
+                    for fn in list(self.listeners):
+                        fn(types.SimpleNamespace(text=QP.SAID + '{"text": "done", "ok": true}'))
                     raise RuntimeError("Execution context was destroyed")
                 return all_good if all_good is not None else [{"text": "done", "ok": True}]
             raise AssertionError(js[:60])
@@ -1202,9 +1214,37 @@ def test_the_new_page_scripts_run_in_a_real_browser(base):
             p = await b.new_page()
             await p.set_content(f"<html><body><div id='aua-hub-sidebar-sections'>{side}</div>{content}<ul>{tabs}</ul>{question * 2}</body></html>")
             got = [await p.evaluate(QP.WARNINGS_JS), await p.evaluate(QP.MD_OPEN_JS), await p.evaluate(QP.MD_CLEAR_JS),
-                   await p.evaluate(QP.CLICK_PROCEED_JS), await p.evaluate(QP.PROCEED_JS), await p.evaluate(QP.CHECKLISTS_READY_JS)]
-            await p.set_content("<html><body><ul><li role='tab' title='MANUAL'>MANUAL</li></ul>" + question + "</body></html>")
-            got.append(await p.evaluate(QP.CHECKLISTS_READY_JS))                               # ADHOC / AUTOMATED not there yet
+                   await p.evaluate(QP.CLICK_PROCEED_JS), await p.evaluate(QP.PROCEED_JS), await p.evaluate(QP.CHECKLISTS_READY_JS),
+                   await p.evaluate(QP.CHECKLISTS_ENTRY_JS)]
+            await p.set_content("<html><body><div id='aua-hub-sidebar-sections'><span>Details</span></div><button>Open All</button></body></html>")
+            got += [await p.evaluate(QP.CHECKLISTS_READY_JS), await p.evaluate(QP.CHECKLISTS_ENTRY_JS)]   # sidebar words do not count
+            await p.set_content("<html><body><div><b>Details</b></div></body></html>")
+            got.append(await p.evaluate(QP.CHECKLISTS_READY_JS))
+            said = []
+            p.on("console", lambda m: said.append(m.text))
+            await p.evaluate(QP.RUN_ALL_GOOD, "purchase")                                       # the real script, on an empty page
             await b.close()
-            return got
-    assert asyncio.run(go()) == [["Multiple And Duplicates"], True, True, True, False, 2, 0]
+            return got, said
+    got, said = asyncio.run(go())
+    assert got == [["Multiple And Duplicates"], True, True, True, False, True, True, False, True, True], got
+    assert any(t.startswith(QP.SAID) for t in said), said                                  # its result is heard even if the page goes
+
+def test_checklists_already_open_on_the_questions_run_all_good_without_open_all(base, monkeypatch):
+    import asyncio
+    QP, page, log = fake_system1(monkeypatch, opens_on_questions=True)
+    _, note = asyncio.run(QP.prepare_case(None, page, {"id": "Q1", "type": "REPURCHASE"}, base / "prepared", lambda t: None))
+    assert "Open All" not in log and "all good repo" in log and log[-1] == "CCLA logo", log
+
+
+def test_all_good_that_leaves_the_page_without_a_result_is_not_ticked(base, monkeypatch):
+    import asyncio
+    QP, page, log = fake_system1(monkeypatch)
+
+    async def gone_page(context, page, kind):                  # System 1 threw an error page mid-run: nothing heard
+        log.append("all good " + kind)
+        return page, []
+    monkeypatch.setattr(QP, "run_all_good", gone_page)
+    case = {"id": "Q1", "type": "PURCHASE"}
+    with pytest.raises(RuntimeError, match="did not finish"):
+        asyncio.run(QP.prepare_case(None, page, case, base / "prepared", lambda t: None))
+    assert "allgood" not in case["steps"]                      # the retry runs it again

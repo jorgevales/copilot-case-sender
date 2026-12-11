@@ -19,6 +19,7 @@ Every finished step is ticked on the case: a retry skips it.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 import sys
@@ -35,9 +36,12 @@ import system1_documents as S1                     # noqa: E402  Part 1: My Inbo
 FILL_JS = (HERE / "qc_fill.js").read_text("utf-8")
 ALLGOOD_JS = (HERE / "qc_allgood.js").read_text("utf-8")
 # the userscripts run once on the page with an invisible stand-in for their button; what they would have shown in an
-# alert comes back as [{text, ok}]
+# alert comes back as [{text, ok}] - and each one is also sent as a console line at once, so it is not lost when the
+# script's own Back (Repo) reloads the page before the answer comes back
+SAID = "__ccla_allgood__:"
 RUN_ALL_GOOD = ("async (kind) => {\n" + ALLGOOD_JS + "\nconst said = []; const trigger = document.createElement('button');"
-                " trigger.textContent = 'All good'; await ALL_GOOD[kind](trigger, (text, ok) => said.push({ text, ok: !!ok }));"
+                " trigger.textContent = 'All good'; await ALL_GOOD[kind](trigger, (text, ok) => { said.push({ text, ok: !!ok });"
+                " try { console.debug('" + SAID + "' + JSON.stringify({ text, ok: !!ok })) } catch {} });"
                 " return said\n}")
 KIND = {"REPURCHASE": "repo", "TRANSFER": "repo", "PURCHASE": "purchase"}   # a Transfer has Repo's questions (user)
 GONE = ("context", "navigat", "detached", "target closed")
@@ -180,12 +184,15 @@ _OUTSIDE = ("const sb=document.querySelector('#aua-hub-sidebar-sections');const 
             "[class*=HubMainContainer],[class*=ContentNextToSidebar]')].filter(e=>!sb||!sb.contains(e)).map(e=>e.innerText||e.textContent||'').join(' ');")
 DOCUMENTS_OPEN_JS = "()=>{" + _OUTSIDE + "return /Received Documents|Document Name/.test(out)}"
 HISTORY_OPEN_JS = "()=>{" + _OUTSIDE + "return /Audit Trail|Audit Trial|Download Audit Trail|View Process/.test(out)}"
-# After Open All: the tabs MANUAL, AUTOMATED and ADHOC (BUSINESS only sometimes) are there and the questions show ->
-# how many questions (0 = not loaded yet).  All good only starts once this number holds still: started earlier, System 1
-# throws an error page and goes back to My Inbox (user, 2026-12-11).
-CHECKLISTS_READY_JS = ("()=>{" + _VISIBLE + "const tab=t=>[...document.querySelectorAll('li[role=\"tab\"][title=\"'+t+'\"]')].some(visible);"
-                       "if(!['MANUAL','AUTOMATED','ADHOC'].every(tab))return 0;"
-                       "return [...document.querySelectorAll('section[data-fnz-studio-rendered-behavior=\"SUMMARY\"]')].filter(s=>visible(s)&&s.querySelector('input[role=\"combobox\"]')).length}")
+# After Open All: any of the words MANUAL, AUTOMATED, ADHOC, BUSINESS or Details shows (outside the sidebar) = the
+# checklists are there and All good runs (user, 2026-12-11: started before them, System 1 throws an error page)
+CHECKLISTS_READY_JS = ("()=>{" + _VISIBLE + "const sb=document.querySelector('#aua-hub-sidebar-sections');"
+                       "const words=['manual','automated','adhoc','business','details'];"
+                       "return [...document.querySelectorAll('body *')].some(e=>!(sb&&sb.contains(e))&&visible(e)&&("
+                       "(e.getAttribute('role')==='tab'&&words.includes(clean(e.getAttribute('title'))))||(!e.children.length&&words.includes(clean(e.textContent)))))}")
+# the checklist questions themselves (the All good scripts' own selector): a case can open straight on them
+QUESTIONS_JS = ("()=>{" + _VISIBLE + "return [...document.querySelectorAll('section[data-fnz-studio-rendered-behavior=\"SUMMARY\"]')].some(visible)}")
+CHECKLISTS_ENTRY_JS = "()=>(" + OPEN_ALL_JS + ")()||(" + QUESTIONS_JS + ")()"
 
 # The sidebar's "Has Warnings" icons -> the labels of the sections that show one (an entry = the nearest block around
 # its label holding no other section's label)
@@ -266,19 +273,39 @@ async def fill(context, page, capture: dict):
 
 
 async def checklists_ready(context, page, seconds: float = 60):
-    """Open All -> wait until the tabs and the questions are there and their number held still for 1.5 s."""
-    end, last, since = time.monotonic() + seconds, -1, time.monotonic()
-    while time.monotonic() < end:
+    """Open All -> wait until one of the words MANUAL / AUTOMATED / ADHOC / BUSINESS / Details shows."""
+    page, ok = await wait_until(context, page, CHECKLISTS_READY_JS, seconds)
+    if not ok:
+        raise TimeoutError("the checklists (MANUAL / AUTOMATED / ADHOC / BUSINESS / Details) did not show after Open All")
+    return page
+
+
+async def run_all_good(context, page, kind: str) -> tuple:
+    """Run the All good script once on the page -> (page, what it said).  Its messages are also heard as console
+    lines, so a result is kept even when its own Back reloads the page before the script can answer."""
+    heard = []
+
+    def listen(msg):
         try:
-            page, n = await step(context, page, CHECKLISTS_READY_JS, None, 5)
-        except Exception:
-            n = 0
-        if n != last:
-            last, since = n, time.monotonic()
-        elif n and time.monotonic() - since >= 1.5:
-            return page
-        await asyncio.sleep(0.25)
-    raise TimeoutError("the checklists (MANUAL / AUTOMATED / ADHOC and their questions) did not load after Open All")
+            if msg.text.startswith(SAID):
+                heard.append(json.loads(msg.text[len(SAID):]))
+        except Exception:                           # noqa: BLE001 - never break the page's other messages
+            pass
+    page = await pointer(context, await S1.live(context, page), True)
+    page.on("console", listen)
+    said = None
+    try:
+        said = await asyncio.wait_for(page.evaluate(RUN_ALL_GOOD, kind), 240)
+    except Exception as exc:
+        if not gone(exc):
+            raise
+    finally:
+        try:
+            page.remove_listener("console", listen)
+        except Exception:                           # noqa: BLE001
+            pass
+        page = await pointer(context, page, False)
+    return page, said if said is not None else heard
 
 
 async def duplicates(context, page, say, notes: list, tick) -> object:
@@ -357,27 +384,20 @@ async def prepare_case(context, page, case: dict, folder_root: Path, say, on_tic
     kind = KIND.get(str(case.get("type") or "").strip().upper())
     if "allgood" not in steps:
         say("checklists")
-        page, _ = await open_sidebar(context, page, "Checklists", OPEN_ALL_JS)
-        page, _ = await step(context, page, CLICK_OPEN_ALL_JS)
-        page = await checklists_ready(context, page)
+        page, _ = await open_sidebar(context, page, "Checklists", CHECKLISTS_ENTRY_JS)
+        page, has_open_all = await step(context, page, OPEN_ALL_JS)
+        if has_open_all:                            # else the questions are open already: All good runs straight away
+            page, _ = await step(context, page, CLICK_OPEN_ALL_JS)
+            page = await checklists_ready(context, page)
         if not kind:
             notes.append("no All good for this type - checklists left for you")
         else:
             say("All good " + ("Purchase" if kind == "purchase" else "Repo"))
-            page = await pointer(context, await S1.live(context, page), True)
-            said = None
-            try:                                    # started once per try; ticked once it ended well
-                said = await asyncio.wait_for(page.evaluate(RUN_ALL_GOOD, kind), 240)
-            except Exception as exc:
-                if not gone(exc):                   # Repo's own Back moved the page: judged by the view below
-                    raise
-            finally:
-                page = await pointer(context, page, False)
-            if said is not None and (not said or not all(s.get("ok") for s in said)):
+            page, said = await run_all_good(context, page, kind)   # once per try; ticked only when it ended well
+            if not said:
+                raise RuntimeError("All good did not finish: System 1 left the page while it ran (it is run again on the retry)")
+            if not all(s.get("ok") for s in said):
                 raise RuntimeError("All good: " + " | ".join(s.get("text", "") for s in said)[:400])
-            page, back = await wait_until(context, page, OPEN_ALL_JS, 30)
-            if not back:
-                raise TimeoutError("All good ended but the checklists view (Open All) did not come back")
             tick("allgood")
     say("back to My Inbox")
     page = await S1.return_to_my_inbox(context, page, events)
