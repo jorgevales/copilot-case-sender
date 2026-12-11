@@ -376,7 +376,29 @@
       call(running ? "prepare-stop" : "prepare").then(refresh) }
     icon.onclick = () => show(false)
     tab.onclick = () => show(true)
-    const timer = setInterval(refresh, 1500)
+    // My Inbox: System 1's top header (logo, My Inbox, the instruction search, notifications, profile) stays uncovered - the
+    // bar starts under it.  The header = a fixed/sticky (or <header> / banner) block at the very top, spanning most of the
+    // width.  Inside an instruction (its section sidebar is there) the bar keeps its full height (user, 2026-12-11).
+    const headerBottom = () => {
+      const side = document.getElementById("aua-hub-sidebar-sections")
+      if (side && side.getClientRects().length) return 0
+      let bottom = 0
+      for (const x of [0.1, 0.3, 0.5]) {
+        for (let n of document.elementsFromPoint(innerWidth * x, 4)) {
+          for (; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+            if (n === host) break
+            const r = n.getBoundingClientRect(), pos = getComputedStyle(n).position
+            if (r.top <= 1 && r.height >= 30 && r.height <= 200 && r.width >= innerWidth * 0.6
+                && (pos === "fixed" || pos === "sticky" || n.tagName === "HEADER" || n.getAttribute("role") === "banner")) bottom = Math.max(bottom, r.bottom)
+          }
+        }
+      }
+      return Math.round(bottom)
+    }
+    const fit = () => { const top = headerBottom(); bar.style.top = top + "px"; bar.style.height = `calc(100vh - ${top}px)` }
+    window.addEventListener("resize", fit)
+    const timer = setInterval(() => { fit(); refresh() }, 1500)
+    fit()
     show(open); paint(); refresh()
     } catch (e) {                                   // tell qc_bar.py (it goes into the report), never break the page
       try { console.debug("__ccla_qc__:" + JSON.stringify({ id: "error", action: "error", payload: String((e && e.message) || e) })) } catch {}

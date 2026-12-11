@@ -909,7 +909,7 @@ def test_the_panel_builds_in_a_real_browser_without_an_error(base):
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Security-Policy", "default-src 'self'; require-trusted-types-for 'script'")
             self.end_headers()
-            self.wfile.write(b"<!doctype html><html><body><h1>My Inbox</h1></body></html>")
+            self.wfile.write(b"<!doctype html><html><body><div id='hdr'><input id='search'></div><h1>My Inbox</h1></body></html>")
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     origin = f"http://127.0.0.1:{srv.server_address[1]}/"
@@ -922,6 +922,8 @@ def test_the_panel_builds_in_a_real_browser_without_an_error(base):
             p.on("console", lambda m: said.append(m.text))
             p.on("pageerror", lambda e: said.append("pageerror " + str(e)))
             await p.goto(origin + "inbox")
+            await p.evaluate("() => { document.body.style.margin = '0'; Object.assign(document.getElementById('hdr').style,"
+                             " { position: 'fixed', top: '0', left: '0', right: '0', height: '64px' }) }")   # My Inbox's fixed header
             await p.evaluate(QB.script_for(origin))
             await asyncio.sleep(0.5)
             data = {"rows": [{"id": "Q1", "type": "PURCHASE", "account": "PS1", "client": "C1", "assigned": "ROLE:QCOfficer", "stage": "QC"}],
@@ -937,11 +939,19 @@ def test_the_panel_builds_in_a_real_browser_without_an_error(base):
                     await p.evaluate(QB.ANSWER, [req["id"], data])
             await asyncio.sleep(0.5)
             ok = await p.evaluate(QB.HAS_BAR)
+            # System 1's fixed header stays uncovered (its search usable): the bar starts under it
+            point = "() => [document.elementFromPoint(innerWidth - 60, 30).id, document.elementFromPoint(innerWidth - 60, 200).id]"
+            under = await p.evaluate(point)
+            await p.evaluate("() => { const s = document.createElement('div'); s.id = 'aua-hub-sidebar-sections'; s.textContent = 'Overview';"
+                             " document.body.append(s) }")                         # inside an instruction: full height again
+            await asyncio.sleep(1.8)
+            under += await p.evaluate(point)
             await b.close()
-            return ok, [x for x in said if '"action":"error"' in x or x.startswith("pageerror")]
-    ok, errors = asyncio.run(go())
+            return ok, [x for x in said if '"action":"error"' in x or x.startswith("pageerror")], under
+    ok, errors, under = asyncio.run(go())
     srv.shutdown()
     assert ok and not errors, errors
+    assert under == ["hdr", "ccla-qc-bar", "ccla-qc-bar", "ccla-qc-bar"], under
 
 
 def test_the_overview_check_needs_only_the_instruction_id_and_decides_at_once(monkeypatch):
