@@ -438,7 +438,10 @@ def test_a_mandatory_page_not_captured_writes_nothing(p2, base):
     details["08 Future Dated Instructions"] = parse(p2, "08 Future Dated Instructions", html("<p>Welcome</p>"))
     with pytest.raises(p2.DetailsIncomplete, match="05 Banking Details, 08 Future Dated Instructions"):
         p2.write_result(target, "AB1", summary(), [], [], details)
-    assert not target.exists() and not list(base.iterdir())
+    kept = target.with_name(target.stem + ".incomplete.json")       # what was read: kept for review, never reused
+    assert not target.exists() and [f.name for f in base.iterdir()] == [kept.name]
+    assert json.loads(kept.read_text("utf-8"))["Nine Account Detail Sections"]["05 Banking Details"]["completeness"]["outcome"] == "Request failed"
+    kept.unlink()
     assert p2.detail_tally(details) == {"extracted": 9, "confirmed_empty": 0, "not_found": 0, "failed": 2,
                                         "failed_sections": ["05 Banking Details", "08 Future Dated Instructions"]}
     ok = good_details(p2)

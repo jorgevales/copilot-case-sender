@@ -17,8 +17,9 @@ import { Report } from "@/components/Report"
 import { ClearAll } from "@/components/ClearAll"
 import { BamExplorer } from "@/components/explore/BamExplorer"
 import { Settings } from "@/components/Settings"
+import { Snapshot } from "@/components/Snapshot"
 
-const VIEWS = ["landing", "tools", "settings", "home", "run", "live", "mc", "map", "report", "clean", "explore"] as const
+const VIEWS = ["landing", "tools", "settings", "home", "run", "live", "mc", "map", "report", "snapshot", "clean", "explore"] as const
 export type View = (typeof VIEWS)[number]
 // Each screen is a step in the browser's history (#mc, #run ...), so the browser's Back / Forward move between screens.
 const fromHash = (): View => (VIEWS as readonly string[]).includes(location.hash.slice(1)) ? location.hash.slice(1) as View : "landing"
@@ -38,6 +39,7 @@ const MODULES: { group: string; title: (n: Names) => string; text: (n: Names) =>
       { id: "mc", label: "Mission Control" },
       { id: "map", label: "Documents map" },
       { id: "report", label: "Daily report" },
+      { id: "snapshot", label: "Snapshot test" },
       { id: "clean", label: "Clear all" },
     ],
   },
@@ -114,6 +116,7 @@ export default function Page() {
                       {view === "mc" && <MissionControl names={overview.data?.names} job={job} focus={focusRun} />}
                       {view === "map" && <MapView runs={overview.data?.runs || []} focus={focusRun} system1={names.system1} />}
                       {view === "report" && <Report />}
+                      {view === "snapshot" && <Snapshot system2={names.system2} />}
                       {view === "clean" && <ClearAll job={job} onNewRun={() => go("run")} />}
                       {view === "explore" && <BamExplorer system1={names.system1} system2={names.system2} />}
                       {view === "settings" && <Settings names={names} configured={envPoll.data?.configured}

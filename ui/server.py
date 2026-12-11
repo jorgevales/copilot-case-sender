@@ -248,6 +248,51 @@ def start_qc_bar(c, edge_by_app: bool = False) -> dict:
     return {"ok": True, "started": True}
 
 
+SNAPSHOT_TEST: subprocess.Popen | None = None
+SNAPSHOT_MAX = 40 * 1024 * 1024                     # a snapshot bigger than this is not sent to the page
+
+
+def snapshot_state(c) -> Path:
+    return qb().bar_folder(c) / "snapshot-test.json"
+
+
+def start_snapshot_test(c, body) -> dict:
+    """One account (and its Client Number, for the customer page) through Part 2 - orchestrator/snapshot_test.py."""
+    global SNAPSHOT_TEST
+    account = P.norm_account(str((body or {}).get("account") or ""))
+    if not account:
+        raise ValueError("type an account number")
+    if SNAPSHOT_TEST is not None and SNAPSHOT_TEST.poll() is None:
+        raise ValueError("a snapshot test is still running")
+    folder = qb().bar_folder(c)
+    folder.mkdir(parents=True, exist_ok=True)
+    P.write_json(snapshot_state(c), {"state": "checking", "text": "Starting", "account": account, "at": P.now()})
+    log = open(folder / "snapshot-test.log", "ab")
+    SNAPSHOT_TEST = subprocess.Popen([sys.executable, "-B", "-E", "-s", str(PROJECT / "orchestrator" / "snapshot_test.py"),
+                                      account, str((body or {}).get("client") or "").strip(),
+                                      *(["--keep"] if (body or {}).get("keep") else [])],
+                                     cwd=str(PROJECT), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return {"ok": True}
+
+
+def snapshot_test_view(c) -> dict:
+    """The test's state; once it ended, the snapshot itself (or what was read when it failed)."""
+    st = P.read_json(snapshot_state(c), {}) or {}
+    alive = SNAPSHOT_TEST is not None and SNAPSHOT_TEST.poll() is None
+    if not alive and st.get("state") in ("checking", "running", "paused"):
+        st = {**st, "state": "failed", "text": "The test stopped - see snapshot-test.log in the assistant's folder"}
+    snap = None
+    path = Path(st.get("file") or "")
+    if st.get("state") in ("done", "failed") and st.get("file") and path.is_file() and path.stat().st_size <= SNAPSHOT_MAX:
+        try:
+            snap = json.loads(path.read_text("utf-8"))
+        except (OSError, ValueError):
+            snap = None
+    return {**{k: v for k, v in st.items() if k not in ("file", "runDir")}, "running": alive, "snapshot": snap,
+            "fileName": path.name if st.get("file") else ""}
+
+
 def keep_qc_bar() -> None:
     """While the app is open the assistant is always there (user, 2026-12-11): started with the app, started again if
     it stopped - except while a review run drives System 1 itself."""
@@ -818,6 +863,8 @@ def api_get(route: str, q: dict):
         return qc_bar_status(c)
     if route == "explore/extracted":                # the assistant's Extract all cases, for the paste boxes
         return qb().extracted_csv(qb().bar_folder(c))
+    if route == "snapshot/test":                    # the Snapshot screen: the test's progress, then its snapshot
+        return snapshot_test_view(c)
     if route == "overview":
         folder = reports_folder(c)
         reports = sorted(({"name": n, "mtime": t} for n, t in names_in(folder).items()
@@ -883,6 +930,13 @@ def api_post(route: str, body: dict, raw: bytes, headers):
     if route == "settings/form":                    # the Settings screen's form (replaces the console setup)
         return save_settings_form(body)
     c = cfg()
+    if route == "snapshot/test":                    # the Snapshot screen: one account through Part 2
+        return start_snapshot_test(c, body)
+    if route == "snapshot/test/resume":             # signed in to System 2 again: carry on
+        st = P.read_json(snapshot_state(c), {}) or {}
+        if st.get("state") == "paused" and st.get("runDir") and st.get("seq"):
+            P.Control(P.Paths(c.runtime_root, c.cases_root, st["runDir"])).resume(st["seq"])
+        return {"ok": True}
     if route == "upload":
         name = Path(unquote(headers.get("X-Name", ""))).name
         if not case_path_part(name) or not is_bam_report(name) or not raw.startswith(b"PK"):

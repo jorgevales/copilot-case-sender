@@ -1368,3 +1368,35 @@ def test_mission_control_retries_a_failed_case_once_and_prepare_again_clears_it(
     bar.send_later({"id": "R1", "type": "REPURCHASE"})
     assert not bar.mc_tasks                                                            # switched off: nothing sent
 
+
+# ---- Snapshot test (the app's Snapshot screen)
+
+def test_snapshot_test_fetches_one_account_fresh_and_the_app_shows_it(base, monkeypatch):
+    import asyncio
+    import snapshot_test as ST
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
+    monkeypatch.setattr(ST.sender, "load_config", lambda *a, **k: cfg)
+    monkeypatch.setattr(ST.sender, "validate_config", lambda c: (None, []))
+    monkeypatch.setattr(ST.sender, "bootstrap_storage", lambda c, p: None)
+    monkeypatch.setattr(ST.RP, "open_systems_edge", lambda *a, **k: "joined")
+    old = ST.P.Paths(cfg.runtime_root, cfg.cases_root).snapshot("PS1")
+    old.parent.mkdir(parents=True)
+    old.write_text("{}", "utf-8")                                        # today's earlier one: set aside, fetched again
+    plans = []
+
+    async def run_part2(self, plan):
+        plans.append(plan)
+        self.set("running", "Fetching 1 account snapshot")
+        paths = ST.P.Paths.new_run(cfg.runtime_root, cfg.cases_root).create()
+        ST.P.write_json(paths.snapshot("PS1"), {"Account Summary": {"sections": {}}, "Nine Account Detail Sections": {}})
+        return paths, ""
+    monkeypatch.setattr(ST.Tester, "run_part2", run_part2)
+    assert ST.main(["ps1", "C9"]) == 0
+    assert plans[0]["cases"][0]["account"] == "PS1" and plans[0]["cases"][0]["client_number"] == "C9"
+    assert list(old.parent.glob("*.replaced-*.json"))
+    monkeypatch.setattr(UI, "SNAPSHOT_TEST", None)
+    view = UI.snapshot_test_view(cfg)
+    assert view["state"] == "done" and view["snapshot"]["Account Summary"] == {"sections": {}} and "file" not in view
+    with pytest.raises(ValueError, match="account"):
+        UI.start_snapshot_test(cfg, {"account": " "})
+

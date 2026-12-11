@@ -1343,10 +1343,11 @@ def write_result(target,a,data,parties,links,details):
     never pick up one that fails); a failing one is set aside as .incomplete.json, never reused.  Nothing is written
     unless every account-detail page was read or positively confirmed empty."""
     target=Path(target);bad=detail_tally(details)["failed_sections"]
-    if bad:
-        target.unlink(missing_ok=True)
-        raise DetailsIncomplete("account-detail page(s) not captured: "+", ".join(bad))
     data.pop("_interestedPartyLinks",None);result=dict(zip(BLOCKS,(data,parties,links,details)))
+    if bad:
+        target.unlink(missing_ok=True)              # what WAS read is kept for review (the app's Snapshot screen), never reused
+        P.write_json(target.with_name(target.stem+".incomplete.json"),result)
+        raise DetailsIncomplete("account-detail page(s) not captured: "+", ".join(bad))
     expect={"parties":len(parties),"links":len(links),"contacts":[d for d,_ in contact_counts(parties)],
             "banks":bank_count(details),"fdt":fdt_rows(details),"tables":detail_rows(details),
             "csvMatches":[list(r.items()) for r in json.loads(json.dumps((data.get("metadata") or {}).get("csvMatches") or []))]}
