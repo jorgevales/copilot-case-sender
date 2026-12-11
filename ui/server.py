@@ -243,6 +243,12 @@ def start_qc_bar(c, rows) -> dict:
         return {"ok": True, "started": True}
 
 
+def qc_bar_status(c) -> dict:
+    """What the side bar last saw (counts and steps only; qc_bar.py writes it) + whether it is running now."""
+    state = P.read_json(Path(c.runtime_root) / "qc-bar" / "state.json", {}) or {}
+    return {**state, "running": QC_BAR is not None and QC_BAR.poll() is None}
+
+
 def stop_qc_bar(c) -> None:
     if QC_BAR is not None and QC_BAR.poll() is None:
         P.write_json(Path(c.runtime_root) / "qc-bar" / "stop", {"at": P.now()})
@@ -712,6 +718,8 @@ def api_get(route: str, q: dict):
                 "configured": sender.config_path().exists()}
     c = cfg()
     arg = lambda k: (q.get(k) or [""])[0]
+    if route == "qc-bar/status":
+        return qc_bar_status(cfg())
     if route == "overview":
         folder = reports_folder(c)
         reports = sorted(({"name": n, "mtime": t} for n, t in names_in(folder).items()

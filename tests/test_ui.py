@@ -499,6 +499,25 @@ def test_the_side_bar_script_parses(base):
     if not node:
         pytest.skip("Node is not installed")
     f = base / "bar.js"
-    f.write_text(QB.BAR_JS.replace("__ORIGIN__", '"https://example.invalid"'), "utf-8")
+    f.write_text(QB.script_for("https://example.invalid", anywhere=True), "utf-8")
+    assert "__ORIGIN__" not in f.read_text("utf-8") and "__ANYWHERE__" not in f.read_text("utf-8")
+    assert "innerHTML" not in QB.BAR_JS.split("*/")[-1].split("(() =>", 1)[1]   # strict pages (Trusted Types) refuse it
     out = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
+
+
+def test_the_side_bar_report_names_hosts_by_letter_and_counts_tabs(base):
+    """The report is for the reviewing Copilot: it never holds a host, address or path; the app gets counts."""
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"))
+    (base / "rt" / "qc-bar").mkdir(parents=True)
+    r = QB.Report(cfg, "s1.example.internal")
+    rows = [{"host": r.host("https://s1.example.internal/app/inbox?id=1"), "system1": True, "framed": False, "bar": False, "note": "x"},
+            {"host": r.host("https://portal.example.internal/home"), "system1": False, "framed": True, "bar": True, "note": ""}]
+    r.tabs(rows)
+    r.step("failed on https://s1.example.internal/app/x", "failed", "Error at portal.example.internal and C:\\Users\\someone\\x")
+    text = r.file.read_text("utf-8")
+    assert "example.internal" not in text and "C:\\Users" not in text and "/app/" not in text
+    assert "host A (the System 1 address in setup)" in text and "host B" in text and "inside a frame" in text
+    state = TP.P.read_json(base / "rt" / "qc-bar" / "state.json")
+    assert state["tabs"] == {"tabs": 2, "system1": 1, "withBar": 1} and state["state"] == "failed"
+    assert "example.internal" not in json.dumps(state)

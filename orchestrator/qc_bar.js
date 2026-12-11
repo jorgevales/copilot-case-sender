@@ -1,20 +1,24 @@
 // The System 1 side bar (QC Dealing), drawn by orchestrator/qc_bar.py on every System 1 tab of the systems Edge.
 // Its own closed shadow root: System 1's styles never reach it and it never reads or changes System 1's page.
-// Every value from the reports is set as text (never as HTML).  The ORIGIN placeholder is filled in by qc_bar.py.
+// Every value from the reports is set as text, and the panel is built element by element (no innerHTML, no inline
+// <style>): pages with strict security rules (Trusted Types, CSP) would refuse those and the panel would never show.
+// The ORIGIN / ANYWHERE placeholders are filled in by qc_bar.py (ANYWHERE = System 1 is inside a frame of this page).
 (() => {
-  const ORIGIN = __ORIGIN__
-  if (window.top !== window || !location.href.startsWith(ORIGIN) || window.__cclaQcBar) return
-  window.__cclaQcBar = true
+  const ORIGIN = __ORIGIN__, ANYWHERE = __ANYWHERE__
+  if (window.top !== window || !(ANYWHERE || location.href.startsWith(ORIGIN))) return
+  if (document.getElementById("ccla-qc-bar") || window.__cclaQcBarMounting) return
+  if (window.__cclaQcBarRemove) window.__cclaQcBarRemove()        // an earlier panel the page threw away: start clean
+  window.__cclaQcBarMounting = true
   const KEY = "ccla-qc-bar", W = 392
   const CSS = `
     :host { all: initial }
     * { box-sizing: border-box; margin: 0; font-family: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif }
-    .bar { position: fixed; z-index: 2147483646; top: 0; right: 0; height: 100vh; width: ${W}px; display: flex; flex-direction: column;
+    .bar { position: fixed; z-index: 2147483647; top: 0; right: 0; height: 100vh; width: ${W}px; display: flex; flex-direction: column;
       background: rgb(16 16 16 / .94); backdrop-filter: blur(24px) saturate(160%); color: #f5f4f0;
       box-shadow: -1px 0 0 rgb(255 255 255 / .08), -24px 0 60px -30px rgb(0 0 0 / .8);
       transform: translateX(0); transition: transform .42s cubic-bezier(.22,1,.36,1); font-size: 13px }
     .bar.shut { transform: translateX(${W}px) }
-    .tab { position: fixed; z-index: 2147483646; top: 50%; right: 0; transform: translateY(-50%); width: 30px; padding: 14px 0; border: 0;
+    .tab { position: fixed; z-index: 2147483647; top: 50%; right: 0; transform: translateY(-50%); width: 30px; padding: 14px 0; border: 0;
       cursor: pointer; background: #f3efe6; color: #1c1b18; border-radius: 8px 0 0 8px; writing-mode: vertical-rl;
       font: 600 12px/1 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; letter-spacing: .04em;
       box-shadow: -8px 0 24px -12px rgb(0 0 0 / .6); transition: transform .42s cubic-bezier(.22,1,.36,1), opacity .2s }
@@ -73,21 +77,29 @@
 
   const mount = () => {
     if (!document.documentElement || !document.body) return setTimeout(mount, 50)   // init scripts run before the page exists
+    try {
     const host = el("div"); host.id = "ccla-qc-bar"
     const root = host.attachShadow({ mode: "closed" })
-    root.innerHTML = `<style>${CSS}</style>
-      <button class="tab" title="Show the QC Dealing bar">QC Dealing</button>
-      <aside class="bar" aria-label="QC Dealing">
-        <header><div><div class="eyebrow">CCLA AI · Explore queues</div><h1><b>QC Dealing</b> <span class="n"></span></h1></div>
-          <button class="icon" title="Hide (the tab on the right brings it back)" aria-label="Hide">›</button></header>
-        <div class="tools"><label><input type="checkbox" class="all"> Select all</label><span class="count"></span></div>
-        <ul></ul>
-        <footer><div class="status"></div><button class="run">Run System 2</button></footer>
-      </aside>`
+    try {                                           // a constructed sheet is allowed where an inline <style> is not
+      const sheet = new CSSStyleSheet(); sheet.replaceSync(CSS); root.adoptedStyleSheets = [sheet]
+    } catch { root.append(el("style", "", CSS)) }
+    const tab = el("button", "tab", "QC Dealing"); tab.title = "Show the QC Dealing bar"
+    const icon = el("button", "icon", "›"); icon.title = "Hide (the tab on the right brings it back)"; icon.setAttribute("aria-label", "Hide")
+    const n = el("span", "n"), count = el("span", "count"), list = el("ul"), box = el("div", "status"), run = el("button", "run", "Run System 2")
+    const all = el("input", "all"); all.type = "checkbox"
+    const title = el("h1"); title.append(el("b", "", "QC Dealing"), " ", n)
+    const head = el("div"); head.append(el("div", "eyebrow", "CCLA AI · Explore queues"), title)
+    const header = el("header"); header.append(head, icon)
+    const label = el("label"); label.append(all, " Select all")
+    const tools = el("div", "tools"); tools.append(label, count)
+    const footer = el("footer"); footer.append(box, run)
+    const bar = el("aside", "bar"); bar.setAttribute("aria-label", "QC Dealing"); bar.append(header, tools, list, footer)
+    root.append(tab, bar)
     document.documentElement.appendChild(host)
-    window.__cclaQcBarRemove = () => { host.remove(); clearInterval(timer); window.__cclaQcBar = false }
-    const $ = (s) => root.querySelector(s)
-    const bar = $(".bar"), tab = $(".tab"), list = $("ul"), all = $(".all"), run = $(".run"), box = $(".status")
+    // a page that redraws itself (replaces <body> or everything under <html>) gets the panel back at once
+    const watch = new MutationObserver(() => { if (!host.isConnected && document.documentElement) document.documentElement.appendChild(host) })
+    watch.observe(document.documentElement, { childList: true })
+    window.__cclaQcBarRemove = () => { watch.disconnect(); host.remove(); clearInterval(timer); window.__cclaQcBarRemove = null }
 
     const show = (v) => {
       open = v; localStorage.setItem(KEY + "-open", v ? "1" : "0")
@@ -98,7 +110,7 @@
 
     const paint = () => {
       if (loaded) sel = new Set([...sel].filter((id) => rows.some((r) => r.id === id)))   // a new paste drops cases that left
-      $(".n").textContent = `· ${rows.length}`
+      n.textContent = `· ${rows.length}`
       tab.textContent = `QC Dealing · ${rows.length}`
       list.replaceChildren(...(rows.length ? rows.map((r) => {
         const li = el("li", sel.has(r.id) ? "on" : "")
@@ -112,11 +124,11 @@
         li.onclick = () => { sel.has(r.id) ? sel.delete(r.id) : sel.add(r.id); keep(); paint() }
         return li
       }) : [el("li", "empty", "No QC Dealing cases yet. Paste the reports in the app's Explore queues, then press “Show in System 1 side bar”.")]))
-      const n = sel.size
-      all.checked = n > 0 && n === rows.length; all.indeterminate = n > 0 && n < rows.length
-      $(".count").textContent = n ? `${n} selected` : ""
-      run.disabled = !n || busy() || lost
-      run.textContent = busy() ? "System 2 is running…" : `Run System 2${n ? ` for ${n} case${n > 1 ? "s" : ""}` : ""}`
+      const picked = sel.size
+      all.checked = picked > 0 && picked === rows.length; all.indeterminate = picked > 0 && picked < rows.length
+      count.textContent = picked ? `${picked} selected` : ""
+      run.disabled = !picked || busy() || lost
+      run.textContent = busy() ? "System 2 is running…" : `Run System 2${picked ? ` for ${picked} case${picked > 1 ? "s" : ""}` : ""}`
       box.className = "status" + (status.state !== "idle" || lost ? " show " + (lost ? "failed" : status.state) : "")
       box.replaceChildren()
       if (lost) box.append(el("span", "", "The side bar lost its link to the app. Open it again from Explore queues."))
@@ -131,6 +143,7 @@
       paint()
     }
     const refresh = async () => {
+      if (!host.isConnected) document.documentElement.appendChild(host)   // the page redrew itself: put the panel back
       try {
         const res = await window.__qcBar("list")
         const now = JSON.stringify(res)
@@ -140,10 +153,13 @@
     }
     all.onchange = () => { sel = all.checked ? new Set(rows.map((r) => r.id)) : new Set(); keep(); paint() }
     run.onclick = () => call("run", { rows: rows.filter((r) => sel.has(r.id)) })
-    $(".icon").onclick = () => show(false)
+    icon.onclick = () => show(false)
     tab.onclick = () => show(true)
     const timer = setInterval(refresh, 2000)
     show(open); paint(); refresh()
+    } catch (e) {                                   // tell qc_bar.py (it goes into the report), never break the page
+      try { window.__qcBar("error", String((e && e.message) || e)) } catch {}
+    } finally { window.__cclaQcBarMounting = false }
   }
   mount()
 })()

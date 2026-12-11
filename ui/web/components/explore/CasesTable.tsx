@@ -2,7 +2,7 @@
 import { motion } from "framer-motion"
 import { Check, ChevronDown, ChevronUp, PanelRight, Search, X } from "lucide-react"
 import { ReactNode, useMemo, useState } from "react"
-import { post, spring } from "@/lib/api"
+import { get, post, spring, usePoll } from "@/lib/api"
 import { allCases, barRows, caseTable, filterRows, Filters, NO_FILTERS, Population, QC_DEALING, Row } from "@/lib/explore"
 import { Button, cx } from "../ui"
 
@@ -160,6 +160,8 @@ export function CasesTable({ p, actions, test }: { p: Population; actions: (t: T
 
 const INPUT = "h-9 rounded-lg bg-white px-3 text-[13px] text-[#1c1b18] placeholder:text-[#8f897c] outline-none shadow-[inset_0_0_0_1px_rgb(0_0_0/.1)] transition-shadow hover:shadow-[inset_0_0_0_1px_rgb(0_0_0/.22)] focus:shadow-[inset_0_0_0_2px_#1c1b18]"
 
+type BarState = { state?: string; step?: string; problem?: string; report?: string; running?: boolean; tabs?: { tabs: number; system1: number; withBar: number } }
+
 /** Sends the QC Dealing cases to the System 1 side bar and opens it (test only: it needs the systems Edge + System 2). */
 function QcBarButton({ rows }: { rows: Row[] }) {
   const [state, setState] = useState<"" | "busy" | "ok">("")
@@ -173,9 +175,19 @@ function QcBarButton({ rows }: { rows: Row[] }) {
       setState(""); setErr(e.message)
     }
   }
+  // what the bar last saw (qc_bar.py writes it every 3 s): where it is, how many System 1 tabs show it, or why not
+  const st = usePoll(() => get<BarState>("qc-bar/status").catch(() => null), 3000).data
+  const tabs = st?.tabs
+  const line = !st?.state ? "" : st.state === "failed" ? `Side bar stopped: ${st.problem || st.step}`
+    : !st.running ? "Side bar is off"
+    : st.state !== "ready" ? `Side bar starting: ${st.step}`
+    : !tabs?.system1 ? `Side bar ready, but no System 1 tab is open in the systems Edge window (${tabs?.tabs ?? 0} tab${tabs?.tabs === 1 ? "" : "s"} open there)`
+    : `Side bar showing on ${tabs.withBar} of ${tabs.system1} System 1 tab${tabs.system1 > 1 ? "s" : ""} in the systems Edge window`
   return (
-    <span className="ml-auto flex items-center gap-3">
+    <span className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
       {err && <span className="text-[12.5px] text-[#b42318]">{err}</span>}
+      {line && <span className={cx("text-[12.5px]", st?.state === "failed" || (st?.running && tabs?.system1 && tabs.withBar < tabs.system1) ? "text-[#b42318]" : "text-[#4f4b43]")}
+        title={st?.report ? `Report for Copilot: RUNTIME_ROOT\\logs\\${st.report}` : undefined}>{line}</span>}
       <Button size="sm" onClick={open} disabled={state === "busy"} className="!bg-[#1c1b18] !text-[#f5f4f0] !shadow-none hover:!bg-black">
         {state === "ok" ? <Check className="h-4 w-4" /> : <PanelRight className="h-4 w-4" />}
         {state === "ok" ? "Side bar updated" : "Show in System 1 side bar"}
