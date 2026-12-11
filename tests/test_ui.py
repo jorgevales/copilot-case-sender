@@ -688,6 +688,7 @@ def fake_system1(monkeypatch, has_capture=True, all_good=None, all_good_navigate
         return page, {"accountNumber": "PS7"}
     monkeypatch.setattr(QP, "open_case", open_case)
     monkeypatch.setattr(QP, "verify", verify)
+    monkeypatch.setattr(QP, "QUESTIONS_WAIT", 0)
 
     class Page:
         context = None
@@ -1282,3 +1283,88 @@ def test_a_case_landing_on_its_checklists_runs_all_good_there_then_goes_back_to_
     QP, page, log = fake_system1(monkeypatch, lands_on_checklists=True)                     # All good done already: only Back
     asyncio.run(QP.prepare_case(None, page, case, base / "prepared", lambda t: None))
     assert "all good repo" not in log and log[2:4] == ["Back", "Overview checked"], log
+
+
+def test_prepare_keeps_the_documents_table_for_mission_control(base, monkeypatch):
+    import asyncio
+    QP, page, log = fake_system1(monkeypatch)
+    case = {"id": "Q1", "type": "REPURCHASE", "created": "11/12/2026 09:00 AM"}
+    asyncio.run(QP.prepare_case(None, page, case, base / "prepared", lambda t: None))
+    table = json.loads((base / "prepared" / "Q1 - PS7" / "_Documents Table.json").read_text("utf-8"))
+    assert table["instruction_id"] == "Q1" and table["instruction_created_date"] == "11/12/2026 09:00 AM"
+    assert table["audit_trail"] == "Audit Trail.pdf"
+
+
+def mission_case(base):
+    folder = base / "prepared" / "R1 - PS7"
+    folder.mkdir(parents=True)
+    (folder / "D1_form.pdf").write_bytes(b"%PDF-1.4 form")
+    (folder / "Audit Trail.pdf").write_bytes(b"%PDF-1.4 audit")
+    (base / "snap.json").write_text(json.dumps({"Account Summary": {"sections": {}}}), "utf-8")
+    (folder / "_Documents Table.json").write_text(json.dumps({
+        "instruction_id": "R1", "audit_trail": "Audit Trail.pdf", "written": "x",
+        "documents": [{"row": 1, "document_id": "D1", "saved_file": "D1_form.pdf", "date_created": "2026-12-11T09:01:00",
+                       "origin": "probable customer document"}]}), "utf-8")
+    case = {"id": "R1", "type": "REPURCHASE", "account": "PS7", "client": "C9", "created": "11/12/2026 09:00 AM",
+            "snapshot": str(base / "snap.json")}
+    return case, folder
+
+
+def test_mission_control_bundle_has_the_files_the_documents_table_and_the_snapshot(base):
+    import qc_mission as QM
+    case, folder = mission_case(base)
+    b = QM.bundle_for(case, folder, case["snapshot"])
+    assert [d["documentId"] for d in b["instructions"][0]["documents"]] == ["D1", "AUDIT-R1"]
+    assert [d["mapOriginLabel"] for d in b["instructions"][0]["documents"]] == ["customer_likely", "audit_trail"]
+    assert {e["documentId"] for e in b["documents"]} == {"D1", "AUDIT-R1"} and all(e["contentBase64"] for e in b["documents"])
+    assert b["documentsTable"]["documents"][0]["origin"] == "probable customer document" and "written" not in b["documentsTable"]
+    assert b["registerSnapshots"][0]["snapshot"] == {"Account Summary": {"sections": {}}}
+
+
+def test_mission_control_review_converts_then_reviews_and_reports_each_outcome(base, monkeypatch):
+    import qc_mission as QM
+    MC = QM.MC
+    case, folder = mission_case(base)
+    cfg = types.SimpleNamespace(mission_control_dealing_review_url="https://review", mission_control_convert_url="https://convert")
+    sent = []
+    monkeypatch.setattr(MC, "file_sign_in", lambda cfg, opener=None: {"v": "t"})
+    monkeypatch.setattr(MC, "converted_bundle", lambda cfg, out, bundle, *a, **k: ({**bundle, "documents": []}, 0))
+    monkeypatch.setattr(MC, "send_body", lambda cfg, body, t, opener, sleep, url: sent.append(url) or ("sent", "ok", "200", "RUN1"))
+    run = {"status": "Completed", "variables": [{"key": "finalOutput", "value": "Looks fine"}]}
+    monkeypatch.setattr(MC, "wait_run", lambda *a, **k: run)
+    out = QM.out_dir(base / "bar")
+    r = QM.review(cfg, case, folder, out)
+    assert r["state"] == "done" and r["text"] == "Looks fine" and sent == ["https://review"]
+    assert list((out / MC.RESULTS).glob("R1-*.json"))                                 # kept on S:
+    monkeypatch.setattr(MC, "wait_run", lambda *a, **k: None)
+    assert QM.review(cfg, case, folder, out)["state"] == "unknown"                    # no answer: never resent alone
+    monkeypatch.setattr(MC, "file_sign_in", lambda cfg, opener=None: None)
+    assert "token" in QM.review(cfg, case, folder, out)["note"]
+    assert "Repurchase reviewer" in QM.ready(types.SimpleNamespace(mission_control_convert_url="x"))
+
+
+def test_mission_control_retries_a_failed_case_once_and_prepare_again_clears_it(base, monkeypatch):
+    import asyncio
+    import qc_mission as QM
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
+    bar = QB.Bar(cfg, None)
+    bar.save_mine([{"id": "R1", "account": "A1", "type": "REPURCHASE", "steps": ["documents", "audit"], "prep": {"state": "done"}}])
+    (bar.prepared / "R1 - A1").mkdir(parents=True)
+    answers = [{"state": "failed", "note": "HTTP 500"}, {"state": "done", "text": "ok", "note": ""}]
+    monkeypatch.setattr(QM, "review", lambda *a, **k: answers.pop(0))
+    monkeypatch.setattr(QB, "MC_RETRY_SECONDS", 0)
+    bar.mc_on = True
+
+    async def go():
+        bar.send_later(bar.mine()[0])
+        await asyncio.gather(*bar.mc_tasks)
+    asyncio.run(go())
+    c = bar.mine()[0]
+    assert not answers and c["mc"]["state"] == "done" and "mc" in c["steps"]
+    asyncio.run(bar.handle(None, "again", {"id": "R1"}))
+    c = bar.mine()[0]
+    assert "prep" not in c and "steps" not in c and "mc" not in c and not (bar.prepared / "R1 - A1").exists()
+    bar.mc_on = False
+    bar.send_later({"id": "R1", "type": "REPURCHASE"})
+    assert not bar.mc_tasks                                                            # switched off: nothing sent
+

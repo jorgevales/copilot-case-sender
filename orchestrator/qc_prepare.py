@@ -91,6 +91,7 @@ INSTRUCTION_OPEN_JS = "()=>{" + _VISIBLE + "return visible(document.querySelecto
 
 
 ON_CHECKLISTS = "the checklists"
+QUESTIONS_WAIT = 1.5                                # after the checklist headings show, before All good starts
 # System 1's Back on the checklists view (the All good Repo script's own buttons first, then a visible "Back")
 CLICK_BACK_JS = ("async ()=>{" + _VISIBLE + "let e=null;for(const s of ['button[data-testing-id=\"process-action-back\"]','button[aria-label=\"Back\"]',"
                  "'button[title=\"Back\"]','button[data-fnz-studio-ui-location*=\"back\"]']){e=[...document.querySelectorAll(s)].find(x=>!x.disabled&&visible(x));if(e)break}"
@@ -288,6 +289,7 @@ async def checklists_ready(context, page, seconds: float = 60):
     page, ok = await wait_until(context, page, CHECKLISTS_READY_JS, seconds)
     if not ok:
         raise TimeoutError("the checklists (MANUAL / AUTOMATED / ADHOC / BUSINESS / Details) did not show after Open All")
+    await asyncio.sleep(QUESTIONS_WAIT)             # the questions come up to ~2 s after the headings (user, 2026-12-11)
     return page
 
 
@@ -399,12 +401,22 @@ async def prepare_case(context, page, case: dict, folder_root: Path, say, on_tic
         S1.RESERVED.pop(folder, None)
         say("documents")
         page, _ = await open_sidebar(context, page, "Documents", DOCUMENTS_OPEN_JS)
-        await S1.download_documents(context, page, folder, events)
+        rows = await S1.download_documents(context, page, folder, events)
+        # its Received Documents table (Part 1's records + origin by the 2-minute rule against the Creation Date that
+        # Extract all cases read) - what Mission Control's reviewer gets beside the files
+        table, found = S1.case_table(rows or [], events, case.get("created", ""))
+        S1.P.write_json(folder / S1.P.DOCUMENTS_TABLE_FILE, S1.DM.table_file(
+            iid, S1.P.norm_account(meta.get("accountNumber", "")), table, found, client_number=meta.get("customerNumber", ""),
+            client_name=meta.get("customerName", ""), sub_worktype=str(case.get("type") or ""), created=case.get("created", "")))
         tick("documents")
     if "audit" not in steps:
         say("audit trail")
         page, _ = await open_sidebar(context, page, "History", HISTORY_OPEN_JS)
-        await S1.download_audit(context, page, folder, events)
+        audit = await S1.download_audit(context, page, folder, events)
+        table_path = folder / S1.P.DOCUMENTS_TABLE_FILE
+        saved = S1.P.read_json(table_path, {}) or {}
+        if saved and isinstance(audit, tuple) and audit and audit[0]:
+            S1.P.write_json(table_path, {**saved, "audit_trail": Path(audit[0]).name})
         tick("audit")
     if "duplicates" not in steps:
         page, warned = await step(context, page, WARNINGS_JS, None, 5)

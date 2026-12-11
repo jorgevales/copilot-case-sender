@@ -380,6 +380,7 @@ DEFAULTS = {
     "mission_control_url": "",        # flow 3, COMBINED (main): converts the files AND reviews them; "" = not connected yet: bundles only saved
     "mission_control_convert_url": "",  # flow 1, CONVERSION only (backup route): one file -> its text
     "mission_control_review_url": "",   # flow 2, REVIEW only (backup route, when chosen below): text -> the review
+    "mission_control_dealing_review_url": "",   # the assistant's Repurchase reviewer (converted text -> its review)
     "mission_control_text_review": "3",  # which flow reviews the backup route's text: "3" combined, "2" review only
     "mission_control_inline_mb": 5,   # a bundle whose request is bigger goes by the backup route (when flow 1 is set)
     "mission_control_auth": "token",  # "token" (Bearer: mission_control_tokens.txt, MC_TOKEN or pasted), "key" or "none"
@@ -1068,7 +1069,8 @@ def register_redactions(red: Redactor, cfg, policy: PathPolicy | None) -> None:
               "approved_unc_root": "APPROVED_UNC_ROOT", "driver_cache_dir": "DRIVER_CACHE_DIR",
               "bam_reports_dir": "BAM_REPORTS_DIR", "mission_control_url": "MISSION_CONTROL_ENDPOINT",
               "mission_control_convert_url": "MISSION_CONTROL_CONVERSION_FLOW",
-              "mission_control_review_url": "MISSION_CONTROL_REVIEW_FLOW"}
+              "mission_control_review_url": "MISSION_CONTROL_REVIEW_FLOW",
+              "mission_control_dealing_review_url": "MISSION_CONTROL_REPURCHASE_REVIEWER"}
     for key, label in labels.items():
         red.add(getattr(cfg, key, ""), label)
     for key, label in (("system1_name", "System 1"), ("system2_name", "System 2")):   # your names stay off shared logs

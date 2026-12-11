@@ -47,6 +47,7 @@ EXTRACT_JS = (HERE / "qc_extract.js").read_text("utf-8")
 BRAND = HERE.parent / "ui" / "static" / "brand"     # the app's own CCLA and FNZ logos
 APP = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--app=")]   # the app's own address, opened in the same Edge
 CHECK_SECONDS = 120                                # Part 2's sign-in check should answer by then
+MC_RETRY_SECONDS = 60                              # Mission Control: the one automatic retry waits this long
 LOOK_SECONDS = 3                                   # how often every tab is looked at
 SIGNIN_FIRST, SIGNIN_EVERY = 10, 60                # System 2 sign-in: first look 10 s after the start, then every minute
 VERSION = __import__("hashlib").sha1((BAR_JS + ALLGOOD_JS).encode("utf-8")).hexdigest()[:10]   # a page with an older panel gets this one
@@ -122,12 +123,18 @@ def script_for(origin: str, anywhere: bool = False) -> str:
 
 # ---------------------------------------------------------------------------------------------- extracted cases
 
+def qm():
+    """qc_mission (the statics' Mission Control code), loaded only when first needed: the assistant starts faster."""
+    import qc_mission
+    return qc_mission
+
+
 def bar_row(r: dict) -> dict:
     """One extracted case (the bookmarklet's columns) as the assistant shows it."""
     g = lambda k: str(r.get(k) or "").strip()
     return {"id": g("Instruction ID"), "stage": g("Stage"), "assigned": g("Assigned_to"), "type": g("Type"),
             "account": g("Account Number"), "client": g("Client Number"), "name": g("Client Name"), "sub": g("Sub WorkType"),
-            "fund": g("Fund Name"), "amount": g("Amount")}
+            "fund": g("Fund Name"), "amount": g("Amount"), "created": g("Creation Date"), "received": g("Received Date")}
 
 
 def slot_of(r: dict) -> str:
@@ -313,6 +320,9 @@ class Bar:
         self.prepared = self.folder / "prepared"    # its documents: temporary, deleted when a case ends / the app closes
         self.s1 = getattr(cfg, "system1_name", "") or "System 1"
         self.s2 = getattr(cfg, "system2_name", "") or "System 2"
+        # Mission Control (TESTING): OFF at every start (user); at most 2 cases with it at once; what each is doing now
+        self.mc_on, self.mc_live, self.mc_tasks = False, {}, set()
+        self.mc_slots = asyncio.Semaphore(2)
 
     # this person's files
     def mine(self) -> list:
@@ -373,6 +383,16 @@ class Bar:
             except Exception as exc:                # noqa: BLE001
                 problems = [f"Fill capture could not run ({type(exc).__name__})"]
             return {**self.view(), "filled": problems}
+        elif action == "mc":                        # the Mission Control switch
+            problem = qm().ready(self.cfg) if data.get("on") else ""
+            self.mc_on = bool(data.get("on")) and not problem
+            if self.report:
+                self.report.step(f"Mission Control switched {'on' if self.mc_on else 'off'}" + (f" - refused: {problem}" if problem else ""))
+        elif action == "again":                     # Prepare again (testing): every step once more, Mission Control too
+            if not (self.prep.get("state") == "running" and data.get("id") in (self.prep.get("ids") or [])):
+                self.save_mine([{k: v for k, v in c.items() if k not in ("prep", "steps", "mc")} if c["id"] == data.get("id")
+                                else c for c in self.mine()])
+                self.drop_prepared(data.get("id"))
         elif action == "retry":
             self.save_mine([{**c, "state": "queued", "note": ""} if c["id"] == data.get("id") else c for c in self.mine()])
         elif action == "unassign":                  # out of My cases, back into the queue list (System 1 is not changed)
@@ -400,9 +420,49 @@ class Bar:
         return self.view()
 
     def view(self) -> dict:
+        mine = [{**c, "mc": {**(c.get("mc") or {}), "state": "running", "note": self.mc_live[c["id"]]}} if c["id"] in self.mc_live
+                else c for c in self.mine()]
         return {"rows": self.cases(), "status": self.status, "extract": self.extract, "signin": self.signin,
-                "mine": self.mine(), "ended": self.ended(), "name": self.name(), "prep": self.prep,
-                "assign": self.assign, "busy": self.busy, "counts": self.counts()}
+                "mine": mine, "ended": self.ended(), "name": self.name(), "prep": self.prep,
+                "assign": self.assign, "busy": self.busy, "counts": self.counts(),
+                "mcOn": self.mc_on, "mcProblem": qm().ready(self.cfg)}
+
+    # Mission Control (TESTING): a prepared Repurchase -> the converter, then the Repurchase reviewer (qc_mission.py)
+    def set_case(self, iid: str, **values) -> None:
+        self.save_mine([{**c, **values} if c["id"] == iid else c for c in self.mine()])
+
+    def send_later(self, case: dict) -> None:
+        if (self.mc_on and str(case.get("type") or "").strip().upper() in qm().REVIEWED
+                and "mc" not in (case.get("steps") or []) and case["id"] not in self.mc_live):
+            self.mc_live[case["id"]] = "waiting for Mission Control"
+            task = asyncio.create_task(self.send_mc(case["id"]))
+            self.mc_tasks.add(task)
+            task.add_done_callback(self.mc_tasks.discard)
+
+    async def send_mc(self, iid: str) -> None:
+        """One case: one automatic retry a minute after a failure (user); sent-but-no-answer is never sent again."""
+        QM, result = qm(), {"state": "failed", "note": "its prepared files are gone"}
+        try:
+            async with self.mc_slots:
+                for attempt in (1, 2):
+                    case = next((c for c in self.mine() if c["id"] == iid), None)
+                    folder = next(iter(self.prepared.glob(f"{iid} - *")), None)
+                    if case is None or folder is None:
+                        break
+                    result = await asyncio.to_thread(QM.review, self.cfg, case, folder, QM.out_dir(self.folder),
+                                                     lambda text: self.mc_live.__setitem__(iid, text))
+                    if result["state"] != "failed" or attempt == 2:
+                        break
+                    self.mc_live[iid] = f"failed ({result['note'][:90]}) - trying once more in a minute"
+                    await asyncio.sleep(MC_RETRY_SECONDS)
+        finally:
+            self.mc_live.pop(iid, None)
+        case = next((c for c in self.mine() if c["id"] == iid), None)
+        if case is not None:                        # done / unknown are never sent again by themselves
+            steps = list(case.get("steps") or []) + (["mc"] if result["state"] in ("done", "unknown") else [])
+            self.set_case(iid, mc={**result, "at": P.now()}, steps=steps)
+        if self.report:
+            self.report.step(f"Mission Control: a case {result['state']}")
 
     def counts(self) -> dict:
         """Today's queue as extracted: how many Statics and how many dealing cases (shown small under Extract)."""
@@ -538,6 +598,8 @@ class Bar:
                     if self.prep_stop:
                         break
             self.set_prep(iid, "failed" if problem else "check" if QP.CHECK in note else "done", problem or note)
+            if not problem:
+                self.send_later({**case, "steps": case.get("steps") or []})
             failed, done = failed + bool(problem and problem != "stopped by you"), done + (not problem)
             if self.report:
                 self.report.step(f"prepare: case {n} of {len(todo)} {'failed' if problem else 'prepared'}")
@@ -589,7 +651,7 @@ class Bar:
         if problem:
             return self.mark(ids, "failed", problem)
         failed = P.read_json(paths.sub("status") / "part2-failed.json", {}) or {}
-        captures = {}
+        captures, snapshots = {}, {}
         for c in batch:
             account = P.norm_account(c["account"])
             if not account:
@@ -598,7 +660,9 @@ class Bar:
                 captures[c["id"]] = (None, f"its {self.s2} snapshot failed: {str(failed[account])[:160]}")
             else:
                 captures[c["id"]] = capture_of(paths.snapshot(account, P.today()))
+                snapshots[c["id"]] = str(paths.snapshot(account, P.today()))   # the whole snapshot goes to Mission Control
         self.mark(ids, "ready", "", captures)
+        self.save_mine([{**c, "snapshot": snapshots[c["id"]]} if c["id"] in snapshots else c for c in self.mine()])
 
     async def run_part2(self, plan: dict) -> tuple:
         """A normal Part 2 run for the plan -> (paths, problem or "")."""

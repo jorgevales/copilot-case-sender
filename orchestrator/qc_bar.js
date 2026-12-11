@@ -111,6 +111,14 @@
     th { text-align: left; font-weight: 500; color: rgb(245 244 240 / .46); padding: 4px 4px }
     td { padding: 5px 4px; border-top: 1px solid rgb(255 255 255 / .06); font-family: "IBM Plex Mono", Consolas, monospace }
     tr.new td { color: #f5f4f0 } tr.old td { color: rgb(245 244 240 / .45) }
+    .switch { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 9px 12px; border-radius: 7px; background: rgb(255 255 255 / .05); font-size: 12.5px }
+    .switch .note { margin: 0 }
+    .switch button { margin-left: auto; flex: none; width: 44px; height: 24px; border: 0; border-radius: 12px; cursor: pointer; position: relative;
+      background: rgb(255 255 255 / .18); transition: background .2s }
+    .switch button::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #f5f4f0; transition: transform .2s cubic-bezier(.22,1,.36,1) }
+    .switch button.on { background: #3ccf91 } .switch button.on::after { transform: translateX(20px) }
+    .ai { margin-top: 6px; padding: 8px 10px; border-radius: 6px; background: rgb(255 255 255 / .05); font-size: 12px; line-height: 1.45; white-space: pre-wrap; cursor: pointer; max-height: 4.4em; overflow: hidden }
+    .ai.open { max-height: none; cursor: default }
     .link { border: 0; background: none; color: rgb(245 244 240 / .55); font-size: 11.5px; cursor: pointer; text-decoration: underline }
     footer { padding: 10px 18px 14px; border-top: 1px solid rgb(255 255 255 / .08) }
     .status { display: none; gap: 9px; align-items: flex-start; padding: 9px 12px; border-radius: 6px; line-height: 1.45; font-size: 12.5px; background: rgb(255 255 255 / .05) }
@@ -175,7 +183,12 @@
     bTransfer.title = "A Transfer has the same checklist questions and answers as a Repurchase (All good Repo)"
     bPrepare.title = `For each of your cases not prepared yet: documents + audit trail, Capture (System 2 values), Checklists > Open All > All good, then back to My Inbox`
     bExtract.title = `Reads every case in this ${S1} queue with the filters set now (Statics, Repurchases / Purchases / Transfers in QC, or none = all) and keeps them in the app`
-    grid.append(bExtract, bPrepare, bRepo, bPurchase, bTransfer); acts.append(grid, extractNote, counts, prepNote, assignNote)
+    // Mission Control (TESTING): OFF at every start; ON = each prepared Repurchase goes to the converter, then the AI reviewer
+    const mcRow = el("div", "switch"), mcBtn = el("button"), mcText = el("div")
+    mcBtn.setAttribute("role", "switch"); mcBtn.title = "Send each prepared Repurchase to Mission Control (converter, then the Repurchase AI reviewer)"
+    mcRow.append(mcText, mcBtn)
+    mcBtn.onclick = () => call("mc", { on: !data.mcOn }).then((r) => { if (r) { data = { ...data, ...r }; if (!r.mcOn && r.mcProblem && !data.mcOn) say(r.mcProblem, false) } paint() })
+    grid.append(bExtract, bPrepare, bRepo, bPurchase, bTransfer); acts.append(grid, mcRow, extractNote, counts, prepNote, assignNote)
     // dealing cases from the extraction
     const modes = el("div", "chips"), modeSec = el("div", "sec"); modeSec.append(modes)
     const listSec = el("div", "sec"), listHead = el("div", "head"), views = el("div", "chips"), kinds = el("div", "chips")
@@ -264,7 +277,19 @@
         p.append(el("span", "", prep.state === "done" ? "Prepared ✓" + (prep.note ? ` - ${prep.note}` : "") : prep.state === "running" ? "Preparing…" : prep.state === "check" ? `Prepared - ${prep.note}` : `Prepare problem: ${prep.note}`))
         li.append(p)
       }
+      const mc = m.mc || {}
+      if (mc.state) {                               // Mission Control's AI review, for this case
+        const look = { running: ["", "AI review: " + (mc.note || "running…")], done: ["ready", "AI review ✓" + (mc.note ? ` - ${mc.note}` : "")],
+          unknown: ["check", "AI review: " + (mc.note || "no answer yet")], failed: ["failed", "AI review failed: " + (mc.note || "")] }[mc.state] || ["", mc.state]
+        const a = el("div", "state " + look[0]); if (mc.state === "running") a.append(el("span", "spin")); a.append(el("span", "", look[1])); li.append(a)
+        if (mc.text) { const t = el("div", "ai", mc.text); t.title = "Click to show all of it"; t.onclick = () => t.classList.add("open"); li.append(t) }
+      }
       const btns = el("div", "btns")
+      const preparing = (data.prep || {}).state === "running" && ((data.prep || {}).ids || []).includes(m.id)
+      if (["done", "check", "failed"].includes(prep.state) && !preparing) {
+        const ag = el("button", "small", "Prepare again"); ag.title = "Testing: every step runs again at the next Prepare all instructions (and Mission Control, when it is on)"
+        ag.onclick = () => call("again", { id: m.id }).then(refresh); btns.append(ag)
+      }
       if (m.state === "ready" && m.capture) {
         const cap = el("div", "cap")
         for (const [l, k] of [["Customer ID", "customer"], ["Account", "account"], ["Fund", "fund"]]) cap.append(el("span", "", l), el("span", "", m.capture[k]))
@@ -303,6 +328,9 @@
       const prep = data.prep || {}, toPrepare = data.mine.filter((m) => !["done", "check"].includes((m.prep || {}).state)).length
       bPrepare.replaceChildren(prep.state === "running" ? "Stop preparing" : `Prepare all instructions${toPrepare ? ` (${toPrepare})` : ""}`, el("span", "tag", "TESTING"))
       bPrepare.disabled = lost || (prep.state === "running" ? false : !toPrepare || !!busy)
+      mcBtn.className = data.mcOn ? "on" : ""; mcBtn.setAttribute("aria-checked", data.mcOn ? "true" : "false")
+      mcText.replaceChildren(el("div", "", "AI review (Mission Control)"), el("div", "note", data.mcOn ? "On - Repurchases only, after each is prepared" : "Off"))
+      mcText.firstChild.append(el("span", "tag", "TESTING"))
       const c = data.counts || {}
       counts.replaceChildren(); counts.style.display = c.statics || c.dealing ? "" : "none"
       if (c.statics || c.dealing) counts.append(el("span", "", `In the queue: ${c.statics} Statics · ${c.dealing} dealing`))

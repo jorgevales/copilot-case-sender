@@ -45,6 +45,7 @@ const STEPS: { title: string; text: string; fields: Field[] }[] = [
     { key: "mission_control_url", label: "Flow 3 - combined (main)", hint: "Its trigger address; empty = bundles are prepared, not sent", wide: true },
     { key: "mission_control_convert_url", label: "Flow 1 - conversion only", hint: "Backup route for big bundles (optional)", wide: true },
     { key: "mission_control_review_url", label: "Flow 2 - review only", hint: "Backup route (optional)", wide: true },
+    { key: "mission_control_dealing_review_url", label: "Repurchase reviewer (assistant)", hint: "The side bar's AI review: converted text -> the Repurchase agent (Flow 1 converts first)", wide: true },
     { key: "mission_control_text_review", label: "Backup route's text is reviewed by", options: [["3", "Flow 3 - combined (recommended)"], ["2", "Flow 2 - review only"]] },
     { key: "mission_control_inline_mb", label: "Size limit (MB)", kind: "number", hint: "Bigger bundles go by the backup route" },
     { key: "mission_control_auth", label: "Sign-in", options: [["token", "Token (token file)"], ["key", "Key"], ["none", "None"]] },
