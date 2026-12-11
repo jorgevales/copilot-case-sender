@@ -89,6 +89,22 @@ headings and wording of the real pages):
 - `diagnostics\part2\accounts.json` adds counts only: sections extracted / confirmed empty / not found / failed, the
   failed page names, bank accounts and instruction rows written, file size and time - never a value.
 
+**Portfolio, Deals and all flags** (2026-12-11, user: the pages of the "Is this a REPO?" userscript). Two more
+account-detail pages, same rules as the nine (strict: each must be `Extracted successfully` or `Confirmed empty`, or the
+account fails and its cases are held), still inside the `Nine Account Detail Sections` block (its name is kept: Mission
+Control's reviewers read it):
+- `10 Portfolio` (holdings detail): every visible holdings table with the heading above it, its columns and rows
+  (totals rows kept). `Confirmed empty` only when the page says "No holdings / records / ...";
+- `11 Deals` (orders): ONLY the last page of the table (the latest deals). When the page selector
+  (`select.dropdown-pagination` / `#cmbnumpages`) has several pages, the request the selector sends is repeated for
+  its last option (the form's own fields; its `__doPostBack` target when it names one; up to 3 tries). `data.Page` =
+  `{shown, of}`; a page that is still not the last fails the section. *Proposed* until a VDI run;
+- `09 Flags and Custom Details` now keeps EVERY flag panel (General, CS Request, Sub-type first, then any other, e.g.
+  the one holding CCLA Managed Fund) and any flag row outside a panel (`Other flags`); each flag `{Active, History}`.
+Their addresses go in Settings (the account-detail pages list), with `{account}` where the ClAccountID goes: the run
+does not start while one is missing, like the nine. Banking Details (with Settlements Account) and Suspended Activity
+were already sections 05 and 07.
+
 **Interested Party profile** (2026-11-03; the snapshot missed email, phone and address records). The page System 2
 sends holds those records only inside its own setup functions (`AddExistingCustomerInterestedPartyEmails`, `...PhoneNumbers`,
 `...Addresses`), which build the table rows in the browser; the tables themselves hold just a header and a `NoEmail` /

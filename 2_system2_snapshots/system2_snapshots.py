@@ -584,7 +584,11 @@ INTRODUCING_FIRM="Details of Introducing Firm"
 APPROPRIATENESS="Appropriateness Test completed for Complex Direct Investments."
 NO_FDT="No FDT Instructions linked to Account."
 BANK_LABEL=re.compile(r"BANK ACCOUNT\s+\d+",re.I)
-FLAG_PANELS=("General","CS Request","Sub-type")
+FLAG_PANELS=("General","CS Request","Sub-type")   # first, in this order; any other flag panel follows (e.g. CCLA Managed Fund)
+FLAG_OTHER="Other flags"                        # a flag row outside every panel
+PAGER="select.dropdown-pagination, select#cmbnumpages"   # the Deals page's page selector (the user's userscript)
+NO_HOLDINGS=re.compile(r"\bno\s+(holdings|records|data|investments|items)\b",re.I)
+NO_DEALS=re.compile(r"\bno\s+(deals|orders|records|instructions|transactions|data)\b",re.I)
 FLAG_ON,FLAG_OFF={"fa-check-circle-o","fa-check-circle","fa-check"},{"fa-circle-o"}
 BLOCKS=("Account Summary","Interested Parties linked to the account","Interested Party links to other account numbers",
         "Nine Account Detail Sections")
@@ -903,28 +907,69 @@ def detail_parse_fdt(s):
     if not rows and said:facts.update(empty=True,emptyProof="the page says: "+NO_FDT)
     elif tables and not rows:facts["problem"]="the instruction table has no rows and the page does not say there are no instructions"
     return {"FDT Instructions":block},facts
+def flag_of(g):
+    """One flag row: Active (ticked icon) and its History.  A missing or unknown icon is None (unknown), never False."""
+    icon=g.find("i");cls=set(icon.get("class") or []) if icon is not None else set()
+    hist=g.select_one("div.col-xs")
+    return {"Active":True if cls&FLAG_ON else False if cls&FLAG_OFF else None,"History":detail_value(hist) if hist is not None else ""}
 def detail_parse_flags(s):
-    rt=detail_main_root(s);found={}
+    """Every flag panel on the page (General, CS Request, Sub-type first, then any other, e.g. the one holding CCLA
+    Managed Fund - user, 2026-12-11) and any flag row outside a panel ("Other flags"), then Custom Details."""
+    rt=detail_main_root(s);found={};inside=set()
     for p in rt.select("div.panel"):
         head=p.select_one(".panel-heading");name=label(detail_value(head)) if head is not None else ""
-        if name not in FLAG_PANELS or name in found or detail_hidden(p,rt):continue
+        if not name or name in found or detail_hidden(p,rt):continue
         opts={}
         for g in p.select(".form-group"):
             lab=g.find("label")
             if lab is None or detail_hidden(g,p):continue
-            icon=g.find("i");cls=set(icon.get("class") or []) if icon is not None else set()
-            hist=g.select_one("div.col-xs")
-            # a missing or unknown icon is None (unknown), never 'inactive'
-            detail_put(opts,detail_value(lab),{"Active":True if cls&FLAG_ON else False if cls&FLAG_OFF else None,
-                                               "History":detail_value(hist) if hist is not None else ""})
-        found[name]=opts
-    data={n:found[n] for n in FLAG_PANELS if n in found};t=rt.select_one("table.table-small-cell-padding")
+            detail_put(opts,detail_value(lab),flag_of(g));inside.add(id(g))
+        if opts or name in FLAG_PANELS:found[name]=opts
+    loose={}
+    for g in rt.select(".form-group"):
+        lab=g.find("label")
+        if id(g) in inside or lab is None or g.find("i") is None or detail_hidden(g,rt) or g.find_parent("div",class_="panel"):continue
+        detail_put(loose,detail_value(lab),flag_of(g))
+    if loose:found[FLAG_OTHER]=loose
+    data={n:found[n] for n in FLAG_PANELS if n in found}
+    data.update({n:v for n,v in found.items() if n not in FLAG_PANELS});t=rt.select_one("table.table-small-cell-padding")
     custom=t is not None and not detail_hidden(t,rt);data["Custom Details"]=detail_fields(t) if custom else {}
     return data,{"seen":list(data)[:-1]+(["Custom Details table"] if custom else []),
                  "absent":[n for n in FLAG_PANELS if n not in found]+([] if custom else ["Custom Details"])}
+def detail_grids(rt):
+    """Every visible grid table (no table inside), each with the heading shown above it."""
+    out=[]
+    for t in rt.find_all("table"):
+        if t.find("table") or detail_hidden(t,rt) or not detail_table_is_grid(t):continue
+        h=t.find_previous(lambda n:isinstance(n,Tag) and bool(detail_heading_text(n)) and not detail_hidden(n,rt))
+        out.append({"heading":detail_heading_text(h) if h is not None else "",**detail_grid(t)})
+    return out
+def detail_grid_facts(s,tables,what,empty_re,count):
+    """seen / counts / empty proof for a page made of grids: no rows is 'Confirmed empty' only when the page says so."""
+    rows=sum(len(t["rows"]) for t in tables);said=empty_re.search(detail_value_text(detail_main_root(s)))
+    facts={"seen":([what+" table"] if tables else [])+(["no-"+what+" message"] if said and not rows else []),
+           "counts":{count:rows,"tables":len(tables)}}
+    if not rows and said:facts.update(empty=True,emptyProof="the page says: "+said.group(0))
+    elif tables and not rows:facts["problem"]=f"the {what} table has no rows and the page does not say there are none"
+    return facts
+def detail_parse_portfolio(s):
+    """Portfolio (holdings detail): every holdings table with its heading, columns and rows (totals rows kept)."""
+    tables=detail_grids(detail_main_root(s))
+    return {"Holdings":tables},detail_grid_facts(s,tables,"holdings",NO_HOLDINGS,"holdingRows")
+def pager_of(s):
+    """(page shown, pages) from the Deals page selector; (1, 1) without one."""
+    sel=s.select_one(PAGER);opts=sel.find_all("option") if sel is not None else []
+    if len(opts)<2:return 1,max(len(opts),1)
+    return next((i+1 for i,o in enumerate(opts) if o.has_attr("selected")),1),len(opts)
+def detail_parse_deals(s):
+    """Deals: ONLY the last page of the table (the latest deals - user, 2026-12-11; fetch_account_section moves there)."""
+    shown,pages=pager_of(s);tables=detail_grids(detail_main_root(s))
+    facts=detail_grid_facts(s,tables,"deals",NO_DEALS,"dealRows")
+    if shown!=pages:facts["problem"]=f"the deals table shows page {shown} of {pages}, not the last one"
+    return {"Page":{"shown":shown,"of":pages,"note":"only the last page is kept"},"Deals":tables},facts
 DETAIL_READERS=dict(zip(P.DETAIL_SECTIONS,(detail_parse_personal,detail_parse_contact,detail_parse_correspondence,
                                            detail_parse_trading,detail_parse_banking,detail_parse_other,detail_parse_suspended,
-                                           detail_parse_fdt,detail_parse_flags)))
+                                           detail_parse_fdt,detail_parse_flags,detail_parse_portfolio,detail_parse_deals)))
 def detail_count(x):
     """How many values a reader found: blank text and unknown (None) states do not count, a grid counts its rows, a
     flag counts by its name."""
@@ -972,6 +1017,7 @@ def fetch_account_section(a,name,route):
         return {"captureStatus":f"{NOT_CAPTURED} (no page address is configured for it)","data":{},
                 "completeness":{"outcome":NOT_FOUND,"sectionFound":False,"reason":"no page address is configured"}}
     url=route.replace("{account}",quote(a,safe=""));r,s=soup_get(url)
+    if name==DEALS:r,s=last_page(r,s)
     if not same_route(r.url,url):
         e=WrongPage(f"{name}: System 2 answered from another page (redirected)");e.page=(r,s);raise e
     shown=page_account(s)
@@ -983,6 +1029,49 @@ def fetch_account_section(a,name,route):
         copies=capture_page(f"{a}-{name}",r,s,f"{comp['outcome']}: {comp.get('reason','')}")
         if copies:comp["pageCopies"]=copies
     return out
+DEALS="11 Deals"
+def form_fields(form):
+    """What the browser would send for `form`: named inputs (ticked boxes only, no buttons), selects, text areas."""
+    out={}
+    if form is None:return out
+    for e in form.find_all(["input","select","textarea"]):
+        n=e.get("name")
+        if not n:continue
+        t=(e.get("type") or "text").lower()
+        if e.name=="input":
+            if t in ("submit","button","image","reset","file"):continue
+            if t in ("checkbox","radio"):
+                if e.has_attr("checked"):out[n]=e.get("value","on")
+                continue
+            out[n]=e.get("value","")
+        elif e.name=="select":
+            opts=e.find_all("option");pick=next((o for o in opts if o.has_attr("selected")),opts[0] if opts else None)
+            if pick is not None:out[n]=pick.get("value",pick.get_text(strip=True))
+        else:out[n]=e.get_text()
+    return out
+def soup_post(url,data):
+    GATE.check()
+    r=session().post(url,data=data,timeout=(5,35),allow_redirects=True);r.encoding=r.apparent_encoding or "utf-8";s=BeautifulSoup(r.text,"html.parser")
+    try:
+        judge(r,s)
+    except Exception as e:
+        e.page=(r,s)
+        raise
+    return r,s
+def last_page(r,s):
+    """The Deals page on its LAST page: the page selector set to its last option and sent the way the page sends it
+    (the form's own fields; its __doPostBack target when the selector names one).  Up to 3 tries; the reader says if
+    it is still not the last page."""
+    for _ in range(3):
+        shown,pages=pager_of(s)
+        if shown==pages:break
+        sel=s.select_one(PAGER);form=sel.find_parent("form") or s.select_one("form#frmmain");name=sel.get("name") or sel.get("id")
+        last=sel.find_all("option")[-1];data=form_fields(form);data[name]=last.get("value",last.get_text(strip=True))
+        hook=re.search(r"__doPostBack\(\s*['\"]([^'\"]*)['\"]\s*,\s*['\"]([^'\"]*)['\"]",(sel.get("onchange") or "").replace("\\'","'"))
+        if hook:data["__EVENTTARGET"],data["__EVENTARGUMENT"]=hook.group(1),hook.group(2)
+        elif "__EVENTTARGET" in data:data["__EVENTTARGET"]=name
+        r,s=soup_post(urljoin(r.url,(form.get("action") if form is not None else "") or r.url),data)
+    return r,s
 def failure_why(exc):
     """Why a page could not be retrieved, in plain words (never an address or a value)."""
     page=getattr(exc,"page",None)

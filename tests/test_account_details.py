@@ -88,6 +88,12 @@ PAGES = {
         "<div class='panel'><div class='panel-heading'>CS Request</div><div class='panel-body'>"
         "<div class='form-group'><label>Hold</label><i class='fa fa-question'></i><div class='col-xs'></div></div></div></div>"
         "<table class='table-small-cell-padding'><tr><td>Custom A</td><td>VALUE_A</td></tr></table>"),
+    "10 Portfolio": html(
+        "<h3>Holdings</h3><table><tr><th>Instrument</th><th>Units</th><th>Value</th></tr>"
+        "<tr><td>FUND_A</td><td>10.00</td><td>100.00</td></tr><tr><td>Total</td><td></td><td>100.00</td></tr></table>"),
+    "11 Deals": html(
+        "<select id='cmbnumpages' class='dropdown-pagination'><option value='1'>1</option><option value='2' selected>2</option></select>"
+        "<h3>Orders</h3><table><tr><th>Date</th><th>Type</th><th>Amount</th></tr><tr><td>01/12/2026</td><td>SELL</td><td>5.00</td></tr></table>"),
 }
 
 
@@ -265,6 +271,46 @@ def test_flags_are_active_inactive_or_unknown_never_inferred(p2):
     assert f["completeness"]["optionalSectionsNotShown"] == ["Sub-type"]
 
 
+def test_every_flag_panel_and_loose_flag_row_is_kept(p2):
+    f = parse(p2, "09 Flags and Custom Details", html(
+        "<div class='panel'><div class='panel-heading'>General</div><div class='form-group'><label>Gone Away</label>"
+        "<i class='fa fa-circle-o'></i></div></div><div class='panel'><div class='panel-heading'>Fund</div>"
+        "<div class='form-group'><label for='flag19'>CCLA Managed Fund:</label><i class='fa fa-check-circle-o'></i>"
+        "<div class='col-xs'>SET_B</div></div></div><div class='form-group'><label>Loose Flag</label><i class='fa fa-circle-o'></i></div>"))
+    assert f["data"]["Fund"] == {"CCLA Managed Fund": {"Active": True, "History": "SET_B"}}
+    assert f["data"]["Other flags"] == {"Loose Flag": {"Active": False, "History": ""}}
+    assert list(f["data"])[:2] == ["General", "Fund"] and f["completeness"]["outcome"] == "Extracted successfully"
+
+
+def test_portfolio_and_deals_keep_their_tables_and_deals_only_its_last_page(p2):
+    pf = parse(p2, "10 Portfolio")
+    assert pf["data"]["Holdings"] == [{"heading": "Holdings", "columns": ["Instrument", "Units", "Value"], "message": "",
+                                       "rows": [{"Instrument": "FUND_A", "Units": "10.00", "Value": "100.00"},
+                                                {"Instrument": "Total", "Units": "", "Value": "100.00"}]}]
+    d = parse(p2, "11 Deals")
+    assert d["data"]["Page"]["shown"] == 2 == d["data"]["Page"]["of"] and d["data"]["Deals"][0]["rows"][0]["Type"] == "SELL"
+    first = parse(p2, "11 Deals", PAGES["11 Deals"].replace(" selected", "").replace("<option value='1'>", "<option value='1' selected>"))
+    assert first["completeness"]["outcome"] == "Extraction failed" and "page 1 of 2" in first["completeness"]["reason"]
+    none = parse(p2, "10 Portfolio", html("<h3>Holdings</h3><p>No holdings found.</p>"))
+    assert none["completeness"]["outcome"] == "Confirmed empty"
+
+
+def test_deals_moves_to_its_last_page_the_way_the_page_does(d2, monkeypatch):
+    first = PAGES["11 Deals"].replace(" selected", "").replace("<option value='1'>", "<option value='1' selected>").replace(
+        "<select ", "<input type='hidden' name='__EVENTTARGET' value=''><input type='hidden' name='__VIEWSTATE' value='VS'>"
+        "<select name='pager' onchange=\"setTimeout('__doPostBack(\'pager\',\'\')', 0)\" ")
+    sent = []
+    serve(d2, monkeypatch, pages={**PAGES, "11 Deals": first})
+
+    def post(url, data):
+        sent.append(data)
+        return page(d2, PAGES["11 Deals"], url=url)
+    monkeypatch.setattr(d2, "soup_post", post)
+    out = d2.fetch_account_section("AB1", "11 Deals", d2.DETAIL_PAGES["11 Deals"])
+    assert sent == [{"__EVENTTARGET": "pager", "__EVENTARGUMENT": "", "__VIEWSTATE": "VS", "pager": "2"}]
+    assert out["completeness"]["outcome"] == "Extracted successfully" and out["data"]["Page"]["shown"] == 2
+
+
 def test_a_page_without_its_landmarks_or_values_is_never_a_success(p2):
     for name in P.DETAIL_SECTIONS:
         r = parse(p2, name, html("<p>Something else entirely</p>"))
@@ -393,7 +439,7 @@ def test_a_mandatory_page_not_captured_writes_nothing(p2, base):
     with pytest.raises(p2.DetailsIncomplete, match="05 Banking Details, 08 Future Dated Instructions"):
         p2.write_result(target, "AB1", summary(), [], [], details)
     assert not target.exists() and not list(base.iterdir())
-    assert p2.detail_tally(details) == {"extracted": 7, "confirmed_empty": 0, "not_found": 0, "failed": 2,
+    assert p2.detail_tally(details) == {"extracted": 9, "confirmed_empty": 0, "not_found": 0, "failed": 2,
                                         "failed_sections": ["05 Banking Details", "08 Future Dated Instructions"]}
     ok = good_details(p2)
     ok["05 Banking Details"] = parse(p2, "05 Banking Details", html("<h2>Banking Details</h2>"))     # confirmed empty is fine

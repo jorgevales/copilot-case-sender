@@ -47,7 +47,7 @@ DOCUMENT_MAPS_DIR = "_Document maps"                 # in CASES_ROOT: one <run i
 # The nine account-detail pages of System 2, in the order the snapshot keeps them; their addresses are pasted in setup.
 DETAIL_SECTIONS = ("01 Personal Details", "02 Contact Details", "03 Correspondence Details", "04 Trading Details",
                    "05 Banking Details", "06 Other Details", "07 Suspended Activity", "08 Future Dated Instructions",
-                   "09 Flags and Custom Details")
+                   "09 Flags and Custom Details", "10 Portfolio", "11 Deals")   # 10-11: 2026-12-11 (user)
 ID_RE = re.compile(r"^[0-9a-f]{32}$")
 REVIEWERS = ("mission_control",)                    # Part 3 (System 3): Mission Control only (user, 2026-12-01)
 REVIEWER_NAMES = {"mission_control": "Mission Control"}

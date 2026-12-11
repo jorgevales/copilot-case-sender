@@ -15,7 +15,7 @@ type Field = { key: string; label: string; hint?: string; kind?: "text" | "numbe
   options?: [string, string][]; when?: (v: Values) => boolean; wide?: boolean }
 
 const PAGES = ["01 Personal Details", "02 Contact Details", "03 Correspondence Details", "04 Trading Details", "05 Banking Details",
-  "06 Other Details", "07 Suspended Activity", "08 Future Dated Instructions", "09 Flags and Custom Details"]
+  "06 Other Details", "07 Suspended Activity", "08 Future Dated Instructions", "09 Flags and Custom Details", "10 Portfolio", "11 Deals"]
 
 const STEPS: { title: string; text: string; fields: Field[] }[] = [
   { title: "Folders and programs", text: "Where the tool keeps its files and the programs it starts. Paste a path; quotes are fine.", fields: [
@@ -39,7 +39,7 @@ const STEPS: { title: string; text: string; fields: Field[] }[] = [
     { key: "system2_party_marker", label: "Party profile link text", hint: "Text found in the links to a linked party's profile page" },
     { key: "system2_party_links_page", label: "Party links page", hint: "With {party} where the party ID goes", wide: true },
     { key: "system2_customer_summary_page", label: "Customer summary page", hint: "With {customer} where the Client Number goes (Charity Commission Number)", wide: true },
-    { key: "system2_detail_pages", label: "The nine account-detail pages", hint: "Each with {account} where the account number goes", kind: "pages", wide: true },
+    { key: "system2_detail_pages", label: "The account-detail pages", hint: "Each with {account} where the account number (ClAccountID) goes", kind: "pages", wide: true },
   ] },
   { title: "Mission Control", text: "The company's review workflow. Tokens stay in the token file, never here.", fields: [
     { key: "mission_control_url", label: "Flow 3 - combined (main)", hint: "Its trigger address; empty = bundles are prepared, not sent", wide: true },
