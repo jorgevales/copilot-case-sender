@@ -80,6 +80,9 @@ CLICK_VIEW_JS = ("()=>{const e=document.querySelector('[data-s4view=\"1\"]');if(
                  "try{window.__studio_visual_cursor_v1__?.previewElement(e)}catch{};e.click();return true}")
 
 
+INSTRUCTION_OPEN_JS = "()=>{" + _VISIBLE + "return visible(document.querySelector('#aua-hub-sidebar-sections'))}"
+
+
 class WrongCase(Exception):
     """System 1 shows another instruction / account than the one asked for: nothing is done inside it."""
 
@@ -108,14 +111,15 @@ async def open_case(context, page, iid: str, say, seconds: float = 20) -> tuple:
         await asyncio.sleep(0.1)
     page, _ = await step(context, page, CLICK_VIEW_JS)
     end = time.monotonic() + 30
-    while time.monotonic() < end:                # the instruction's page (Part 1's own section detection)
-        page = await S1.live(context, page)
+    while time.monotonic() < end:                # the instruction's page, open on ANY of its sections: its sidebar is
+        page = await S1.live(context, page)      # there (Part 1's section test knows only four of them)
         try:
-            opened = await S1.detect_open_section(page)
+            page, has_sidebar = await step(context, page, INSTRUCTION_OPEN_JS, None, 5)
+            opened = await S1.detect_open_section(page) if has_sidebar else ""
         except Exception:
-            opened = ""
-        if opened:
-            return page, opened
+            has_sidebar, opened = False, ""
+        if has_sidebar:
+            return page, opened or "another section"
         await asyncio.sleep(0.15)
     raise TimeoutError("the instruction did not open within 30 s after View")
 
@@ -130,7 +134,7 @@ CLICK_OVERVIEW_JS = ("async ()=>{" + _VISIBLE + "const c=[...document.querySelec
 
 
 async def verify(context, page, case: dict, opened: str, say, seconds: float = 20):
-    """Overview: the Instruction ID it shows must be the one asked for - it is unique, nothing else is needed (user,
+    """The case may open on any section.  Overview: the Instruction ID it shows must be the one asked for - it is unique, nothing else is needed (user,
     2026-12-11; a dealing case's Overview may not show the other details).  Read with Part 1's own reader; when it is
     not on screen, Overview is clicked in the sidebar (again every 1.5 s) and read again.  Decided the moment the ID can
     be read: a match goes on at once, another ID stops the case at once.  -> (page, details)."""

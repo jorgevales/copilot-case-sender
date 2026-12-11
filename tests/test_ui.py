@@ -1038,3 +1038,92 @@ def test_history_is_opened_by_its_label_even_when_position_4_is_capture(base):
             await b.close()
             return shown
     assert asyncio.run(go()) == "History page"
+
+
+def test_an_instruction_opening_on_any_section_counts_as_open_and_is_checked_on_overview(monkeypatch):
+    import asyncio
+    import qc_prepare as QP
+    state = {"page": "inbox"}
+
+    async def inbox(context, page=None):
+        return page
+
+    async def clean(page, timeout=60):
+        return page
+
+    async def live(context, page=None):
+        return page
+
+    async def detect(page):
+        return ""                                    # Part 1 does not know Capture / Checklists / Multiple and Duplicates
+
+    async def identity(page):
+        return {"instructionId": "q1"} if state["page"] == "Overview" else {}
+
+    class Field:
+        async def fill(self, v):
+            self.v = v
+
+        async def input_value(self):
+            return self.v
+
+        async def press(self, k):
+            pass
+
+    class Page:
+        context = None
+        field = Field()
+
+        def locator(self, sel):
+            return self.field
+
+        async def evaluate(self, js, arg=None):
+            if js == QP.MATCH_VIEW_JS:
+                return {"hits": 1, "views": 1, "empty": False}
+            if js == QP.CLICK_VIEW_JS:
+                state["page"] = "Capture"            # the case opens on Capture
+                return True
+            if js == QP.INSTRUCTION_OPEN_JS:
+                return state["page"] != "inbox"
+            if js == QP.CLICK_OVERVIEW_JS:
+                state["page"] = "Overview"
+                return True
+            raise AssertionError(js[:60])
+    for name, fn in (("open_or_recover_inbox", inbox), ("ensure_clean_inbox_search", clean), ("live", live),
+                     ("detect_open_section", detect), ("identity", identity)):
+        monkeypatch.setattr(QP.S1, name, fn)
+
+    async def go():
+        page, opened = await QP.open_case(None, Page(), "Q1", lambda t: None)
+        assert opened == "another section"
+        return await QP.verify(None, page, {"id": "Q1"}, opened, lambda t: None)
+    t0 = time.monotonic()
+    page, meta = asyncio.run(go())
+    assert meta["instructionId"] == "q1" and state["page"] == "Overview" and time.monotonic() - t0 < 3
+
+
+def test_stop_preparing_cuts_a_long_step_short_at_once(base, monkeypatch):
+    import asyncio
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
+    bar = QB.Bar(cfg, None)
+    bar.save_mine([{"id": i, "account": "A" + i, "type": "PURCHASE", "state": "ready"} for i in ("Q1", "Q2")])
+
+    async def prepare_case(context, page, case, root, say):
+        await asyncio.sleep(60)                     # a step that would keep going for a long time
+        return page, ""
+
+    async def back(context, page, events):
+        return page
+    monkeypatch.setattr(QB.QP, "prepare_case", prepare_case)
+    monkeypatch.setattr(QB.QP.S1, "return_to_my_inbox", back)
+
+    async def go():
+        run = asyncio.create_task(bar.prepare_all(types.SimpleNamespace(context=None)))
+        await asyncio.sleep(0.5)
+        bar.prep_stop = True                        # you press Stop preparing
+        t0 = time.monotonic()
+        await run
+        return time.monotonic() - t0
+    took = asyncio.run(go())
+    assert took < 2 and bar.mine()[0]["prep"]["note"] == "stopped by you" and "prep" not in bar.mine()[1]
+    assert bar.prep["text"] == "Prepared 0 of 2 - stopped"

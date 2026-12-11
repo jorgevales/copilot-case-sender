@@ -480,6 +480,21 @@ class Bar:
     def set_prep(self, iid: str, state: str, note: str = "") -> None:
         self.save_mine([{**c, "prep": {"state": state, "note": note}} if c["id"] == iid else c for c in self.mine()])
 
+    async def until_stopped(self, job):
+        """Stop preparing cuts the case short at once - whatever step it is in (an All good script already running in
+        System 1 finishes there by itself, but nothing follows it)."""
+        task = asyncio.ensure_future(job)
+        while not task.done():
+            if self.prep_stop:
+                task.cancel()
+                try:
+                    await task
+                except BaseException:               # noqa: BLE001 - it was cancelled on purpose
+                    pass
+                raise QP.Stopped()
+            await asyncio.wait({task}, timeout=0.3)
+        return task.result()
+
     async def prepare_all(self, page):
         self.prep_stop = False
         context = page.context
@@ -501,7 +516,7 @@ class Bar:
             problem = note = ""
             for attempt in (1, 2):                  # Part 1's rule: one more try, then the next case
                 try:
-                    page, note = await QP.prepare_case(context, page, case, self.prepared, say)
+                    page, note = await self.until_stopped(QP.prepare_case(context, page, case, self.prepared, say))
                     problem = ""
                     break
                 except QP.Stopped:
