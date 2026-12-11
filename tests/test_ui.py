@@ -633,7 +633,7 @@ def test_a_newer_side_bar_takes_over_and_the_older_one_stops(base):
 
 # ---- Prepare all instructions (orchestrator/qc_prepare.py) with a stand-in System 1
 
-def fake_system1(monkeypatch, has_capture=True, all_good=None, all_good_navigates=False):
+def fake_system1(monkeypatch, has_capture=True, all_good=None, all_good_navigates=False, warnings=(), md_text=True):
     """Part 1's own steps are stood in for (they have their own tests); the page answers the new steps' scripts."""
     import qc_prepare as QP
     log = []
@@ -711,8 +711,23 @@ def fake_system1(monkeypatch, has_capture=True, all_good=None, all_good_navigate
                 log.append("Open All")
                 self.opened = "checklists open"
                 return True
-            if js == QP.CHECKLISTS_OPEN_JS:
-                return self.opened == "checklists open"
+            if js == QP.CHECKLISTS_READY_JS:          # the tabs and 3 questions, a moment after Open All
+                self.looks = getattr(self, "looks", 0) + 1
+                return 3 if self.opened == "checklists open" and self.looks > 2 else 0
+            if js == QP.WARNINGS_JS:
+                return list(warnings)
+            if js == QP.MD_OPEN_JS:
+                return self.opened == QP.MD
+            if js == QP.MD_CLEAR_JS:
+                return md_text
+            if js == QP.PROCEED_JS:
+                return self.opened == QP.MD
+            if "!(" + QP.PROCEED_JS + ")" in js:
+                return True
+            if js == QP.CLICK_PROCEED_JS:
+                log.append("PROCEED")
+                self.opened = "proceeded"
+                return True
             if js == QP.RUN_ALL_GOOD:
                 log.append(f"all good {arg}")
                 self.opened = "Checklists"              # the userscripts end on the checklists view
@@ -753,7 +768,7 @@ def test_prepare_all_retries_a_case_once_then_moves_on_and_marks_each_case(base,
                   + [{"id": "Q0", "account": "A0", "type": "PURCHASE", "prep": {"state": "done", "note": ""}}])
     tries = {}
 
-    async def prepare_case(context, page, case, root, say):
+    async def prepare_case(context, page, case, root, say, on_tick=None):
         tries[case["id"]] = tries.get(case["id"], 0) + 1
         if case["id"] == "Q2" or (case["id"] == "Q1" and tries["Q1"] == 1):
             raise TimeoutError("the Checklists section did not open within 45 s")
@@ -819,7 +834,7 @@ def test_stop_preparing_stops_at_the_next_step_without_a_retry(base, monkeypatch
     bar.save_mine([{"id": i, "account": "A" + i, "type": "PURCHASE", "state": "ready"} for i in ("Q1", "Q2")])
     calls = []
 
-    async def prepare_case(context, page, case, root, say):
+    async def prepare_case(context, page, case, root, say, on_tick=None):
         calls.append(case["id"])
         bar.prep_stop = True                        # you press Stop preparing while this case runs
         say("checklists")
@@ -1108,7 +1123,7 @@ def test_stop_preparing_cuts_a_long_step_short_at_once(base, monkeypatch):
     bar = QB.Bar(cfg, None)
     bar.save_mine([{"id": i, "account": "A" + i, "type": "PURCHASE", "state": "ready"} for i in ("Q1", "Q2")])
 
-    async def prepare_case(context, page, case, root, say):
+    async def prepare_case(context, page, case, root, say, on_tick=None):
         await asyncio.sleep(60)                     # a step that would keep going for a long time
         return page, ""
 
@@ -1127,3 +1142,69 @@ def test_stop_preparing_cuts_a_long_step_short_at_once(base, monkeypatch):
     took = asyncio.run(go())
     assert took < 2 and bar.mine()[0]["prep"]["note"] == "stopped by you" and "prep" not in bar.mine()[1]
     assert bar.prep["text"] == "Prepared 0 of 2 - stopped"
+
+def test_multiple_and_duplicates_with_a_warning_is_proceeded_between_history_and_capture(base, monkeypatch):
+    import asyncio
+    QP, page, log = fake_system1(monkeypatch, warnings=["Multiple And Duplicates", "Notes"])
+    case = {"id": "Q1", "type": "PURCHASE", "capture": {"customer": "C", "account": "A", "fund": "F"}}
+    _, note = asyncio.run(QP.prepare_case(None, page, case, base / "prepared", lambda t: None))
+    assert log.index("audit downloaded") < log.index("PROCEED") < log.index("sidebar Capture"), log
+    assert note == "warning on: Notes" and case["steps"] == ["documents", "audit", "duplicates", "capture", "allgood"]
+    QP, page, log = fake_system1(monkeypatch, warnings=["Multiple And Duplicates"], md_text=False)
+    _, note = asyncio.run(QP.prepare_case(None, page, {"id": "Q2", "type": "PURCHASE"}, base / "prepared", lambda t: None))
+    assert "PROCEED" not in log and note.startswith(QP.CHECK) and "all good purchase" in log    # left for you, the rest goes on
+    QP, page, log = fake_system1(monkeypatch)                                                    # no warning: not opened
+    asyncio.run(QP.prepare_case(None, page, {"id": "Q3", "type": "PURCHASE"}, base / "prepared", lambda t: None))
+    assert f"sidebar {QP.MD}" not in log
+
+
+def test_a_retry_skips_every_step_already_done(base, monkeypatch):
+    import asyncio
+    QP, page, log = fake_system1(monkeypatch, warnings=["Multiple And Duplicates"], all_good=[{"text": "Set 4/6", "ok": False}])
+    case, saved = {"id": "Q1", "type": "PURCHASE", "capture": {"customer": "C", "account": "A", "fund": "F"}}, []
+    with pytest.raises(RuntimeError):
+        asyncio.run(QP.prepare_case(None, page, case, base / "prepared", lambda t: None, on_tick=saved.append))
+    assert saved[-1] == ["documents", "audit", "duplicates", "capture"]
+    QP, page, log = fake_system1(monkeypatch, warnings=["Multiple And Duplicates"])
+    asyncio.run(QP.prepare_case(None, page, case, base / "prepared", lambda t: None))
+    assert log == ["inbox", "search Q1", "Overview checked", "sidebar Checklists", "Open All", "all good purchase", "CCLA logo"], log
+    shutil_folder = base / "prepared" / "Q1 - PS7"                                              # files gone = downloaded again
+    import shutil
+    shutil.rmtree(shutil_folder)
+    case["steps"] = ["documents", "audit"]
+    QP, page, log = fake_system1(monkeypatch)
+    asyncio.run(QP.prepare_case(None, page, case, base / "prepared", lambda t: None))
+    assert "documents downloaded" in log and "audit downloaded" in log
+
+
+def test_the_new_page_scripts_run_in_a_real_browser(base):
+    import asyncio
+    import qc_prepare as QP
+    edge = next((p for p in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                             r"C:\Program Files\Microsoft\Edge\Application\msedge.exe") if TP.Path(p).exists()), None)
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError:
+        pytest.skip("Playwright is not installed")
+    if not edge:
+        pytest.skip("no Edge here")
+    warn = "<span class='awIcon xDesignSystemx_xNavigationSidebarEntry_Icon-statusWarningx' title='Has Warnings'>!</span>"
+    entry = lambda label, w="": f"<div class='entry'><span>{label}</span><span>3</span>{w}</div>"
+    side = entry("Overview") + entry("Documents") + entry("Multiple And Duplicates", warn) + entry("History") + entry("Checklists")
+    content = ("<main><h2>Multiple And Duplicates</h2><button onclick=\"this.remove()\">PROCEED</button>"
+               "<p>No Duplicate Instructions Available</p></main>")
+    tabs = "".join(f"<li role='tab' title='{t}'>{t}</li>" for t in ("MANUAL", "AUTOMATED", "ADHOC"))
+    question = "<section data-fnz-studio-rendered-behavior='SUMMARY'><h3>Q</h3><input role='combobox'></section>"
+
+    async def go():
+        async with async_playwright() as pw:
+            b = await pw.chromium.launch(executable_path=edge, headless=True)
+            p = await b.new_page()
+            await p.set_content(f"<html><body><div id='aua-hub-sidebar-sections'>{side}</div>{content}<ul>{tabs}</ul>{question * 2}</body></html>")
+            got = [await p.evaluate(QP.WARNINGS_JS), await p.evaluate(QP.MD_OPEN_JS), await p.evaluate(QP.MD_CLEAR_JS),
+                   await p.evaluate(QP.CLICK_PROCEED_JS), await p.evaluate(QP.PROCEED_JS), await p.evaluate(QP.CHECKLISTS_READY_JS)]
+            await p.set_content("<html><body><ul><li role='tab' title='MANUAL'>MANUAL</li></ul>" + question + "</body></html>")
+            got.append(await p.evaluate(QP.CHECKLISTS_READY_JS))                               # ADHOC / AUTOMATED not there yet
+            await b.close()
+            return got
+    assert asyncio.run(go()) == [["Multiple And Duplicates"], True, True, True, False, 2, 0]

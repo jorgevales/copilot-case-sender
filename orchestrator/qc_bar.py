@@ -498,7 +498,7 @@ class Bar:
     async def prepare_all(self, page):
         self.prep_stop = False
         context = page.context
-        todo = [c["id"] for c in self.mine() if (c.get("prep") or {}).get("state") != "done"]
+        todo = [c["id"] for c in self.mine() if (c.get("prep") or {}).get("state") not in ("done", "check")]
         done = failed = 0
         for n, iid in enumerate(todo, 1):
             case = next((c for c in self.mine() if c["id"] == iid), None)
@@ -508,15 +508,20 @@ class Bar:
                 continue
             head = f"Preparing {n} of {len(todo)} · {case['account'] or iid}"
 
-            def say(what, head=head):               # Stop preparing takes effect at the next step
+            def say(what, head=head, n=n):          # Stop preparing takes effect at the next step
                 if self.prep_stop:
                     raise QP.Stopped()
                 self.prep.update(state="running", text=f"{head} - {what}")
+                if self.report:                     # every step is kept in the report on S: (no account in it)
+                    self.report.step(f"prepare: case {n} of {len(todo)} - {what}")
+
+            def on_tick(steps, iid=iid):            # the steps done so far: a retry (or a later Prepare) skips them
+                self.save_mine([{**c, "steps": steps} if c["id"] == iid else c for c in self.mine()])
             self.set_prep(iid, "running")
             problem = note = ""
             for attempt in (1, 2):                  # Part 1's rule: one more try, then the next case
                 try:
-                    page, note = await self.until_stopped(QP.prepare_case(context, page, case, self.prepared, say))
+                    page, note = await self.until_stopped(QP.prepare_case(context, page, case, self.prepared, say, on_tick=on_tick))
                     problem = ""
                     break
                 except QP.Stopped:
@@ -528,7 +533,7 @@ class Bar:
                     page = await self.back_to_inbox(context, page)
                     if self.prep_stop:
                         break
-            self.set_prep(iid, "failed" if problem else "done", problem or note)
+            self.set_prep(iid, "failed" if problem else "check" if QP.CHECK in note else "done", problem or note)
             failed, done = failed + bool(problem and problem != "stopped by you"), done + (not problem)
             if self.report:
                 self.report.step(f"prepare: case {n} of {len(todo)} {'failed' if problem else 'prepared'}")

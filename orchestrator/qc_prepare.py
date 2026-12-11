@@ -5,13 +5,16 @@ For each of your cases not prepared yet, in the System 1 tab, one case at a time
   2. Documents: download every Received Document; History: download the Audit Trail             - Part 1's own steps
      (into a temporary folder on S:, deleted when the case is ended or the app closes; later they will go to a new
      Mission Control workflow)
+  2b. Multiple And Duplicates, only when its sidebar entry shows the "Has Warnings" icon: PROCEED when it says no
+     duplicates, else the case is marked for a person
   3. Capture (only when the case has that section): Fill capture with its System 2 snapshot values
-  4. Checklists: wait for it, press Open All, wait for the checklists
+  4. Checklists: wait for it, press Open All, wait for the tabs and questions to load (All good started earlier = error page)
   5. All good Repo (Repurchase and Transfer - the same questions) or All good Purchase; they end back on the
      checklists view (Open All) = checklists done
   6. the CCLA logo back to My Inbox (Part 1's return_to_my_inbox), then the next case.
 System 1 rebuilds its page as it moves: every step finds the tab again (Part 1's live) and a step whose page went away
 is done once more - except the All good run itself, which is never started twice.
+Every finished step is ticked on the case: a retry skips it.
 """
 from __future__ import annotations
 
@@ -177,8 +180,31 @@ _OUTSIDE = ("const sb=document.querySelector('#aua-hub-sidebar-sections');const 
             "[class*=HubMainContainer],[class*=ContentNextToSidebar]')].filter(e=>!sb||!sb.contains(e)).map(e=>e.innerText||e.textContent||'').join(' ');")
 DOCUMENTS_OPEN_JS = "()=>{" + _OUTSIDE + "return /Received Documents|Document Name/.test(out)}"
 HISTORY_OPEN_JS = "()=>{" + _OUTSIDE + "return /Audit Trail|Audit Trial|Download Audit Trail|View Process/.test(out)}"
-CHECKLISTS_OPEN_JS = ("()=>{" + _VISIBLE + "return [...document.querySelectorAll('section[data-fnz-studio-rendered-behavior=\"SUMMARY\"]')].some(visible)"
-                      "||[...document.querySelectorAll('li[role=\"tab\"][title=\"MANUAL\"]')].some(visible)}")
+# After Open All: the tabs MANUAL, AUTOMATED and ADHOC (BUSINESS only sometimes) are there and the questions show ->
+# how many questions (0 = not loaded yet).  All good only starts once this number holds still: started earlier, System 1
+# throws an error page and goes back to My Inbox (user, 2026-12-11).
+CHECKLISTS_READY_JS = ("()=>{" + _VISIBLE + "const tab=t=>[...document.querySelectorAll('li[role=\"tab\"][title=\"'+t+'\"]')].some(visible);"
+                       "if(!['MANUAL','AUTOMATED','ADHOC'].every(tab))return 0;"
+                       "return [...document.querySelectorAll('section[data-fnz-studio-rendered-behavior=\"SUMMARY\"]')].filter(s=>visible(s)&&s.querySelector('input[role=\"combobox\"]')).length}")
+
+# The sidebar's "Has Warnings" icons -> the labels of the sections that show one (an entry = the nearest block around
+# its label holding no other section's label)
+_SIDEBAR_LABELS = ("const sb=document.querySelector('#aua-hub-sidebar-sections');const labels=sb?[...sb.querySelectorAll('span,a,button,[role=button]')]"
+                   ".filter(e=>visible(e)&&!e.children.length&&/[a-z]{3}/.test(clean(e.textContent))):[];")
+WARNINGS_JS = ("()=>{" + _VISIBLE + _SIDEBAR_LABELS + "const out=[];for(const l of labels){let n=l;for(let i=0;i<8&&n&&n!==sb;i++,n=n.parentElement){"
+               "if(labels.some(o=>o!==l&&n.contains(o)&&clean(o.textContent)!==clean(l.textContent)))break;"
+               "if(n.querySelector('[title=\"Has Warnings\"],[class*=\"statusWarning\"]')){out.push(l.textContent.trim());break}}}return [...new Set(out)]}")
+MD = "Multiple And Duplicates"
+# its page: the section's title outside the sidebar
+MD_OPEN_JS = ("()=>{" + _VISIBLE + "const sb=document.querySelector('#aua-hub-sidebar-sections');return [...document.querySelectorAll('h1,h2,h3,h4,h5,span,div,label')]"
+              ".some(e=>!e.children.length&&!(sb&&sb.contains(e))&&clean(e.textContent)==='multiple and duplicates'&&visible(e))}")
+MD_CLEAR_JS = ("()=>{const t=(document.body.innerText||'').replace(/\\s+/g,' ').toLowerCase();"
+               "return t.includes('no duplicate instructions available')||t.includes('none found since last check')}")
+_PROCEED = ("const sb=document.querySelector('#aua-hub-sidebar-sections');const e=[...document.querySelectorAll('button,a,[role=button]')]"
+            ".find(x=>visible(x)&&!(sb&&sb.contains(x))&&clean(x.innerText||x.textContent)==='proceed');")
+PROCEED_JS = "()=>{" + _VISIBLE + _PROCEED + "return !!e}"
+CLICK_PROCEED_JS = "async ()=>{" + _VISIBLE + _PROCEED + "if(!e)return false;" + PREVIEW + "e.click();return true}"
+CHECK = "check by hand: "                           # a note starting so = the case is marked for a person to look at
 
 
 def gone(exc: Exception) -> bool:
@@ -239,59 +265,120 @@ async def fill(context, page, capture: dict):
     return await step(context, page, FILL_JS, [capture["customer"], capture["account"], capture["fund"]], 40)
 
 
-async def prepare_case(context, page, case: dict, folder_root: Path, say) -> tuple:
-    """One instruction from My Inbox to prepared and back to My Inbox -> (page, notes for you)."""
+async def checklists_ready(context, page, seconds: float = 60):
+    """Open All -> wait until the tabs and the questions are there and their number held still for 1.5 s."""
+    end, last, since = time.monotonic() + seconds, -1, time.monotonic()
+    while time.monotonic() < end:
+        try:
+            page, n = await step(context, page, CHECKLISTS_READY_JS, None, 5)
+        except Exception:
+            n = 0
+        if n != last:
+            last, since = n, time.monotonic()
+        elif n and time.monotonic() - since >= 1.5:
+            return page
+        await asyncio.sleep(0.25)
+    raise TimeoutError("the checklists (MANUAL / AUTOMATED / ADHOC and their questions) did not load after Open All")
+
+
+async def duplicates(context, page, say, notes: list, tick) -> object:
+    """Multiple And Duplicates (only when its sidebar entry shows the warning): "No Duplicate Instructions Available"
+    or "None found since last check" = click PROCEED; otherwise it is left for a person."""
+    say(MD)
+    page, _ = await open_sidebar(context, page, MD, MD_OPEN_JS)
+    page, clear = await wait_until(context, page, MD_CLEAR_JS, 10)
+    if not clear:
+        notes.append(CHECK + f"{MD} (no 'No Duplicate Instructions Available' / 'None found since last check')")
+        return page
+    page, _ = await wait_until(context, page, PROCEED_JS, 10)
+    page, clicked = await step(context, page, CLICK_PROCEED_JS)
+    if not clicked:
+        notes.append(CHECK + f"{MD} (PROCEED was not there)")
+        return page
+    tick("duplicates")                              # clicked once: never again on a retry
+    page, gone_now = await wait_until(context, page, "()=>!(" + PROCEED_JS + ")()", 15)
+    if not gone_now:
+        notes.append(CHECK + f"{MD} (PROCEED was clicked but is still shown)")
+    return page
+
+
+async def prepare_case(context, page, case: dict, folder_root: Path, say, on_tick=None) -> tuple:
+    """One instruction from My Inbox to prepared and back to My Inbox -> (page, notes for you).
+    Overview, Documents, History, Multiple And Duplicates (warning only), Capture, Checklists, My Inbox.  Every finished
+    step is ticked in case["steps"] (and saved through on_tick): a retry skips it - never two downloads, PROCEEDs or
+    All goods on one case (downloads count only while their folder is still there)."""
     events, iid, notes = [], case["id"], []
+    steps = case.setdefault("steps", [])
+
+    def tick(name):
+        steps.append(name)
+        if on_tick:
+            on_tick(list(steps))
     page, opened = await open_case(context, page, iid, say)
     page, meta = await verify(context, page, case, opened, say)
     folder = folder_root / S1.safe(f"{iid} - {meta['accountNumber']}", max_length=140)
-    shutil.rmtree(folder, ignore_errors=True)
-    folder.mkdir(parents=True, exist_ok=True)
-    S1.RESERVED.pop(folder, None)
-    say("documents")
-    page, _ = await open_sidebar(context, page, "Documents", DOCUMENTS_OPEN_JS)
-    await S1.download_documents(context, page, folder, events)
-    say("audit trail")
-    page, _ = await open_sidebar(context, page, "History", HISTORY_OPEN_JS)
-    await S1.download_audit(context, page, folder, events)
-    say("capture")
-    page, has_capture = await open_sidebar(context, page, "Capture", CAPTURE_READY_JS, optional=True)
-    if has_capture:
-        if case.get("capture"):
-            page = await pointer(context, page, True)
-            try:
-                page, problems = await fill(context, page, case["capture"])
+    if not folder.is_dir():
+        steps[:] = [s for s in steps if s not in ("documents", "audit")]
+    if "documents" not in steps:
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True, exist_ok=True)
+        S1.RESERVED.pop(folder, None)
+        say("documents")
+        page, _ = await open_sidebar(context, page, "Documents", DOCUMENTS_OPEN_JS)
+        await S1.download_documents(context, page, folder, events)
+        tick("documents")
+    if "audit" not in steps:
+        say("audit trail")
+        page, _ = await open_sidebar(context, page, "History", HISTORY_OPEN_JS)
+        await S1.download_audit(context, page, folder, events)
+        tick("audit")
+    page, warned = await step(context, page, WARNINGS_JS, None, 5)
+    warned = [w for w in (warned or [])]
+    if "duplicates" not in steps and any(w.casefold() == MD.casefold() for w in warned):
+        page = await duplicates(context, page, say, notes, tick)
+    others = [w for w in warned if w.casefold() != MD.casefold()]
+    if others:
+        notes.append("warning on: " + ", ".join(others))
+    if "capture" not in steps:
+        say("capture")
+        page, has_capture = await open_sidebar(context, page, "Capture", CAPTURE_READY_JS, optional=True)
+        if has_capture:
+            if case.get("capture"):
+                page = await pointer(context, page, True)
+                try:
+                    page, problems = await fill(context, page, case["capture"])
+                finally:
+                    page = await pointer(context, page, False)
+                if problems:
+                    raise RuntimeError("Fill capture: " + "; ".join(problems))
+                tick("capture")
+            else:
+                notes.append("Capture left for you (no System 2 values yet)")
+    kind = KIND.get(str(case.get("type") or "").strip().upper())
+    if "allgood" not in steps:
+        say("checklists")
+        page, _ = await open_sidebar(context, page, "Checklists", OPEN_ALL_JS)
+        page, _ = await step(context, page, CLICK_OPEN_ALL_JS)
+        page = await checklists_ready(context, page)
+        if not kind:
+            notes.append("no All good for this type - checklists left for you")
+        else:
+            say("All good " + ("Purchase" if kind == "purchase" else "Repo"))
+            page = await pointer(context, await S1.live(context, page), True)
+            said = None
+            try:                                    # started once per try; ticked once it ended well
+                said = await asyncio.wait_for(page.evaluate(RUN_ALL_GOOD, kind), 240)
+            except Exception as exc:
+                if not gone(exc):                   # Repo's own Back moved the page: judged by the view below
+                    raise
             finally:
                 page = await pointer(context, page, False)
-            if problems:
-                raise RuntimeError("Fill capture: " + "; ".join(problems))
-        else:
-            notes.append("Capture left for you (no System 2 values yet)")
-    say("checklists")
-    page, _ = await open_sidebar(context, page, "Checklists", OPEN_ALL_JS)
-    page, _ = await step(context, page, CLICK_OPEN_ALL_JS)
-    page, opened = await wait_until(context, page, CHECKLISTS_OPEN_JS, 30)
-    if not opened:
-        raise TimeoutError("the checklists did not open after Open All")
-    kind = KIND.get(str(case.get("type") or "").strip().upper())
-    if not kind:
-        notes.append("no All good for this type - checklists left for you")
-    else:
-        say("All good " + ("Purchase" if kind == "purchase" else "Repo"))
-        page = await pointer(context, await S1.live(context, page), True)
-        said = None
-        try:                                        # started once only: never a second All good on the same case
-            said = await asyncio.wait_for(page.evaluate(RUN_ALL_GOOD, kind), 240)
-        except Exception as exc:
-            if not gone(exc):                       # Repo's own Back moved the page: judged by the view below
-                raise
-        finally:
-            page = await pointer(context, page, False)
-        if said is not None and (not said or not all(s.get("ok") for s in said)):
-            raise RuntimeError("All good: " + " | ".join(s.get("text", "") for s in said)[:400])
-        page, back = await wait_until(context, page, OPEN_ALL_JS, 30)
-        if not back:
-            raise TimeoutError("All good ended but the checklists view (Open All) did not come back")
+            if said is not None and (not said or not all(s.get("ok") for s in said)):
+                raise RuntimeError("All good: " + " | ".join(s.get("text", "") for s in said)[:400])
+            page, back = await wait_until(context, page, OPEN_ALL_JS, 30)
+            if not back:
+                raise TimeoutError("All good ended but the checklists view (Open All) did not come back")
+            tick("allgood")
     say("back to My Inbox")
     page = await S1.return_to_my_inbox(context, page, events)
     return page, "; ".join(notes)

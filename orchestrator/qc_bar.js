@@ -100,7 +100,7 @@
     li.mine { padding: 10px; margin: 0 -10px 8px; border-radius: 7px; background: rgb(255 255 255 / .04); display: grid; gap: 7px }
     .row2 { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
     .state { font-size: 11.5px; display: flex; gap: 7px; align-items: center; color: rgb(245 244 240 / .6) }
-    .state.failed { color: #ffb4b4 } .state.ready { color: #a6f0cf }
+    .state.failed { color: #ffb4b4 } .state.ready { color: #a6f0cf } .state.check { color: #f6d39a }
     .cap { display: grid; grid-template-columns: 76px 1fr; gap: 3px 8px; font-size: 12px }
     .cap span:nth-child(odd) { color: rgb(245 244 240 / .46) } .cap span:nth-child(even) { font-family: "IBM Plex Mono", Consolas, monospace }
     .soft { font-size: 11.5px; color: #f6d39a; line-height: 1.4 }
@@ -254,9 +254,9 @@
       li.append(top, idl, state)
       const prep = m.prep || {}
       if (prep.state) {                             // Prepare all instructions, for this case
-        const p = el("div", "state " + (prep.state === "done" ? "ready" : prep.state === "failed" ? "failed" : ""))
+        const p = el("div", "state " + (prep.state === "done" ? "ready" : prep.state === "failed" ? "failed" : prep.state === "check" ? "check" : ""))
         if (prep.state === "running") p.append(el("span", "spin"))
-        p.append(el("span", "", prep.state === "done" ? "Prepared ✓" + (prep.note ? ` - ${prep.note}` : "") : prep.state === "running" ? "Preparing…" : `Prepare problem: ${prep.note}`))
+        p.append(el("span", "", prep.state === "done" ? "Prepared ✓" + (prep.note ? ` - ${prep.note}` : "") : prep.state === "running" ? "Preparing…" : prep.state === "check" ? `Prepared - ${prep.note}` : `Prepare problem: ${prep.note}`))
         li.append(p)
       }
       const btns = el("div", "btns")
@@ -295,7 +295,7 @@
       const ex = data.extract || {}
       bExtract.disabled = ex.state === "running" || lost || !!busy
       bExtract.textContent = ex.state === "running" ? "Extracting…" : data.rows.length ? "Extract all cases again" : "Extract all cases"
-      const prep = data.prep || {}, toPrepare = data.mine.filter((m) => (m.prep || {}).state !== "done").length
+      const prep = data.prep || {}, toPrepare = data.mine.filter((m) => !["done", "check"].includes((m.prep || {}).state)).length
       bPrepare.replaceChildren(prep.state === "running" ? "Stop preparing" : `Prepare all instructions${toPrepare ? ` (${toPrepare})` : ""}`, el("span", "tag", "TESTING"))
       bPrepare.disabled = lost || (prep.state === "running" ? false : !toPrepare || !!busy)
       const c = data.counts || {}
@@ -342,15 +342,15 @@
       const cAll = el("button", "link", "Copy all today"); cAll.onclick = () => copyText(endedRows(ended), null).then((ok) => ok && say(`All ${ended.length} rows of today copied.`, true))
       endBtns.replaceChildren(cNew, cAll)
       // the snapshot run going now
-      const st = data.status
-      box.className = "status" + (st.state !== "idle" || lost ? " show " + (lost ? "failed" : st.state) : "")
-      footer.style.display = st.state !== "idle" || lost ? "" : "none"
+      // no running log here (it stays in the report on S:): only a lost link, or a pause that needs your Continue
+      const st = data.status, needed = lost || st.state === "paused"
+      box.className = "status" + (needed ? " show " + (lost ? "failed" : st.state) : "")
+      footer.style.display = needed ? "" : "none"
       box.replaceChildren()
       if (lost) box.append(el("span", "", "The assistant lost its link to the app. Start Run.cmd ui again."))
-      else if (st.state !== "idle") {
-        if (["checking", "running"].includes(st.state)) box.append(el("span", "spin"))
-        box.append(el("span", "", (st.state === "done" ? "✓ " : "") + st.text))
-        if (st.state === "paused") { const b = el("button", "", "Continue"); b.onclick = () => call("resume").then(refresh); box.append(b) }
+      else if (needed) {
+        box.append(el("span", "", st.text))
+        const b = el("button", "", "Continue"); b.onclick = () => call("resume").then(refresh); box.append(b)
       }
     }
     const refresh = async () => {
