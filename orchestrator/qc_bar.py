@@ -325,6 +325,7 @@ class Bar:
         # Mission Control (TESTING): OFF at every start (user); at most 2 cases with it at once; what each is doing now
         self.mc_on, self.mc_live, self.mc_tasks = False, {}, set()
         self.mc_slots = asyncio.Semaphore(2)
+        self.page, self.fill_queue = None, []        # AI answers to put into checklists, when the System 1 tab is free
 
     # this person's files
     def mine(self) -> list:
@@ -363,6 +364,8 @@ class Bar:
             self.report.step("the panel reported an error inside the page", problem=str(data or "")[:500])
         data = data if isinstance(data, dict) else {}
         page = source.get("page") if isinstance(source, dict) else None
+        if page is not None:
+            self.page = page
         if action in ("extract", "assign", "prepare") and page is not None and not self.busy:
             # the jobs that drive the System 1 tab: one at a time, with the purple pointer showing their clicks
             if action == "extract":
@@ -448,6 +451,36 @@ class Bar:
             self.mc_tasks.add(task)
             task.add_done_callback(self.mc_tasks.discard)
 
+    async def fill_worker(self) -> None:
+        while True:
+            await asyncio.sleep(3)
+            if self.fill_queue and self.busy is None and self.page is not None and not self.page.is_closed():
+                iid = self.fill_queue.pop(0)
+                self.busy = "ai-fill"
+                await self.in_system1(self.page, self.fill_ai(self.page, iid))
+
+    async def fill_ai(self, page, iid: str) -> None:
+        """The AI reviewer's answers into the case's checklists (Prepare set the All good ones); one more try, as Part 1."""
+        case = next((c for c in self.mine() if c["id"] == iid), None)
+        review = ((case or {}).get("mc") or {}).get("review")
+        plan = QP.ai_plan(review) if review else None
+        if not plan:
+            return
+        self.set_case(iid, fill={"state": "running", "at": P.now()})
+        say = lambda what: self.log(iid, what[:1].upper() + what[1:])
+        problem = ""
+        for attempt in (1, 2):
+            try:
+                page = await QP.fill_from_ai(page.context, page, case, plan, say)
+                problem = ""
+                break
+            except Exception as exc:                # noqa: BLE001 - the reason goes on the case
+                problem = str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__
+                page = await self.back_to_inbox(page.context, page)
+        self.set_case(iid, fill={"state": "failed" if problem else "done", "note": problem, "at": P.now()})
+        self.log(iid, f"AI answers could not be set: {problem}" if problem else "Checklists updated from the AI answers")
+        notify("CCLA assistant", "AI answers could not be set in a case's checklists" if problem else "A case's checklists were updated from the AI answers")
+
     async def send_mc(self, iid: str) -> None:
         """One case: one automatic retry a minute after a failure (user); sent-but-no-answer is never sent again."""
         QM, result = qm(), {"state": "failed", "note": "its prepared files are gone"}
@@ -472,7 +505,15 @@ class Bar:
             steps = list(case.get("steps") or []) + (["mc"] if result["state"] in ("done", "unknown") else [])
             self.set_case(iid, mc={**result, "at": P.now()}, steps=steps)
             self.log(iid, f"AI review {result['state']}" + (f": {result['note'][:120]}" if result.get("note") else ""))
-            notify("CCLA assistant", f"An AI review is back ({result['state']})")
+            review = result.get("review")
+            if review:
+                self.log(iid, f"AI outcome: {review['overall_outcome'].replace('_', ' ').title()}")
+                plan = QP.ai_plan(review)
+                if plan:                            # differs from All good: its checklists are updated in System 1
+                    self.set_case(iid, fill={"state": "waiting", "at": P.now()})
+                    self.fill_queue.append(iid)
+                    self.log(iid, "AI answers differ from All good - the checklists will be updated")
+            notify("CCLA assistant", "An AI review is back" + (f": {review['overall_outcome'].replace('_', ' ').title()}" if review else f" ({result['state']})"))
         if self.report:
             self.report.step(f"Mission Control: a case {result['state']}")
 
@@ -597,6 +638,10 @@ class Bar:
                     raise QP.Stopped()
                 self.prep.update(state="running", text=f"{head} - {what}")
                 self.log(iid, what[:1].upper() + what[1:])
+                if what == "checklists":            # AI on: the review starts now; Prepare goes on with All good
+                    now = next((c for c in self.mine() if c["id"] == iid), None)
+                    if now:
+                        self.send_later(now)
                 if self.report:                     # every step is kept in the report on S: (no account in it)
                     self.report.step(f"prepare: case {n} of {len(todo)} - {what}")
 
@@ -1016,12 +1061,14 @@ async def main_async() -> int:
     QP.S1.configure(cfg)                            # Part 1's System 1 settings (inbox page, brand logo, viewer)
     bar = Bar(cfg, rt, report)                      # one for the whole life of the bar: a System 2 run survives a rejoin
     worker = asyncio.create_task(bar.work())        # My cases' snapshots, in the background
+    filler = asyncio.create_task(bar.fill_worker())  # AI answers into checklists, when the System 1 tab is free
     beat = asyncio.create_task(heartbeat(report, folder))
     try:
         await keep_joined(pw, port, origin, bar, report, folder)
     finally:
         worker.cancel()
         beat.cancel()
+        filler.cancel()
         await pw.stop()                                 # disconnects only: the systems Edge stays open
     return 0
 

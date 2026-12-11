@@ -45,3 +45,4 @@ ui/web/next-env.d.ts
 Combined JavaScript file*.js
 Download Combined Userscript*.js
 Download the Markdown file separately*.md
+local-only/

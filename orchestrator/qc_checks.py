@@ -93,6 +93,32 @@ def checks(case: dict, snap: dict | None) -> list:
     return out
 
 
+OUTCOME_LABEL = {"GOOD_TO_GO": "Good to go", "GOOD_TO_GO_WITH_REGISTER_ACTIONS": "Good to go with Register actions",
+                 "REFER_TO_CCLA": "Refer to CCLA", "REINDEX": "Reindex", "PEND": "Pend", "MANUAL_REVIEW_REQUIRED": "Manual review"}
+
+
+def ai_reasons(review: dict | None, checks: list) -> list:
+    """What the AI reviewer's answer adds to "Needs you": anything not Good to go, its red flags, manual-review
+    reasons and unverifiable items, and where it disagrees with the automatic sufficiency check."""
+    if not review:
+        return []
+    out, outcome = [], review.get("overall_outcome", "")
+    if outcome != "GOOD_TO_GO":
+        n_ref, n_act = len(review.get("adhoc_reasons") or []), len(review.get("register_actions") or [])
+        extra = ", ".join(x for x in (f"{n_ref} referral reason{'s' * (n_ref != 1)}" if n_ref else "",
+                                      f"{n_act} Register action{'s' * (n_act != 1)}" if n_act else "") if x)
+        out.append(f"AI: {OUTCOME_LABEL.get(outcome, outcome)}" + (f" ({extra})" if extra else ""))
+    out += ["AI red flag: " + x for x in review.get("red_flags") or []]
+    out += ["AI manual review: " + x for x in review.get("manual_review_reasons") or []]
+    if review.get("unverifiable_items"):
+        out.append(f"AI could not verify {len(review['unverifiable_items'])} item(s)")
+    mine = next((c["state"] for c in checks if c.get("id") == "amount"), "")
+    theirs = (review.get("sufficiency") or {}).get("result", "")
+    if (mine == "ok" and theirs in ("INSUFFICIENT", "BORDERLINE")) or (mine == "fail" and theirs == "SUFFICIENT"):
+        out.append(f"AI and the automatic check disagree on sufficiency (AI: {theirs.lower()})")
+    return out
+
+
 def needs_you(case: dict) -> dict:
     """{"ready": bool, "reasons": [...]} - what a person must look at before submitting (they always submit)."""
     reasons = []
@@ -109,5 +135,11 @@ def needs_you(case: dict) -> dict:
     mc = case.get("mc") or {}
     if mc.get("state") in ("failed", "unknown"):
         reasons.append("AI review: " + (mc.get("note") or mc["state"]))
+    reasons += ai_reasons(mc.get("review"), case.get("checks") or [])
+    fill = case.get("fill") or {}
+    if fill.get("state") == "failed":
+        reasons.append("AI answers could not be set in the checklists: " + (fill.get("note") or ""))
+    elif fill.get("state") in ("waiting", "running"):
+        reasons.append("Checklists are being updated from the AI answers")
     done = prep.get("state") in ("done", "check")
     return {"ready": done and not reasons, "reasons": reasons, "waiting": not done and not reasons}

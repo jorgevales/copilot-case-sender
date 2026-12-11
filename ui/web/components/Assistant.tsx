@@ -146,7 +146,7 @@ function Detail({ c, system2 }: { c: Case; system2: string }) {
           {tab === "activity" && <Activity log={c.log || []} />}
           {tab === "snapshot" && (one.data?.snapshot ? <SnapshotView snap={one.data.snapshot} />
             : <p className="card p-6 text-[13px] text-ink-3">{one.data ? `No ${system2} snapshot for this case yet.` : "Loading…"}</p>)}
-          {tab === "ai" && <AiReview mc={c.mc} />}
+          {tab === "ai" && <AiReview mc={c.mc} id={c.id} fill={(c as any).fill} />}
         </motion.div>
       </AnimatePresence>
     </div>
@@ -220,12 +220,150 @@ function Activity({ log }: { log: { at: string; text: string }[] }) {
   )
 }
 
-function AiReview({ mc }: { mc?: any }) {
+const OUTCOME: Record<string, [string, string]> = {
+  GOOD_TO_GO: ["Good to go", "good"], GOOD_TO_GO_WITH_REGISTER_ACTIONS: ["Good to go with Register actions", "mid"],
+  REFER_TO_CCLA: ["Refer to CCLA", "bad"], REINDEX: ["Reindex", "bad"], PEND: ["Pend", "mid"], MANUAL_REVIEW_REQUIRED: ["Manual review required", "bad"] }
+const TONE: Record<string, string> = { good: "bg-[rgb(60_207_145/.14)] text-[#a6f0cf]", mid: "bg-[rgb(232_169_58/.14)] text-[#f6d39a]",
+  bad: "bg-[rgb(242_107_107/.14)] text-[#ffb4b4]", plain: "bg-white/[.06] text-ink-2" }
+const RESULT_TONE: Record<string, string> = { PASS: "good", SUFFICIENT: "good", FAIL: "bad", INSUFFICIENT: "bad", BORDERLINE: "mid",
+  UNVERIFIABLE: "mid", UNCLEAR_IN_SOURCE: "mid", NOT_APPLICABLE: "plain" }
+const ALL_GOOD: Record<number, string> = { 1: "Yes", 2: "Yes", 3: "Yes", 4: "No", 5: "No", 6: "Not Applicable", 7: "No", 8: "Yes", 9: "No", 10: "Not Applicable" }
+const TIMING: Record<string, string> = { before_capture: "Before capture", after_end: "After End", verify: "Verify" }
+const words = (t?: string) => (t || "").replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase())
+
+function Pill({ tone = "plain", children }: { tone?: string; children: ReactNode }) {
+  return <span className={cx("inline-flex rounded-full px-2.5 py-0.5 text-[12px] font-medium", TONE[tone] || TONE.plain)}>{children}</span>
+}
+function Card({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
+  return <section className="card p-6"><div className="mb-4 flex items-center justify-between gap-3"><h3 className="text-[15px] font-semibold">{title}</h3>{right}</div>{children}</section>
+}
+function CopyBtn({ text, label = "Copy" }: { text: string; label?: string }) {
+  const [done, setDone] = useState(false)
+  return <button onClick={() => navigator.clipboard.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1400) })}
+    className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/[.06] px-3 py-1 text-[12px] text-ink-2 transition-colors hover:text-ink active:scale-[.97]">
+    {done ? <Check className="h-3.5 w-3.5 text-[#3ccf91]" /> : <Copy className="h-3.5 w-3.5" />}{done ? "Copied" : label}</button>
+}
+function Facts({ rows }: { rows: [string, ReactNode][] }) {
+  return <dl className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-x-6 gap-y-3 text-[13px]">
+    {rows.filter(([, v]) => v !== "" && v !== undefined && v !== null).map(([k, v]) => <div key={k}><dt className="text-[11.5px] text-ink-3">{k}</dt><dd className="mt-0.5 break-words">{v}</dd></div>)}
+  </dl>
+}
+function Lines({ items }: { items?: string[] }) {
+  return items?.length ? <ul className="grid gap-1.5 text-[13px]">{items.map((x, i) => <li key={i} className="flex gap-2"><span className="text-ink-3">•</span>{x}</li>)}</ul> : null
+}
+
+/** The Repurchase reviewer's answer, decision first (user, 2026-12-11). */
+function AiReview({ mc, id, fill }: { mc?: any; id: string; fill?: any }) {
+  const [ticked, setTicked] = useState<Record<string, boolean>>(() => JSON.parse(localStorage.getItem("ccla-actions-" + id) || "{}"))
+  const tick = (k: string) => setTicked((t) => { const n = { ...t, [k]: !t[k] }; localStorage.setItem("ccla-actions-" + id, JSON.stringify(n)); return n })
   if (!mc?.state) return <p className="card p-6 text-[13px] text-ink-3">Not sent. The AI review is switched on in the side bar (Repurchases only, testing).</p>
-  return (
+  const r = mc.review
+  if (!r) return (
     <section className="card p-6">
-      <div className="mb-3 text-[13px] text-ink-2">{mc.state === "done" ? "Answer received" : mc.state === "running" ? "Running…" : `${title(mc.state)}${mc.note ? " - " + mc.note : ""}`}</div>
+      <div className="mb-3 text-[13px] text-ink-2">{mc.state === "running" ? "Running…" : `${words(mc.state)}${mc.note ? " - " + mc.note : ""}`}</div>
       {mc.text && <div className="whitespace-pre-wrap text-[13.5px] leading-relaxed">{mc.text}</div>}
-    </section>
+    </section>)
+  const [label, tone] = OUTCOME[r.overall_outcome] || [r.overall_outcome, "plain"]
+  const adhoc = (r.adhoc_reasons || []).map((a: any) => `${a.number}. ${a.text}`).join("\n")
+  const d = r.deal || {}, suf = r.sufficiency || {}, sig = r.signatories || {}, sc = r.snapshot_check || {}, pend = r.pend_recommendation || {}
+  return (
+    <div className="grid gap-5">
+      <section className="card p-6">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className={cx("rounded-full px-3.5 py-1 text-[14px] font-semibold", TONE[tone])}>{label}</span>
+          <Pill>{r.confidence} confidence</Pill>
+          {fill?.state && <Pill tone={fill.state === "failed" ? "bad" : fill.state === "done" ? "good" : "mid"}>
+            {{ waiting: "Checklists will be updated", running: "Updating checklists…", done: "Checklists updated ✓", failed: "Checklists not updated" }[fill.state as string]}</Pill>}
+        </div>
+        <p className="mt-3 text-[15px] leading-relaxed">{r.summary}</p>
+        {pend.recommended && <p className="mt-3 text-[13px] text-[#f6d39a]">Pend until {pend.pend_until}: {pend.reason}</p>}
+        <div className="mt-4 flex flex-wrap gap-2 text-[12px]">
+          <Pill tone={sc.account_matches ? "good" : "bad"}>{sc.account_matches ? "Snapshot account matches" : "Snapshot account does not match"}</Pill>
+          {sc.stale && <Pill tone="bad">Snapshot older than the instruction</Pill>}
+          {sc.older_deals_not_captured && <Pill tone="mid">Older deals not captured</Pill>}
+        </div>
+      </section>
+
+      {r.adhoc_reasons?.length > 0 && <Card title={`Referral reasons · ${r.adhoc_reasons.length}`} right={<CopyBtn text={adhoc} label="Copy all" />}>
+        <ol className="grid gap-3">{r.adhoc_reasons.map((a: any) => (
+          <li key={a.number} className="flex items-start gap-3 text-[13.5px]">
+            <span className="mt-0.5 w-5 shrink-0 font-mono text-[12px] text-ink-3">{a.number}.</span>
+            <span className="min-w-0 flex-1"><span className="block text-[11.5px] text-ink-3">{words(a.reason_category)}</span>{a.text}</span>
+            <CopyBtn text={a.text} />
+          </li>))}</ol>
+      </Card>}
+
+      {r.register_actions?.length > 0 && <Card title={`Register actions · ${r.register_actions.length}`}>
+        <ul className="grid gap-2">{[...r.register_actions].sort((a: any, b: any) => a.order - b.order).map((a: any) => {
+          const k = `${a.order}-${a.action}`
+          return <li key={k}><button onClick={() => tick(k)} className="flex w-full items-start gap-3 rounded-lg p-2 text-left text-[13.5px] transition-colors hover:bg-white/[.03] active:scale-[.995]">
+            <span className={cx("mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md shadow-[inset_0_0_0_1.5px_rgb(255_255_255/.25)] transition-colors", ticked[k] && "bg-[#3ccf91] shadow-none")}>
+              {ticked[k] && <Check className="h-3.5 w-3.5 text-night" />}</span>
+            <span className={cx("min-w-0", ticked[k] && "text-ink-3 line-through")}><Pill>{TIMING[a.timing] || a.timing}</Pill> <span className="ml-1">{a.action}</span>
+              <span className="mt-0.5 block text-[12.5px] text-ink-3 no-underline">{a.reason}</span></span>
+          </button></li>})}</ul>
+      </Card>}
+
+      <Card title="Studio answers">
+        <div className="overflow-x-auto"><table className="w-full text-left text-[13px]">
+          <tbody>{(r.studio_answers || []).map((a: any) => {
+            const differs = ALL_GOOD[a.number] && ALL_GOOD[a.number] !== a.value
+            return <tr key={a.number} className="border-t border-white/[.06] align-top first:border-0">
+              <td className="py-2.5 pr-3 font-mono text-[12px] text-ink-3">Q{a.number}</td>
+              <td className="py-2.5 pr-4"><div>{a.question}</div><div className="mt-0.5 text-[12.5px] text-ink-3">{a.reasoning}</div></td>
+              <td className="whitespace-nowrap py-2.5 text-right"><Pill tone={differs ? "mid" : "plain"}>{a.value}</Pill>
+                {differs && <div className="mt-1 text-[11px] text-ink-3">All good: {ALL_GOOD[a.number]}</div>}</td>
+            </tr>})}</tbody>
+        </table></div>
+      </Card>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card title="Deal"><Facts rows={[["Account", d.account_number], ["Register name", d.register_account_name], ["Instrument", d.register_instrument],
+          ["ISIN", d.isin], ["Fund category", d.fund_category], ["Trade basis", words(d.trade_basis)], ["Capture basis", d.capture_basis], ["Amount", d.amount],
+          ["Received", d.received_time], ["Cut-off", d.cut_off], ["Expected VP", d.expected_vp_date], ["Indicative settlement", d.indicative_settlement_date],
+          ["Studio workstep", d.studio_workstep], ["Process status", d.studio_process_status]]} /></Card>
+        <div className="grid gap-5">
+          <Card title="Sufficiency" right={<Pill tone={RESULT_TONE[suf.result]}>{words(suf.result)}</Pill>}>
+            <p className="font-mono text-[13px]">{suf.calculation}</p>
+            <div className="mt-3"><Facts rows={[["Holding", suf.holding], ["Unsettled buys", suf.unsettled_buys], ["Sells in progress", suf.sells_in_progress], ["Available", suf.available], ["Requested", suf.requested]]} /></div>
+          </Card>
+          <Card title="Signatories" right={<Pill tone={sig.psdf_not_enforced ? "plain" : Number(sig.valid_count) >= Number(((sig.required_number || "").match(/\d+/) || [])[0] || NaN) ? "good" : "bad"}>{sig.valid_count} valid · {sig.required_number || "?"} required</Pill>}>
+            {sig.psdf_not_enforced && <p className="mb-2 text-[12.5px] text-ink-3">PSDF - signatures not enforced</p>}
+            <ul className="grid gap-2 text-[13px]">{(sig.signers || []).map((x: any, i: number) => (
+              <li key={i} className="flex items-start gap-2.5">{x.valid ? <Check className="mt-0.5 h-4 w-4 text-[#3ccf91]" /> : <CircleX className="mt-0.5 h-4 w-4 text-[#f26b6b]" />}
+                <span><span>{x.name_on_form}</span><span className="block text-[12px] text-ink-3">{x.matched_ip ? `matches ${x.matched_ip}` : "no matching party"} · signatory {x.signatory_ticked} · AML vetted/pass {x.aml_vetted_pass}</span></span></li>))}</ul>
+          </Card>
+        </div>
+      </div>
+
+      {r.comparison?.length > 0 && <Card title="Form against snapshot">
+        <div className="overflow-x-auto"><table className="w-full text-left text-[12.5px]">
+          <thead><tr className="text-ink-3">{["Item", "On the form", "In the snapshot", ""].map((h) => <th key={h} className="pb-2 pr-4 font-medium">{h}</th>)}</tr></thead>
+          <tbody>{r.comparison.map((c: any, i: number) => <tr key={i} className="border-t border-white/[.06] align-top">
+            <td className="py-2 pr-4">{words(c.item)}</td><td className="py-2 pr-4">{c.form_value}</td>
+            <td className="py-2 pr-4">{c.snapshot_value}<div className="font-mono text-[11px] text-ink-3">{c.snapshot_path}</div></td>
+            <td className="py-2 text-right"><Pill tone={RESULT_TONE[c.result]}>{words(c.result)}</Pill></td></tr>)}</tbody>
+        </table></div>
+      </Card>}
+
+      {r.checks?.length > 0 && <details className="card group p-6">
+        <summary className="flex cursor-pointer list-none items-center justify-between text-[15px] font-semibold">All checks · {r.checks.length}
+          <span className="text-[12px] font-normal text-ink-3 group-open:hidden">Show</span></summary>
+        <ul className="mt-4 grid gap-3">{r.checks.map((c: any, i: number) => (
+          <li key={i} className="grid grid-cols-[52px_1fr_auto] items-start gap-3 text-[13px]">
+            <span className="font-mono text-[12px] text-ink-3">{c.check_ref}</span>
+            <span><span>{c.check_name}</span>{c.comment && <span className="block text-ink-2">{c.comment}</span>}<span className="block text-[12px] text-ink-3">{c.evidence}</span></span>
+            <Pill tone={RESULT_TONE[c.result]}>{words(c.result)}</Pill></li>))}</ul>
+      </details>}
+
+      {(r.red_flags?.length || r.unverifiable_items?.length || r.manual_review_reasons?.length || r.other_deals_on_form?.length) ? (
+        <div className="grid gap-5 lg:grid-cols-2">
+          {r.red_flags?.length > 0 && <Card title="Red flags"><Lines items={r.red_flags} /></Card>}
+          {r.manual_review_reasons?.length > 0 && <Card title="Manual review reasons"><Lines items={r.manual_review_reasons} /></Card>}
+          {r.unverifiable_items?.length > 0 && <Card title="Could not be verified"><Lines items={r.unverifiable_items} /></Card>}
+          {r.other_deals_on_form?.length > 0 && <Card title="Other deals on the form"><Lines items={r.other_deals_on_form.map((o: any) =>
+            `${o.description} - ${o.account} ${o.amount} (Studio job: ${words(o.studio_job_found)})`)} /></Card>}
+        </div>) : null}
+    </div>
   )
 }

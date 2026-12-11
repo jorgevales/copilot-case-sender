@@ -13,6 +13,8 @@
   if (document.getElementById("ccla-qc-bar")) document.getElementById("ccla-qc-bar").remove()
   window.__cclaQcBarMounting = true
   /*__ALLGOOD__*/
+  const OUTCOMES = { GOOD_TO_GO: "Good to go", GOOD_TO_GO_WITH_REGISTER_ACTIONS: "Good to go + Register actions", REFER_TO_CCLA: "Refer to CCLA",
+    REINDEX: "Reindex", PEND: "Pend", MANUAL_REVIEW_REQUIRED: "Manual review" }
   const KEY = "ccla-qc-bar", W = 420, DEALING = ["REPURCHASE", "PURCHASE", "TRANSFER"]
   const CSS = `
     :host { all: initial }
@@ -123,6 +125,10 @@
     .switch button.on { background: #3ccf91 } .switch button.on::after { transform: translateX(20px) }
     .ai { margin-top: 6px; padding: 8px 10px; border-radius: 6px; background: rgb(255 255 255 / .05); font-size: 12px; line-height: 1.45; white-space: pre-wrap; cursor: pointer; max-height: 4.4em; overflow: hidden }
     .ai.open { max-height: none; cursor: default }
+    .ai:has(.badge) { max-height: none; cursor: default; display: grid; gap: 4px }
+    .badge { justify-self: start; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .02em }
+    .badge.good { background: rgb(60 207 145 / .16); color: #a6f0cf } .badge.mid { background: rgb(232 169 58 / .16); color: #f6d39a }
+    .badge.bad { background: rgb(242 107 107 / .16); color: #ffb4b4 } .ai .conf { font-size: 11px; color: rgb(245 244 240 / .5) }
     .link { border: 0; background: none; color: rgb(245 244 240 / .55); font-size: 11.5px; cursor: pointer; text-decoration: underline }
     footer { padding: 10px 18px 14px; border-top: 1px solid rgb(255 255 255 / .08) }
     .status { display: none; gap: 9px; align-items: flex-start; padding: 9px 12px; border-radius: 6px; line-height: 1.45; font-size: 12.5px; background: rgb(255 255 255 / .05) }
@@ -294,7 +300,18 @@
         const look = { running: ["", "AI review: " + (mc.note || "running…")], done: ["ready", "AI review ✓" + (mc.note ? ` - ${mc.note}` : "")],
           unknown: ["check", "AI review: " + (mc.note || "no answer yet")], failed: ["failed", "AI review failed: " + (mc.note || "")] }[mc.state] || ["", mc.state]
         const a = el("div", "state " + look[0]); if (mc.state === "running") a.append(el("span", "spin")); a.append(el("span", "", look[1])); li.append(a)
-        if (mc.text) { const t = el("div", "ai", mc.text); t.title = "Click to show all of it"; t.onclick = () => t.classList.add("open"); li.append(t) }
+        const rv = mc.review
+        if (rv) {                                   // the Repurchase reviewer: outcome, its summary line, the counts
+          const o = rv.overall_outcome || "", good = o === "GOOD_TO_GO", warnish = o === "GOOD_TO_GO_WITH_REGISTER_ACTIONS" || o === "PEND"
+          const box = el("div", "ai"), badge = el("span", "badge " + (good ? "good" : warnish ? "mid" : "bad"), OUTCOMES[o] || o)
+          const n = [(rv.adhoc_reasons || []).length && `${rv.adhoc_reasons.length} referral reason${rv.adhoc_reasons.length > 1 ? "s" : ""}`,
+            (rv.register_actions || []).length && `${rv.register_actions.length} Register action${rv.register_actions.length > 1 ? "s" : ""}`].filter(Boolean).join(" · ")
+          box.append(badge, el("span", "conf", `${rv.confidence || "?"} confidence`), el("div", "", rv.summary || ""))
+          if (n) box.append(el("div", "conf", n))
+          const fill = m.fill || {}
+          if (fill.state) box.append(el("div", "conf", { waiting: "Checklists will be updated from these answers", running: "Updating the checklists…", done: "Checklists updated from these answers ✓", failed: "Checklists not updated: " + (fill.note || "") }[fill.state] || ""))
+          li.append(box)
+        } else if (mc.text) { const t = el("div", "ai", mc.text); t.title = "Click to show all of it"; t.onclick = () => t.classList.add("open"); li.append(t) }
       }
       const btns = el("div", "btns")
       if (data.app) { const d = el("button", "small", "Details"); d.title = "Everything about this case in the app (checks, activity, snapshot)"

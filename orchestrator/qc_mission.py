@@ -50,37 +50,66 @@ def out_dir(folder: Path) -> Path:
 
 
 def bundle_for(case: dict, folder: Path, snapshot: str = "") -> dict:
-    """One instruction's bundle: its files (the 7 document fields each), its Received Documents table and its System 2
-    snapshot."""
+    """One instruction packed EXACTLY like a statics bundle (bundles.build: the same top-level fields, documentMap with
+    the instruction's documents table, the Audit Trail as auditHistory text, registerSnapshots[].profile), so the
+    reviewing flow gets the same packaging; the automatic checks go in registerSupportingEvidence."""
     iid = case["id"]
     table = P.read_json(folder / P.DOCUMENTS_TABLE_FILE, {}) or {}
-    meta, entries = [], []
-
-    def add(path: Path, did: str, uploaded: str, label: str):
-        meta.append({"documentId": did, "fileName": path.name, "uploadedAt": uploaded, "mapOriginLabel": label})
-        entries.extend({**e, "instructionId": iid} for e in CP.prepare_file(str(path), did, iid, uploaded, label))
+    client = str(table.get("client_number") or case.get("client") or "")
+    sub = str(table.get("sub_worktype") or case.get("type") or "").title()
+    meta, entries, issues = [], [], []
     for d in table.get("documents") or []:
         if d.get("saved_file") and (folder / d["saved_file"]).is_file():
-            add(folder / d["saved_file"], d.get("document_id") or f"NOID-{iid}-{d.get('row')}", d.get("date_created") or "",
-                B.ORIGIN_LABELS.get(d.get("origin"), "unknown"))
+            did, up = d.get("document_id") or f"NOID-{iid}-{d.get('row')}", d.get("date_created") or ""
+            label = B.ORIGIN_LABELS.get(d.get("origin"), "unknown")
+            meta.append({"documentId": did, "fileName": d["saved_file"], "uploadedAt": up, "mapOriginLabel": label})
+            for e in CP.prepare_file(str(folder / d["saved_file"]), did, iid, up, label):
+                if e.get("fileIssue"):
+                    issues.append({"documentId": did, "instructionId": iid, "fileName": e.get("fileName", ""), "issue": e["fileIssue"]})
+                entries.append({**e, "instructionId": iid})
     audit = table.get("audit_trail") or ""
-    if audit and (folder / audit).is_file():
-        add(folder / audit, f"AUDIT-{iid}", "", AUDIT_LABEL)
-    try:
-        snap = json.loads(Path(snapshot).read_text("utf-8")) if snapshot else None
-    except (OSError, ValueError):
-        snap = None
-    return {"groupId": f"{iid}-{datetime.now():%Y%m%d-%H%M%S}", "reviewType": str(case.get("type") or "").title(),
-            "reviewDate": P.today(),
-            "instructions": [{"instructionId": iid, "type": case.get("type", ""), "accountNumber": case.get("account", ""),
-                              "clientNumber": case.get("client", ""), "clientName": case.get("name", ""),
-                              "fund": case.get("fund", ""), "amount": case.get("amount", ""),
-                              "createdDate": case.get("created", ""), "receivedDate": case.get("received", ""),
-                              "documents": meta}],
-            "documentsTable": {k: v for k, v in table.items() if k != "written"},
-            "automaticChecks": case.get("checks") or [],   # the snapshot checks shown to you (qc_checks.py)
-            "registerSnapshots": [{"accountNumber": case.get("account", ""), "snapshot": snap}] if snap else [],
-            "documents": entries}
+    history = B.audit_text(folder / audit) if audit and (folder / audit).is_file() else ""
+    if not history:                                 # as statics: unreadable text = the PDF goes as document AUDIT-<id>
+        if audit and (folder / audit).is_file():
+            entries.extend(CP.prepare_file(str(folder / audit), f"AUDIT-{iid}", iid, "", "unknown"))
+            history = B.AUDIT_FAILED.format(did=f"AUDIT-{iid}")
+        else:
+            history = "NO AUDIT TRAIL FILE IN THE CASE FOLDER"
+    snaps, path = [], Path(snapshot) if snapshot else None
+    profile = P.read_json(path, None) if path and path.is_file() else None
+    if profile:
+        taken, approx = B.snapshot_taken(profile, path)
+        account = P.norm_account(case.get("account", ""))
+        snaps.append({"accountRef": account, "customerId": client, "snapshotTakenAt": taken, "profile": profile,
+                      **({"snapshotTimeApproximate": True} if approx else {})})
+    row = {k: v for k, v in table.items() if k != "written"} | {"client_number": client, "sub_worktype": sub,
+                                                               "instruction_id": iid}
+    return {
+        "groupId": f"{iid}-{datetime.now():%Y%m%d-%H%M%S}", "clientId": client, "subWorktype": sub,
+        "groupingRules": list(B.GROUPING_RULES), "reviewDate": P.today(),
+        "documentMap": {"how_to_read": table.get("how_to_read") or [], "run_details": {"source": "assistant", "day": P.today()},
+                        "instructions": {iid: row}, "documents": {}, "groups": [], "crossCustomerSharedDocuments": [],
+                        "fileIssues": issues},
+        "groupMap": {"how_to_read": [], "window_hours": None, "customer": {}, "instructions": {iid: {}}, "crossBundleLinks": []},
+        "instructions": [{"instructionId": iid, "studioWorkTypeLabel": sub, "studioCreatedAt": B.iso(case.get("created")),
+                          "receivedDate": B.iso(case.get("received")), "endDate": "", "auditHistory": history, "documents": meta}],
+        "documents": B.run_documents(entries),
+        "registerSnapshots": snaps,
+        "registerSupportingEvidence": [{"type": "automatic checks (assistant)", "checks": case.get("checks") or []}],
+    }
+
+
+OUTCOMES = ("GOOD_TO_GO", "GOOD_TO_GO_WITH_REGISTER_ACTIONS", "REFER_TO_CCLA", "REINDEX", "PEND", "MANUAL_REVIEW_REQUIRED")
+REQUIRED = ("overall_outcome", "summary", "confidence", "studio_answers", "adhoc_reasons", "register_actions")
+
+
+def review_of(run: dict):
+    """The Repurchase reviewer's answer (its output schema) from a finished run, or None when it is not in that shape."""
+    final = MC.parsed(MC.final_text(run))
+    for x in (final, MC.parsed(final.get("review")) if isinstance(final, dict) else None):
+        if isinstance(x, dict) and all(k in x for k in REQUIRED) and x.get("overall_outcome") in OUTCOMES:
+            return x
+    return None
 
 
 def review(cfg, case: dict, folder: Path, out: Path, say=lambda text: None, opener=urllib.request.urlopen,
@@ -95,6 +124,9 @@ def review(cfg, case: dict, folder: Path, out: Path, say=lambda text: None, open
         bundle = bundle_for(case, folder, case.get("snapshot", ""))
         if not bundle["documents"]:
             return {"state": "failed", "note": "no prepared files to send (prepare the case again)"}
+        wrong = B.problems(bundle)                  # the statics' own bundle check
+        if wrong:
+            return {"state": "failed", "note": "bundle not sent: " + "; ".join(wrong)[:300]}
         say(f"converting {len(bundle['documents'])} file(s)")
         text_bundle, failed = MC.converted_bundle(cfg, out, bundle, tok, nothing, opener, sleep, clock)
         say("AI review running")
@@ -114,8 +146,10 @@ def review(cfg, case: dict, folder: Path, out: Path, say=lambda text: None, open
         text = MC.final_text(run)
         if str(run.get("status") or "").lower() != "completed" or not text:
             return {"state": "failed", "runId": run_id, "note": (result.get("error") or "finished without a result")[:300]}
-        return {"state": "done", "runId": run_id, "text": text[:20000],
-                "note": f"{failed} file(s) could not be converted" if failed else ""}
+        found = review_of(run)
+        notes = ([f"{failed} file(s) could not be converted"] if failed else []) + ([] if found else ["the answer is not in the reviewer's output format"])
+        return {"state": "done", "runId": run_id, "review": found, "text": (found or {}).get("summary") or text[:20000],
+                "note": "; ".join(notes)}
     except MC.KeyRefused:
         return {"state": "failed", "note": "Mission Control refused the sign-in - renew mission_control_tokens.txt"}
     except Exception as exc:                        # noqa: BLE001 - shown on the case, the assistant goes on

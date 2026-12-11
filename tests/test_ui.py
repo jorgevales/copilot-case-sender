@@ -750,7 +750,7 @@ def fake_system1(monkeypatch, has_capture=True, all_good=None, all_good_navigate
                 self.opened = "proceeded"
                 return True
             if js == QP.RUN_ALL_GOOD:
-                log.append(f"all good {arg}")
+                log.append(f"all good {arg[0]}" + (" (AI answers)" if arg[1] else ""))
                 if self.opened != "landed":             # the userscripts end on the checklists view
                     self.opened = "Checklists"
                 if all_good_navigates:              # its message was sent as a console line, then Back reloaded
@@ -1246,7 +1246,7 @@ def test_the_new_page_scripts_run_in_a_real_browser(base):
             got.append(await p.evaluate(QP.CHECKLISTS_READY_JS))
             said = []
             p.on("console", lambda m: said.append(m.text))
-            await p.evaluate(QP.RUN_ALL_GOOD, "purchase")                                       # the real script, on an empty page
+            await p.evaluate(QP.RUN_ALL_GOOD, ["purchase", None])                                       # the real script, on an empty page
             await b.close()
             return got, said
     got, said = asyncio.run(go())
@@ -1264,7 +1264,7 @@ def test_all_good_that_leaves_the_page_without_a_result_is_not_ticked(base, monk
     import asyncio
     QP, page, log = fake_system1(monkeypatch)
 
-    async def gone_page(context, page, kind):                  # System 1 threw an error page mid-run: nothing heard
+    async def gone_page(context, page, kind, plan=None):                  # System 1 threw an error page mid-run: nothing heard
         log.append("all good " + kind)
         return page, []
     monkeypatch.setattr(QP, "run_all_good", gone_page)
@@ -1314,12 +1314,17 @@ def mission_case(base):
 def test_mission_control_bundle_has_the_files_the_documents_table_and_the_snapshot(base):
     import qc_mission as QM
     case, folder = mission_case(base)
+    case["checks"] = [{"id": "fund", "label": "Fund is held", "state": "ok"}]
     b = QM.bundle_for(case, folder, case["snapshot"])
-    assert [d["documentId"] for d in b["instructions"][0]["documents"]] == ["D1", "AUDIT-R1"]
-    assert [d["mapOriginLabel"] for d in b["instructions"][0]["documents"]] == ["customer_likely", "audit_trail"]
-    assert {e["documentId"] for e in b["documents"]} == {"D1", "AUDIT-R1"} and all(e["contentBase64"] for e in b["documents"])
-    assert b["documentsTable"]["documents"][0]["origin"] == "probable customer document" and "written" not in b["documentsTable"]
-    assert b["registerSnapshots"][0]["snapshot"] == {"Account Summary": {"sections": {}}}
+    assert list(b) == list(QM.B.REQUIRED) and QM.B.problems(b) == []                  # exactly the statics packaging
+    assert [d["documentId"] for d in b["instructions"][0]["documents"]] == ["D1"]
+    assert b["instructions"][0]["documents"][0]["mapOriginLabel"] == "customer_likely"
+    assert b["instructions"][0]["auditHistory"]                                       # its text, or the PDF as AUDIT-R1
+    assert {e["documentId"] for e in b["documents"]} <= {"D1", "AUDIT-R1"} and all(e["contentBase64"] for e in b["documents"])
+    row = b["documentMap"]["instructions"]["R1"]
+    assert row["documents"][0]["origin"] == "probable customer document" and "written" not in row
+    assert b["registerSnapshots"][0]["profile"] == {"Account Summary": {"sections": {}}} and b["registerSnapshots"][0]["accountRef"] == "PS7"
+    assert b["registerSupportingEvidence"][0]["checks"] == case["checks"]
 
 
 def test_mission_control_review_converts_then_reviews_and_reports_each_outcome(base, monkeypatch):
@@ -1479,4 +1484,106 @@ def test_notifications_never_take_focus_and_carry_text_only_in_the_environment()
 def test_prepared_files_are_kept_when_the_assistant_starts_or_stops():
     src = (TP.Path(QB.__file__)).read_text("utf-8")
     assert "rmtree(bar.prepared" not in src                                          # only Case ended / Unassign remove them
+
+
+# ---- The Repurchase reviewer's answer
+
+def reviewer_answer(**over):
+    values = {1: "Yes", 2: "Yes", 3: "Yes", 4: "No", 5: "No", 6: "Not Applicable", 7: "No", 8: "Yes", 9: "No", 10: "Not Applicable"}
+    values.update(over.pop("values", {}))
+    r = {"overall_outcome": "GOOD_TO_GO", "summary": "fine", "confidence": "high",
+         "studio_answers": [{"number": n, "question": f"Q{n}", "value": v, "reasoning": ""} for n, v in values.items()],
+         "adhoc_reasons": [], "register_actions": [], "sufficiency": {"result": "SUFFICIENT"},
+         "red_flags": [], "manual_review_reasons": [], "unverifiable_items": []}
+    r.update(over)
+    return r
+
+
+def test_the_reviewer_answer_is_read_and_turned_into_checklist_answers():
+    import qc_mission as QM
+    import qc_prepare as QP
+    run = {"status": "Completed", "variables": [{"key": "finalOutput", "value": json.dumps(reviewer_answer())}]}
+    assert QM.review_of(run)["overall_outcome"] == "GOOD_TO_GO"
+    assert QM.review_of({"status": "Completed", "variables": [{"key": "finalOutput", "value": "plain text"}]}) is None
+    assert QP.ai_plan(reviewer_answer()) is None                                       # = All good: nothing to change
+    refer = reviewer_answer(overall_outcome="REFER_TO_CCLA", values={1: "No", 9: "Yes"},
+                            adhoc_reasons=[{"number": 1, "reason_category": "signatures", "text": "Second signature missing."}])
+    plan = QP.ai_plan(refer)
+    assert plan["values"]["1"] == "No" and plan["values"]["9"] == "Yes" and plan["adhocText"] == "1. Second signature missing."
+
+
+def test_the_reviewer_answer_feeds_needs_you():
+    import qc_checks as QC
+    case = {"prep": {"state": "done"}, "checks": [{"id": "amount", "label": "Amount", "state": "ok"}]}
+    assert QC.needs_you({**case, "mc": {"state": "done", "review": reviewer_answer()}})["ready"]
+    n = QC.needs_you({**case, "mc": {"state": "done", "review": reviewer_answer(
+        overall_outcome="REFER_TO_CCLA", adhoc_reasons=[{"number": 1, "text": "x"}], red_flags=["altered date"],
+        sufficiency={"result": "INSUFFICIENT"})}})
+    assert not n["ready"] and n["reasons"][0] == "AI: Refer to CCLA (1 referral reason)"
+    assert "AI red flag: altered date" in n["reasons"] and any("disagree on sufficiency" in r for r in n["reasons"])
+
+
+def test_an_answer_that_differs_from_all_good_updates_the_checklists_when_the_tab_is_free(base, monkeypatch):
+    import asyncio
+    import qc_mission as QM
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
+    bar = QB.Bar(cfg, None)
+    bar.save_mine([{"id": "R1", "account": "A1", "type": "REPURCHASE", "steps": ["documents"], "prep": {"state": "done"}}])
+    (bar.prepared / "R1 - A1").mkdir(parents=True)
+    answer = reviewer_answer(overall_outcome="REFER_TO_CCLA", values={1: "No", 9: "Yes"}, adhoc_reasons=[{"number": 1, "text": "x"}])
+    monkeypatch.setattr(QM, "review", lambda *a, **k: {"state": "done", "review": answer, "text": "s", "note": ""})
+    filled = []
+
+    async def fill_from_ai(context, page, case, plan, say):
+        filled.append((case["id"], plan["values"]["9"], plan["adhocText"]))
+        return page
+
+    async def in_system1(page, job):
+        try:
+            await job
+        finally:
+            bar.busy = None
+    monkeypatch.setattr(QB.QP, "fill_from_ai", fill_from_ai)
+    monkeypatch.setattr(bar, "in_system1", in_system1)
+    bar.mc_on = True
+    bar.page = types.SimpleNamespace(context=None, is_closed=lambda: False)
+
+    async def go():
+        bar.send_later(bar.mine()[0])
+        await asyncio.gather(*bar.mc_tasks)
+        assert bar.fill_queue == ["R1"] and bar.mine()[0]["fill"]["state"] == "waiting"
+        bar.busy = "prepare"                                                            # the tab is in use: it waits
+        worker = asyncio.create_task(bar.fill_worker())
+        await asyncio.sleep(3.5)
+        assert not filled
+        bar.busy = None
+        await asyncio.sleep(3.5)
+        worker.cancel()
+    asyncio.run(go())
+    assert filled == [("R1", "Yes", "1. x")] and bar.mine()[0]["fill"]["state"] == "done"
+    assert any("Checklists updated from the AI answers" in e["text"] for e in bar.mine()[0]["log"])
+
+
+def test_all_good_repo_takes_the_ai_answers_in_a_real_browser():
+    import asyncio
+    import qc_prepare as QP
+    edge = next((p for p in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                             r"C:\Program Files\Microsoft\Edge\Application\msedge.exe") if TP.Path(p).exists()), None)
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError:
+        pytest.skip("Playwright is not installed")
+    if not edge:
+        pytest.skip("no Edge here")
+
+    async def go():
+        async with async_playwright() as pw:
+            b = await pw.chromium.launch(executable_path=edge, headless=True)
+            p = await b.new_page()
+            await p.set_content("<html><body><p>no checklists here</p></body></html>")
+            said = await p.evaluate(QP.RUN_ALL_GOOD, ["repo", {"values": {"1": "No", "9": "Yes"}, "adhocText": "1. x"}])
+            await b.close()
+            return said
+    said = asyncio.run(go())
+    assert said and not said[0]["ok"] and "Start on MANUAL" in said[0]["text"]          # it ran and stopped safely
 

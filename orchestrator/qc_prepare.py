@@ -39,7 +39,7 @@ ALLGOOD_JS = (HERE / "qc_allgood.js").read_text("utf-8")
 # alert comes back as [{text, ok}] - and each one is also sent as a console line at once, so it is not lost when the
 # script's own Back (Repo) reloads the page before the answer comes back
 SAID = "__ccla_allgood__:"
-RUN_ALL_GOOD = ("async (kind) => {\n" + ALLGOOD_JS + "\nconst said = []; const trigger = document.createElement('button');"
+RUN_ALL_GOOD = ("async ([kind, plan]) => {\n" + ALLGOOD_JS + "\nconst said = []; const trigger = document.createElement('button');"
                 " trigger.textContent = 'All good'; await ALL_GOOD[kind](trigger, (text, ok) => { said.push({ text, ok: !!ok });"
                 " try { console.debug('" + SAID + "' + JSON.stringify({ text, ok: !!ok })) } catch {} });"
                 " return said\n}")
@@ -293,7 +293,7 @@ async def checklists_ready(context, page, seconds: float = 60):
     return page
 
 
-async def run_all_good(context, page, kind: str) -> tuple:
+async def run_all_good(context, page, kind: str, plan: dict | None = None) -> tuple:
     """Run the All good script once on the page -> (page, what it said).  Its messages are also heard as console
     lines, so a result is kept even when its own Back reloads the page before the script can answer."""
     heard = []
@@ -308,7 +308,7 @@ async def run_all_good(context, page, kind: str) -> tuple:
     page.on("console", listen)
     said = None
     try:
-        said = await asyncio.wait_for(page.evaluate(RUN_ALL_GOOD, kind), 240)
+        said = await asyncio.wait_for(page.evaluate(RUN_ALL_GOOD, [kind, plan]), 240)
     except Exception as exc:
         if not gone(exc):
             raise
@@ -354,10 +354,10 @@ async def to_sections(context, page, seconds: float = 30) -> tuple:
     return await wait_until(context, page, INSTRUCTION_OPEN_JS, seconds)
 
 
-async def all_good(context, page, kind: str, say, tick):
-    """The All good script once (ticked only when it ended well)."""
-    say("All good " + ("Purchase" if kind == "purchase" else "Repo"))
-    page, said = await run_all_good(context, page, kind)
+async def all_good(context, page, kind: str, say, tick, plan: dict | None = None):
+    """The All good script once (ticked only when it ended well); with `plan`, the AI reviewer's answers instead."""
+    say("AI answers into the checklists" if plan else "All good " + ("Purchase" if kind == "purchase" else "Repo"))
+    page, said = await run_all_good(context, page, kind, plan)
     if not said:
         raise RuntimeError("All good did not finish: System 1 left the page while it ran (it is run again on the retry)")
     if not all(s.get("ok") for s in said):
@@ -459,6 +459,40 @@ async def prepare_case(context, page, case: dict, folder_root: Path, say, on_tic
     say("back to My Inbox")
     page = await S1.return_to_my_inbox(context, page, events)
     return page, "; ".join(notes)
+
+
+# The All good answers (Q1-Q10, as the All good Repo script sets them): the AI's answers are compared with these
+ALL_GOOD_VALUES = {1: "Yes", 2: "Yes", 3: "Yes", 4: "No", 5: "No", 6: "Not Applicable", 7: "No", 8: "Yes", 9: "No", 10: "Not Applicable"}
+
+
+def ai_plan(review: dict) -> dict | None:
+    """The AI reviewer's checklist answers as a plan for the All good Repo script, or None when they are the All good
+    ones (nothing to change).  Q9 = Yes: the numbered referral reasons are typed under it."""
+    values = {int(a["number"]): a["value"] for a in review.get("studio_answers") or []
+              if str(a.get("number", "")).isdigit() and a.get("value") in ("Yes", "No", "Not Applicable")}
+    if all(values.get(n, v) == v for n, v in ALL_GOOD_VALUES.items()):
+        return None
+    text = "\n".join(f"{r.get('number')}. {r.get('text', '')}" for r in review.get("adhoc_reasons") or []) if values.get(9) == "Yes" else ""
+    return {"values": {str(n): values.get(n, v) for n, v in ALL_GOOD_VALUES.items()}, "adhocText": text}
+
+
+async def fill_from_ai(context, page, case: dict, plan: dict, say):
+    """Back into a prepared case to set its checklists from the AI reviewer's answers (the All good ones were set by
+    Prepare), then back to My Inbox."""
+    events = []
+    page, opened = await open_case(context, page, case["id"], say)
+    if opened != ON_CHECKLISTS:
+        page, _meta = await verify(context, page, case, opened, say)
+        say("checklists")
+        page, _ = await open_sidebar(context, page, "Checklists", CHECKLISTS_ENTRY_JS)
+        page, has_open_all = await step(context, page, OPEN_ALL_JS)
+        if has_open_all:
+            page, _ = await step(context, page, CLICK_OPEN_ALL_JS)
+            page = await checklists_ready(context, page)
+    page = await all_good(context, page, "repo", say, lambda name: None, plan)
+    say("back to My Inbox")
+    page, _ = await to_sections(context, page, 15)
+    return await S1.return_to_my_inbox(context, page, events)
 
 
 async def take_ownership(context, page, iid: str, say, account: str = "") -> tuple:
