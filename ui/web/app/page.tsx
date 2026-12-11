@@ -119,7 +119,7 @@ export default function Page() {
                       {view === "map" && <MapView runs={overview.data?.runs || []} focus={focusRun} system1={names.system1} />}
                       {view === "report" && <Report />}
                       {view === "clean" && <ClearAll job={job} onNewRun={() => go("run")} />}
-                      {view === "explore" && <BamExplorer system1={names.system1} />}
+                      {view === "explore" && <BamExplorer system1={names.system1} system2={names.system2} />}
                       {view === "settings" && <Settings names={names} configured={envPoll.data?.configured}
                         onSaved={() => get<{ names: Names }>("env").then((e) => setSaved(e.names))} />}
                     </div>

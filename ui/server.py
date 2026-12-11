@@ -223,11 +223,16 @@ def start_job(kind, cmd, label, groups=(), *, config=None, run_dir=None):
 
 QC_BAR_SCRIPT = PROJECT / "orchestrator" / "qc_bar.py"
 QC_BAR: subprocess.Popen | None = None
-QC_FIELDS = ("id", "account", "client", "name", "type", "fund", "fundType")
+QC_FIELDS = ("id", "account", "amount", "client", "name", "type", "fund", "fundType")
 
 
-def start_qc_bar(c, rows) -> dict:
-    """Save the QC Dealing list for the side bar (it reads it again every 2 s) and start the bar if it is not running."""
+APP_URL = ""                                        # this window's own address (set when the server starts)
+
+
+def start_qc_bar(c, rows, reopen: bool = False) -> dict:
+    """Save the QC Dealing list for the side bar (it reads it again every 2 s) and start the bar unless one is already
+    running on the port in Settings.  Edge open WITHOUT that port -> {"needsReopen"}: the page asks you first, then
+    `reopen` closes Edge and starts it again with the port and your tabs (the app's tab comes back too)."""
     global QC_BAR
     if not isinstance(rows, list) or len(rows) > 5000:
         raise ValueError("no QC Dealing list was sent")
@@ -235,13 +240,20 @@ def start_qc_bar(c, rows) -> dict:
     folder = Path(c.runtime_root) / "qc-bar"
     folder.mkdir(parents=True, exist_ok=True)
     P.write_json(folder / "queue.json", {"rows": clean, "at": P.now()})
-    if QC_BAR is not None and QC_BAR.poll() is None:
+    port = int(c.systems_cdp_port)
+    if not reopen and qc_bar_status(c)["running"] and qc_bar_status(c).get("port") == port:
         return {"ok": True, "started": False}
+    import run_pipeline as RP                       # noqa: E402  (the menu's Edge helpers)
+    if not reopen and not sender.endpoint_valid(sender.cdp_http(port, "/json/version", 0.75), port) and RP.edge_running():
+        return {"ok": False, "needsReopen": True, "port": port}
     (folder / "stop").unlink(missing_ok=True)
     log = open(folder / "qc-bar.log", "ab")
-    QC_BAR = subprocess.Popen([sys.executable, "-B", "-E", "-s", str(QC_BAR_SCRIPT)], cwd=str(PROJECT),
+    QC_BAR = subprocess.Popen([sys.executable, "-B", "-E", "-s", str(QC_BAR_SCRIPT), *(["--reopen-edge"] if reopen else []),
+                               *([f"--app={APP_URL}"] if APP_URL else [])], cwd=str(PROJECT),
                               stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if reopen:                                      # Edge - and this page - close now and come back with your tabs
+        return {"ok": True, "started": True}
     try:                                            # a bar that cannot start says why at once
         QC_BAR.wait(3)
         tail = (folder / "qc-bar.log").read_text("utf-8", "replace").strip().splitlines()[-1:]
@@ -251,13 +263,31 @@ def start_qc_bar(c, rows) -> dict:
 
 
 def qc_bar_status(c) -> dict:
-    """What the side bar last saw (counts and steps only; qc_bar.py writes it) + whether it is running now."""
+    """What the side bar last saw (counts and steps only; qc_bar.py writes it every 3 s) + whether one is running now:
+    its status is fresh - also a side bar started by an earlier window of this app."""
     state = P.read_json(Path(c.runtime_root) / "qc-bar" / "state.json", {}) or {}
-    return {**state, "running": QC_BAR is not None and QC_BAR.poll() is None}
+    try:
+        age = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(state.get("at", ""))).total_seconds()
+    except (TypeError, ValueError):
+        age = 1e9
+    return {**state, "running": age < 15 and state.get("state") not in ("stopped", "failed")}
+
+
+def open_app(url: str) -> None:
+    """In the Edge with the debugging port from Settings when it is open (one Edge for the app, System 1, System 2 and
+    the side bar - user, 2026-12-11), else in your default browser as before."""
+    try:
+        port = int(sender.load_config(required=False).systems_cdp_port)
+        if sender.endpoint_valid(sender.cdp_http(port, "/json/version", 0.75), port):
+            sender.cdp_http(port, "/json/new?" + quote(url, safe=":/?&=%#"), 3, method="PUT")
+            return
+    except Exception:
+        pass
+    webbrowser.open(url)
 
 
 def stop_qc_bar(c) -> None:
-    if QC_BAR is not None and QC_BAR.poll() is None:
+    if qc_bar_status(c)["running"]:
         P.write_json(Path(c.runtime_root) / "qc-bar" / "stop", {"at": P.now()})
 
 
@@ -898,7 +928,7 @@ def api_post(route: str, body: dict, raw: bytes, headers):
         stop_qc_bar(c)                                  # a review run drives System 1 itself: the side bar steps aside
         return {"ok": True}
     if route == "qc-bar/start":                     # Explore queues -> the System 1 side bar (QC Dealing)
-        return start_qc_bar(c, body.get("rows"))
+        return start_qc_bar(c, body.get("rows"), reopen=bool(body.get("reopenEdge")))
     if route == "clean":
         if body.get("confirmation") != "CLEAN":
             raise ValueError("type CLEAN to confirm")
@@ -1087,11 +1117,12 @@ def serve(port: int | None = None, open_browser: bool = True):
     else:
         print("No free port for the UI (8765-8775). Close the other window that uses it, then try again.")
         return 2
-    url = f"http://127.0.0.1:{httpd.server_address[1]}/"
+    global APP_URL
+    url = APP_URL = f"http://127.0.0.1:{httpd.server_address[1]}/"
     print(f"CCLA AI - Statics Daily Oversight is open at {url}\nKeep this window open while you use it: closing it "
           "closes the UI and ends a run it started.", flush=True)
     if open_browser:
-        webbrowser.open(url)
+        open_app(url)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

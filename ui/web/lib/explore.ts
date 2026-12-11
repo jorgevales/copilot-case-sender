@@ -6,7 +6,7 @@ export const DEALING = ["REPURCHASE", "PURCHASE", "TRANSFER"]
 export type Table = { headers: string[]; rows: string[][] }
 /** kind = the static's Sub WorkType, or the dealing's Type (BAM: Worktype); f = the All cases table's own columns,
  *  read from each case's own report (All Statics and QC Dealing have different columns) */
-export type Fields = { assigned: string; stage: string; type: string; account: string; sub: string; fund: string }
+export type Fields = { assigned: string; stage: string; type: string; account: string; sub: string; fund: string; amount: string }
 export type Case = { id: string; client: string; name: string; dealing: boolean; kind: string; values: string[]; f: Fields }
 export type Population = { headers: string[]; statics: Case[]; dealing: Case[] }
 export type Group = { client: string; name: string; statics: Case[]; dealing: Case[] }
@@ -40,12 +40,13 @@ function read(t: Table, id: string, type: string, sub: string): Case[] {
   if (missing.length) throw new Error(`No ${missing.join(", ")} column - check the report's first line`)
   const [c, n, ty, s, i] = ["Client Number", "Client Name", type, sub, id].map((h) => col(t.headers, h))
   const first = (...names: string[]) => names.map((h) => col(t.headers, h)).find((k) => k >= 0) ?? -1
-  const [as, st, ac, fu] = [first("Assigned_to"), first("Stage", "Process Status"), first("Account Number", "Client Account Number"), first("Fund Name", "Fund")]
+  const [as, st, ac, fu, am] = [first("Assigned_to"), first("Stage", "Process Status"), first("Account Number", "Client Account Number"),
+    first("Fund Name", "Fund"), first("Amount")]
   const at = (r: string[], k: number) => (k >= 0 && r[k]) || ""
   return t.rows.filter((r) => r[c]).map((r) => {
     const dealing = DEALING.includes((r[ty] || "").trim().toUpperCase())
     return { id: r[i] || "", client: r[c], name: r[n] || "", dealing, kind: (dealing ? r[ty] : r[s]) || "(blank)", values: r,
-      f: { assigned: at(r, as), stage: at(r, st), type: at(r, ty), account: at(r, ac), sub: at(r, s), fund: at(r, fu) } }
+      f: { assigned: at(r, as), stage: at(r, st), type: at(r, ty), account: at(r, ac), sub: at(r, s), fund: at(r, fu), amount: at(r, am) } }
   })
 }
 
@@ -143,7 +144,7 @@ export function caseTable(rows: Row[]) {
 
 /** What the System 1 side bar gets: the QC Dealing cases, only the fields it shows and System 2 needs. */
 export const barRows = (rows: Row[]) => filterRows(rows, QC_DEALING).map((r) => ({
-  id: r.id, account: r.f.account, client: r.client, name: r.name, type: r.f.type, fund: r.f.fund, fundType: r.fundType, psdf: r.psdf }))
+  id: r.id, account: r.f.account, amount: r.f.amount, client: r.client, name: r.name, type: r.f.type, fund: r.f.fund, fundType: r.fundType, psdf: r.psdf }))
 
 /** [label, count] by kind, biggest first. */
 export function countBy(cases: Case[]): [string, number][] {

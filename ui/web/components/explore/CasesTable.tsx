@@ -29,7 +29,7 @@ const pill = "inline-flex h-6 items-center rounded-full px-2.5 text-[12px] font-
 const hue = (i: number) => (i * 137.508 + 200) % 360   // golden angle: neighbouring clients get far-apart colours
 const same = (a: Filters, b: Filters) => (Object.keys(a) as (keyof Filters)[]).every((k) => a[k] === b[k])
 
-export function CasesTable({ p, actions }: { p: Population; actions: (t: Table, count: number) => ReactNode }) {
+export function CasesTable({ p, actions, names }: { p: Population; actions: (t: Table, count: number) => ReactNode; names: { system1: string; system2: string } }) {
   const rows = useMemo(() => allCases(p), [p])
   const [f, setF] = useState<Filters>(keptFilters)
   const [sort, setSort] = useState({ k: "client", up: true })
@@ -70,7 +70,7 @@ export function CasesTable({ p, actions }: { p: Population; actions: (t: Table, 
               {name}</button>
           ))}
           {!view && <span className="ml-1 text-[12.5px] text-[#7a7468]">Your own filters</span>}
-          <QcBarButton rows={rows} />
+          <QcBarButton rows={rows} names={names} />
         </div>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <Seg label="Case" value={f.kind} set={(v) => set({ kind: v })} options={[["", "All"], ["static", "Static"], ["dealing", "Dealing"]]} />
@@ -160,16 +160,22 @@ export function CasesTable({ p, actions }: { p: Population; actions: (t: Table, 
 
 const INPUT = "h-9 rounded-lg bg-white px-3 text-[13px] text-[#1c1b18] placeholder:text-[#8f897c] outline-none shadow-[inset_0_0_0_1px_rgb(0_0_0/.1)] transition-shadow hover:shadow-[inset_0_0_0_1px_rgb(0_0_0/.22)] focus:shadow-[inset_0_0_0_2px_#1c1b18]"
 
-type BarState = { state?: string; step?: string; problem?: string; report?: string; running?: boolean; tabs?: { tabs: number; system1: number; withBar: number } }
+type BarState = { state?: string; step?: string; problem?: string; report?: string; running?: boolean; port?: number; needsReopen?: boolean
+  tabs?: { tabs: number; system1: number; withBar: number } }
+type Names = { system1: string; system2: string }
 
-/** Sends the QC Dealing cases to the System 1 side bar and opens it (test and live: it needs the systems Edge + System 2 settings). */
-function QcBarButton({ rows }: { rows: Row[] }) {
+/** Sends the QC Dealing cases to the side bar on your System 1 pages and opens it (test and live).  The bar lives in the
+ *  Edge with the debugging port from Settings (your own profile); an Edge open without it is reopened only after you
+ *  confirm here (your tabs - this one too - come back). */
+function QcBarButton({ rows, names }: { rows: Row[]; names: Names }) {
   const [state, setState] = useState<"" | "busy" | "ok">("")
   const [err, setErr] = useState("")
-  const open = async () => {
-    setState("busy"); setErr("")
+  const [ask, setAsk] = useState<number | null>(null)        // the port, while asking to reopen Edge
+  const open = async (reopenEdge = false) => {
+    setState("busy"); setErr(""); setAsk(null)
     try {
-      await post("qc-bar/start", { rows: barRows(rows) })
+      const r = await post<{ needsReopen?: boolean; port?: number }>("qc-bar/start", { rows: barRows(rows), reopenEdge })
+      if (r.needsReopen) { setAsk(r.port ?? 0); setState(""); return }
       setState("ok"); setTimeout(() => setState(""), 2500)
     } catch (e: any) {
       setState(""); setErr(e.message)
@@ -180,22 +186,28 @@ function QcBarButton({ rows }: { rows: Row[] }) {
   const tabs = st?.tabs
   const line = !st?.state ? "" : st.state === "failed" ? `Side bar stopped: ${st.problem || st.step}`
     : !st.running ? "Side bar is off"
-    : st.state !== "ready" ? `Side bar starting: ${st.step}`
-    : !tabs?.system1 ? `Side bar ready, but no System 1 tab is open in the systems Edge window (${tabs?.tabs ?? 0} tab${tabs?.tabs === 1 ? "" : "s"} open there)`
-    : `Side bar showing on ${tabs.withBar} of ${tabs.system1} System 1 tab${tabs.system1 > 1 ? "s" : ""} in the systems Edge window`
+    : st.state !== "ready" ? "Side bar starting…"
+    : !tabs?.system1 ? `Side bar ready - open ${names.system1} in this Edge (port ${st.port})`
+    : `Side bar showing on ${tabs.withBar} of ${tabs.system1} ${names.system1} tab${tabs.system1 > 1 ? "s" : ""}`
   return (
     <span className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
       {err && <span className="text-[12.5px] text-[#b42318]">{err}</span>}
-      {line && <span className={cx("text-[12.5px]", st?.state === "failed" || (st?.running && tabs?.system1 && tabs.withBar < tabs.system1) ? "text-[#b42318]" : "text-[#4f4b43]")}
-        title={st?.report ? `Report for Copilot: RUNTIME_ROOT\\logs\\${st.report}` : undefined}>{line}</span>}
-      <Button size="sm" onClick={open} disabled={state === "busy"} className="!bg-[#1c1b18] !text-[#f5f4f0] !shadow-none hover:!bg-black">
-        {state === "ok" ? <Check className="h-4 w-4" /> : <PanelRight className="h-4 w-4" />}
-        {state === "ok" ? "Side bar updated" : "Show in System 1 side bar"}
-      </Button>
+      {ask !== null ? <>
+        <span className="max-w-md text-right text-[12.5px] text-[#4f4b43]">Edge is open without the debugging port {ask}. It closes and opens again
+          with your own profile and all your tabs (this one too), so you stay signed in.</span>
+        <Button size="sm" kind="ghost" onClick={() => setAsk(null)} className="!bg-transparent !text-[#4f4b43] !shadow-[inset_0_0_0_1px_rgb(0_0_0/.15)]">Not now</Button>
+        <Button size="sm" onClick={() => open(true)} className="!bg-[#1c1b18] !text-[#f5f4f0] !shadow-none hover:!bg-black">Reopen Edge</Button>
+      </> : <>
+        {line && <span className={cx("text-[12.5px]", st?.state === "failed" || (st?.running && tabs?.system1 && tabs.withBar < tabs.system1) ? "text-[#b42318]" : "text-[#4f4b43]")}
+          title={st?.report ? `Report for Copilot: RUNTIME_ROOT\\logs\\${st.report}` : undefined}>{line}</span>}
+        <Button size="sm" onClick={() => open(!!st?.needsReopen && st.state === "failed")} disabled={state === "busy"} className="!bg-[#1c1b18] !text-[#f5f4f0] !shadow-none hover:!bg-black">
+          {state === "ok" ? <Check className="h-4 w-4" /> : <PanelRight className="h-4 w-4" />}
+          {state === "ok" ? "Side bar updated" : `Show in ${names.system1} side bar`}
+        </Button>
+      </>}
     </span>
   )
 }
-
 /** A small segmented switch on the cream bar; the chosen part slides.  `red`: the chosen part is soft red. */
 function Seg({ label, value, set, options, red }: { label: string; value: string; set: (v: string) => void; options: [string, string][]; red?: boolean }) {
   return (

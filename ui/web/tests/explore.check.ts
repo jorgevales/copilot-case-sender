@@ -53,5 +53,5 @@ assert.deepEqual(["CBF Church of England Deposit Fund", "Public Sector Deposit F
 const qc = allCases(fromFrontEnd(statics, ["", [head, "QC,ROLE:QCOfficer,PURCHASE,PS7,C2,,,,,1,Q1,COIF Charities Investment Fund,x,",
   "QC,ROLE:QCOfficer,PURCHASE,A1,C1,,,,,1,Q2,F,x,", "QC,cat,PURCHASE,A5,C5,,,,,1,Q3,F,x,"].join("\n"), ""]))
 assert.deepEqual(filterRows(qc, QC_DEALING).map((r) => r.id), ["Q1"])
-assert.deepEqual(barRows(qc), [{ id: "Q1", account: "PS7", client: "C2", name: "x", type: "PURCHASE", fund: "COIF Charities Investment Fund", fundType: "Investment", psdf: true }])
+assert.deepEqual(barRows(qc), [{ id: "Q1", account: "PS7", amount: "1", client: "C2", name: "x", type: "PURCHASE", fund: "COIF Charities Investment Fund", fundType: "Investment", psdf: true }])
 console.log("explore checks passed")

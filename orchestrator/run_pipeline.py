@@ -248,35 +248,49 @@ def print_plan(plan: dict, names: dict) -> None:
 # ---------------------------------------------------------------------------------------------- the systems Edge
 
 # Open the browser session used by the two collection systems and check that it is ready.
-def open_systems_edge(cfg, rt, systems: str = "12") -> str:
-    """Join the systems Edge if it is already open on its port, else start it with its own remembered profile
-    (RUNTIME_ROOT\\profile-systems, never the system drive).  Missing System 1 / System 2 tabs are opened once."""
+class EdgeWithoutPort(sender.SenderError):
+    """Edge is already open without the debugging port: Windows hands a new start to that Edge, so no port opens.
+    The app offers to reopen it once (your tabs come back); the menu says to close it."""
+
+
+def edge_running() -> bool:
+    """Any msedge.exe running - a window, or Edge's background start-up boost (it also swallows a new start)."""
+    if os.name != "nt":
+        return False
+    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq msedge.exe", "/NH"], capture_output=True, text=True).stdout
+    return "msedge.exe" in out.lower()
+
+
+def open_missing_tabs(port: int, urls) -> None:
+    pages = [t.get("url", "") for t in sender.cdp_http(port, "/json/list", 1.5) or [] if t.get("type") == "page"]
+    for url in urls:
+        u = urlparse(url)
+        if url and not any(p.startswith(f"{u.scheme}://{u.netloc}") for p in pages):
+            sender.cdp_http(port, "/json/new?" + quote(url, safe=":/?&=%#"), 3, method="PUT")
+
+
+def open_systems_edge(cfg, rt, systems: str = "12", extra=(), restore: bool = False) -> str:
+    """Join the systems Edge if it is already open on its port, else start YOUR OWN Edge - its normal profile, so you
+    are already signed in (user, 2026-12-11: one Edge for the app, System 1 and System 2, on the port in Settings) -
+    with the debugging port.  `restore` brings your last tabs back.  Missing System 1 / System 2 tabs (and `extra`,
+    e.g. the app) are opened once.  An Edge already open without the port: EdgeWithoutPort."""
     port = int(cfg.systems_cdp_port)
-    urls = [u for s, u in (("1", cfg.system1_url), ("2", cfg.system2_url)) if s in systems]
+    urls = [u for s, u in (("1", cfg.system1_url), ("2", cfg.system2_url)) if s in systems] + list(extra)
     payload = sender.cdp_http(port, "/json/version", 0.75)
     if payload:
         if not sender.endpoint_valid(payload, port):
             raise sender.SenderError(f"port {port} is in use by something that is not an Edge debugging endpoint")
-        pages = [t.get("url", "") for t in sender.cdp_http(port, "/json/list", 1.5) or [] if t.get("type") == "page"]
-        for url in urls:
-            u = urlparse(url)
-            if not any(p.startswith(f"{u.scheme}://{u.netloc}") for p in pages):
-                sender.cdp_http(port, "/json/new?" + quote(url, safe=":/?&=%#"), 3, method="PUT")
+        open_missing_tabs(port, urls)
         return "joined (already open)"
-    profile = rt.root / "profile-systems"
-    prefs = profile / "Default" / "Preferences"
-    if not prefs.exists():                          # downloads on S:, never a prompt
-        prefs.parent.mkdir(parents=True, exist_ok=True)
-        d = str(rt.root / "downloads-systems")
-        sender.write_atomic(prefs, json.dumps({"download": {"default_directory": d, "prompt_for_download": False},
-                                               "savefile": {"default_directory": d}}))
-    # Loopback only.  The three background switches keep System 1 at full speed while another window is in front
-    # (Proposed until confirmed on the VDI).
+    if edge_running():
+        raise EdgeWithoutPort(f"Edge is open without the debugging port {port}. Close every Edge window (Edge brings "
+                              "your tabs back), then try again - or press 'Reopen Edge' in the app")
+    # Loopback only.  Your own profile (no --user-data-dir): Edge writes it where it always does.  The three background
+    # switches keep System 1 at full speed while another window is in front (Proposed until confirmed on the VDI).
     flags = [cfg.edge_executable, f"--remote-debugging-port={port}", "--remote-debugging-address=127.0.0.1",
-             f"--user-data-dir={profile}", f"--disk-cache-dir={rt.root / 'cache-systems'}",
-             f"--crash-dumps-dir={rt.crashes}", "--no-first-run", "--no-default-browser-check",
-             "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
-             "--disable-renderer-backgrounding", "--new-window"] + urls
+             "--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling",
+             "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"]
+    flags += ["--restore-last-session"] if restore else []
     err = open(rt.logs / "edge-systems-stderr.log", "ab")
     quiet = None
     if os.name == "nt":                             # shown without taking the keyboard from your app
@@ -288,9 +302,24 @@ def open_systems_edge(cfg, rt, systems: str = "12") -> str:
     end = time.monotonic() + EDGE_SECONDS
     while time.monotonic() < end:
         if sender.endpoint_valid(sender.cdp_http(port, "/json/version", 0.5), port):
-            return "started"
+            time.sleep(1.5 if restore else 0)       # let your last tabs come back before missing ones are added
+            open_missing_tabs(port, urls)
+            return "started with your own Edge profile"
         time.sleep(0.1)
-    raise sender.SenderError(f"the systems Edge did not open its debugging port {port} within {EDGE_SECONDS}s")
+    raise sender.SenderError(f"Edge did not open its debugging port {port} within {EDGE_SECONDS}s - Edge may not allow "
+                             "debugging on your own profile here (an IT policy, or a newer Edge); see edge-systems-stderr.log")
+
+
+def reopen_edge(cfg, rt, extra=()) -> str:
+    """Your click in the app: close every Edge window and start Edge again with the debugging port and your last tabs."""
+    subprocess.run(["taskkill", "/IM", "msedge.exe"], capture_output=True)      # a normal close first (session kept)
+    end = time.monotonic() + 10
+    while edge_running() and time.monotonic() < end:
+        time.sleep(0.5)
+    if edge_running():                              # start-up boost / a window that did not close
+        subprocess.run(["taskkill", "/F", "/IM", "msedge.exe"], capture_output=True)
+        time.sleep(1.5)
+    return open_systems_edge(cfg, rt, "12", extra=extra, restore=True)
 
 
 # ---------------------------------------------------------------------------------------------- the run

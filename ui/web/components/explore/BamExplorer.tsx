@@ -16,7 +16,7 @@ let kept: Source = { statics: "", dealing: NONE }        // survives switching s
 const SHOWN = ["Instruction ID", "RequestId", "Type", "Worktype", "Sub WorkType", "Account Number", "Client Account Number",
   "Amount", "Fund Name", "Fund", "Stage", "Process Status", "Assigned_to", "Received Date", "Due Date"]
 
-export function BamExplorer({ system1 }: { system1: string }) {
+export function BamExplorer({ system1, system2 }: { system1: string; system2: string }) {
   const [src, setSrc] = useState<Source>(kept)
   const set = (s: Source) => { kept = s; setSrc(s) }
   const [tab, setTab] = useState<"cases" | "list" | "map">("cases")
@@ -53,7 +53,7 @@ export function BamExplorer({ system1 }: { system1: string }) {
           text="No Client Number has both a static case and a dealing case in this population." /> :
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={tab} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4, transition: { duration: 0.12 } }} transition={spring}>
-              {tab === "cases" ? <CasesTable p={p} actions={(t, n) => <Actions table={() => t} count={n} file="Cases" />} />
+              {tab === "cases" ? <CasesTable p={p} names={{ system1, system2 }} actions={(t, n) => <Actions table={() => t} count={n} file="Cases" />} />
                 : tab === "list" ? <Clients p={p} groups={groups} /> : <LinkMap p={p} groups={groups} />}
             </motion.div>
           </AnimatePresence>}

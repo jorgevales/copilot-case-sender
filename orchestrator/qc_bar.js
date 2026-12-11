@@ -5,7 +5,7 @@
 // ORIGIN = the start of system1_url (qc_bar.start_of): only pages whose address starts like it get the panel.
 // The ORIGIN / ANYWHERE placeholders are filled in by qc_bar.py (ANYWHERE = System 1 is inside a frame of this page).
 (() => {
-  const ORIGIN = __ORIGIN__, ANYWHERE = __ANYWHERE__
+  const ORIGIN = __ORIGIN__, ANYWHERE = __ANYWHERE__, S2 = __SYSTEM2__, S1 = __SYSTEM1__   // your names (Settings)
   if (window.top !== window || !(ANYWHERE || location.href.startsWith(ORIGIN))) return
   if (document.getElementById("ccla-qc-bar") || window.__cclaQcBarMounting) return
   if (window.__cclaQcBarRemove) window.__cclaQcBarRemove()        // an earlier panel the page threw away: start clean
@@ -47,7 +47,11 @@
     li:hover { background: rgb(255 255 255 / .04) }
     li.on { background: rgb(243 239 230 / .07) }
     li > input { grid-row: span 2 }
-    .id { font: 500 12.5px "IBM Plex Mono", Consolas, monospace }
+    .top { display: flex; align-items: center; gap: 8px; min-width: 0 }
+    .acct { font: 600 12.5px "IBM Plex Mono", Consolas, monospace; padding: 2px 6px; margin-left: -6px; border-radius: 4px }
+    .acct.psdf { background: #15234a; color: #bccbff }
+    .amount { font: 500 12.5px "IBM Plex Mono", Consolas, monospace; color: rgb(245 244 240 / .85); font-variant-numeric: tabular-nums }
+    .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
     .type { font-size: 11.5px; font-weight: 600; letter-spacing: .02em; color: rgb(245 244 240 / .68); text-align: right }
     .meta { grid-column: 2 / 4; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: rgb(245 244 240 / .46); font-size: 11.5px }
     .chip { font: 500 11px "IBM Plex Mono", Consolas, monospace; padding: 2px 6px; border-radius: 4px; background: rgb(255 255 255 / .06); color: rgb(245 244 240 / .8) }
@@ -86,7 +90,7 @@
     } catch { root.append(el("style", "", CSS)) }
     const tab = el("button", "tab", "QC Dealing"); tab.title = "Show the QC Dealing bar"
     const icon = el("button", "icon", "›"); icon.title = "Hide (the tab on the right brings it back)"; icon.setAttribute("aria-label", "Hide")
-    const n = el("span", "n"), count = el("span", "count"), list = el("ul"), box = el("div", "status"), run = el("button", "run", "Run System 2")
+    const n = el("span", "n"), count = el("span", "count"), list = el("ul"), box = el("div", "status"), run = el("button", "run", `Run ${S2}`)
     const all = el("input", "all"); all.type = "checkbox"
     const title = el("h1"); title.append(el("b", "", "QC Dealing"), " ", n)
     const head = el("div"); head.append(el("div", "eyebrow", "CCLA AI · Explore queues"), title)
@@ -116,20 +120,23 @@
       list.replaceChildren(...(rows.length ? rows.map((r) => {
         const li = el("li", sel.has(r.id) ? "on" : "")
         const cb = el("input"); cb.type = "checkbox"; cb.checked = sel.has(r.id); cb.tabIndex = -1
+        // user, 2026-12-11: account number + amount first; underneath "Customer number - Customer name", then the fund type
+        const top = el("span", "top")
+        top.append(el("span", "acct" + (r.psdf ? " psdf" : ""), r.account || "no account"))
+        if (r.amount) top.append(el("span", "amount", r.amount))
         const meta = el("div", "meta")
-        meta.append(el("span", "chip" + (r.psdf ? " psdf" : ""), r.account || "no account"))
+        meta.append(el("span", "who", [r.client, r.name].filter(Boolean).join(" - ")))
         if (r.fundType) meta.append(el("span", "chip" + (r.fundType === "Investment" ? " inv" : ""), r.fundType))
-        meta.append(el("span", "", r.name || r.client))
-        li.append(cb, el("span", "id", r.id), el("span", "type", r.type), meta)
-        li.title = r.fund || ""
+        li.append(cb, top, el("span", "type", r.type), meta)
+        li.title = [r.id && `Instruction ${r.id}`, r.fund].filter(Boolean).join(" · ")
         li.onclick = () => { sel.has(r.id) ? sel.delete(r.id) : sel.add(r.id); keep(); paint() }
         return li
-      }) : [el("li", "empty", "No QC Dealing cases yet. Paste the reports in the app's Explore queues, then press “Show in System 1 side bar”.")]))
+      }) : [el("li", "empty", `No QC Dealing cases yet. Paste the reports in the app's Explore queues, then press “Show in ${S1} side bar”.`)]))
       const picked = sel.size
       all.checked = picked > 0 && picked === rows.length; all.indeterminate = picked > 0 && picked < rows.length
       count.textContent = picked ? `${picked} selected` : ""
       run.disabled = !picked || busy() || lost
-      run.textContent = busy() ? "System 2 is running…" : `Run System 2${picked ? ` for ${picked} case${picked > 1 ? "s" : ""}` : ""}`
+      run.textContent = busy() ? `${S2} is running…` : `Run ${S2}${picked ? ` for ${picked} case${picked > 1 ? "s" : ""}` : ""}`
       box.className = "status" + (status.state !== "idle" || lost ? " show " + (lost ? "failed" : status.state) : "")
       box.replaceChildren()
       if (lost) box.append(el("span", "", "The side bar lost its link to the app. Open it again from Explore queues."))

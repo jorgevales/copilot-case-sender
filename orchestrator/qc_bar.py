@@ -32,6 +32,7 @@ import run_pipeline as RP                          # noqa: E402  the menu's Edge
 from run_pipeline import P, sender                 # noqa: E402
 
 BAR_JS = (HERE / "qc_bar.js").read_text("utf-8")
+APP = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--app=")]   # the app's own address, opened in the same Edge
 CHECK_SECONDS = 120                                # Part 2's sign-in check should answer by then
 LOOK_SECONDS = 3                                   # how often every tab is looked at
 BUSY = ("checking", "running", "paused")
@@ -66,9 +67,13 @@ def start_of(system1_url: str) -> str:
     return f"{u.scheme}://{u.netloc}{u.path.rsplit('/', 1)[0]}/" if u.netloc else ""
 
 
+NAMES = {"system1": "System 1", "system2": "System 2"}   # your names (Settings), set by main_async
+
+
 def script_for(origin: str, anywhere: bool = False) -> str:
     """The panel script; `anywhere` = draw it on this page even though it is not System 1 (System 1 is in its frame)."""
-    return BAR_JS.replace("__ORIGIN__", json.dumps(origin)).replace("__ANYWHERE__", "true" if anywhere else "false")
+    return (BAR_JS.replace("__ORIGIN__", json.dumps(origin)).replace("__ANYWHERE__", "true" if anywhere else "false")
+            .replace("__SYSTEM2__", json.dumps(NAMES["system2"])).replace("__SYSTEM1__", json.dumps(NAMES["system1"])))
 
 
 # ---------------------------------------------------------------------------------------------- the report
@@ -136,6 +141,12 @@ class Report:
 
     def save(self) -> None:
         try:
+            owner = (self.state_file.parent / "owner").read_text("utf-8").strip()
+        except OSError:
+            owner = ""
+        if owner and owner != OWNER:                # a newer side bar took over: its status is the one shown
+            return
+        try:
             P.write_json(self.state_file, {**self.state, "at": P.now()})
         except Exception:
             pass
@@ -150,6 +161,7 @@ class Bar:
         self.cfg, self.rt, self.report = cfg, rt, report
         self.status = {"state": "idle", "text": ""}
         self.control = None
+        self.s2 = getattr(cfg, "system2_name", "") or "System 2"   # your name for it (Settings) in what the panel shows
 
     def set(self, state: str, text: str, **extra):
         self.status = {"state": state, "text": text, **extra}
@@ -169,7 +181,7 @@ class Bar:
             if not plan["cases"]:
                 self.set("failed", "None of the ticked cases has an account number")
             else:
-                self.set("checking", "Checking your System 2 sign-in")
+                self.set("checking", f"Checking your {self.s2} sign-in")
                 asyncio.create_task(self.run_part2(plan))
         if action == "resume" and self.control and self.status.get("seq"):
             self.control.resume(self.status["seq"])
@@ -186,7 +198,7 @@ class Bar:
             while (ans := control.check_answer("part2", seq)) is None:
                 if proc.poll() is not None or time.monotonic() > end:
                     control.stop("qc-bar", "System 2 did not answer its sign-in check")
-                    return self.set("failed", "System 2 did not start - see logs\\part2.log in the run folder")
+                    return self.set("failed", f"{self.s2} did not start - see logs\\part2.log in the run folder")
                 await asyncio.sleep(0.5)
             if not ans["ok"]:
                 control.stop("qc-bar", ans["problem"])
@@ -197,21 +209,21 @@ class Bar:
             while not (done := control.is_finished("part2")):
                 pause = control.paused()
                 if pause and self.status["state"] != "paused":
-                    self.set("paused", f"{pause['reason']} - sign in to System 2 in this Edge, then press Continue", seq=pause["seq"])
+                    self.set("paused", f"{pause['reason']} - sign in to {self.s2} in this Edge, then press Continue", seq=pause["seq"])
                 elif not pause and self.status["state"] == "paused":
                     self.set("running", f"Fetching {n} account snapshot{'s' * (n != 1)}")
                 if proc.poll() is not None and not control.is_finished("part2"):
-                    return self.set("failed", "System 2 stopped - see logs\\part2.log in the run folder")
+                    return self.set("failed", f"{self.s2} stopped - see logs\\part2.log in the run folder")
                 await asyncio.sleep(1)
             failed = int(done.get("failed") or 0)
             problem = done.get("denied") or done.get("error")
             if problem:
-                return self.set("failed", f"System 2 stopped: {problem}")
+                return self.set("failed", f"{self.s2} stopped: {problem}")
             ready = n - failed
             self.set("done", f"Completed - {ready} of {n} account snapshot{'s' * (n != 1)} ready"
                      + (f", {failed} failed (their pages are in the logs)" if failed else ""), run=paths.run.name)
         except Exception as exc:                    # the panel must always come back to a state you can act on
-            self.set("failed", f"The System 2 run could not start ({type(exc).__name__})")
+            self.set("failed", f"The {self.s2} run could not start ({type(exc).__name__})")
 
 
 # ---------------------------------------------------------------------------------------------- every tab, every 3 s
@@ -247,8 +259,15 @@ async def look(page, origin: str, report: Report) -> dict:
     return row
 
 
+OWNER = str(os.getpid())
+
+
 def stopping(folder: Path) -> bool:
-    return (folder / "stop").exists()
+    """Asked to stop - or a newer side bar has taken over (only one may run: two would fight over the tabs)."""
+    try:
+        return (folder / "stop").exists() or (folder / "owner").read_text("utf-8").strip() != OWNER
+    except OSError:
+        return False
 
 
 async def serve(pw, port: int, origin: str, bar: Bar, report: Report, folder: Path) -> bool:
@@ -320,18 +339,28 @@ async def main_async() -> int:
     folder = bar_folder(cfg)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "stop").unlink(missing_ok=True)
+    (folder / "owner").write_text(OWNER, "utf-8")   # an older side bar still running sees this and stops
     port = int(cfg.systems_cdp_port)
+    report.state["port"] = port
+    NAMES.update(system1=getattr(cfg, "system1_name", "") or "System 1", system2=getattr(cfg, "system2_name", "") or "System 2")
     try:
         if not origin:
             report.step("system1_url", "failed", "system1_url is empty in the settings - fill it in on the Settings screen")
             return 1
-        report.step(f"systems Edge (port {port}): {RP.open_systems_edge(cfg, rt, '12')}")
+        if "--reopen-edge" in sys.argv:            # your click in the app: Edge was open without the port
+            report.step(f"reopening Edge with the debugging port {port} and your tabs: {RP.reopen_edge(cfg, rt, APP)}")
+        else:
+            report.step(f"systems Edge (port {port}): {RP.open_systems_edge(cfg, rt, '12', extra=APP)}")
         version = (sender.cdp_http(port, "/json/version", 2) or {}).get("Browser", "unknown")
         report.step(f"browser version: {version}")
         t0 = time.monotonic()
         pw, where, _secs = await sender.start_driver(sender.load_playwright()[0], lambda *a, **k: None,
                                                      bool(cfg.node_executable), refresh=False)
         report.step(f"Playwright driver started from {where} in {time.monotonic() - t0:.1f}s")
+    except RP.EdgeWithoutPort as exc:
+        report.state["needsReopen"] = True
+        report.step("Edge is open without the debugging port", "failed", str(exc))
+        return 1
     except Exception as exc:
         report.step("opening the systems Edge / Playwright", "failed", f"{type(exc).__name__}: {exc}")
         return 1

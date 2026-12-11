@@ -81,6 +81,8 @@ them; a stash `azure-reviewer-wip` is parked). The shared core moved from `3_cop
   `RUNTIME_ROOT\qc-bar\queue.json`; Run = a Part 2 run via `RP.start_part`; a review run writes `qc-bar\stop`.
   Bar shows on pages starting like `system1_url` (`start_of`); `serve` redraws on every load/navigation, `keep_joined`
   rejoins a restarted systems Edge; report `logs\qc-bar-report-<time>.txt` + `qc-bar\state.json` (app status line).
+  Systems Edge = the user's OWN Edge profile on `systems_cdp_port` (no profile-systems any more; `EdgeWithoutPort`,
+  `reopen_edge` after the user confirms in the app); one side bar at a time (`qc-bar\owner`).
   **Settings screen** = the setup as a form (`settings_view` / `save_settings_form`: only NEW problems block).
 - **Site redesign** (2026-12-10, user): black/grey + the template's cream type (no navy/purple/pink), CCLA × FNZ logo
   intro on every open (`Intro.tsx`), landing page (`Landing.tsx`, plain internal wording) -> "Open the tools" -> one

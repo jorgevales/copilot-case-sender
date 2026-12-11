@@ -481,8 +481,9 @@ def test_the_side_bar_refuses_a_second_run_while_one_is_going(base):
 
 
 def test_the_app_saves_only_the_side_bar_fields_and_reuses_a_running_bar(base, monkeypatch):
-    c = types.SimpleNamespace(runtime_root=str(base / "rt"))
-    monkeypatch.setattr(UI, "QC_BAR", types.SimpleNamespace(poll=lambda: None))
+    c = types.SimpleNamespace(runtime_root=str(base / "rt"), systems_cdp_port=9224)
+    (base / "rt" / "qc-bar").mkdir(parents=True)
+    TP.P.write_json(base / "rt" / "qc-bar" / "state.json", {"state": "ready", "port": 9224, "at": TP.P.now()})   # one running
     assert UI.start_qc_bar(c, [{"id": "Q1", "account": "PS7", "psdf": True, "secret": "never kept"}]) == {"ok": True, "started": False}
     saved = TP.P.read_json(base / "rt" / "qc-bar" / "queue.json")
     assert saved["rows"][0]["account"] == "PS7" and saved["rows"][0]["psdf"] is True and "secret" not in saved["rows"][0]
@@ -553,3 +554,30 @@ def test_an_unknown_request_says_the_server_must_be_restarted(monkeypatch):
     monkeypatch.setattr(UI, "cfg", lambda: types.SimpleNamespace(runtime_root="", cases_root=""))
     with pytest.raises(UI.UnknownRoute):
         UI.api_post("no-such-route", {}, b"", {})
+
+
+def test_an_edge_open_without_the_port_is_reopened_only_after_you_confirm(base, monkeypatch):
+    import run_pipeline as RP
+    c = types.SimpleNamespace(runtime_root=str(base / "rt"), systems_cdp_port=9224)
+    monkeypatch.setattr(UI.sender, "cdp_http", lambda *a, **k: None)
+    monkeypatch.setattr(RP, "edge_running", lambda: True)
+    started = []
+    monkeypatch.setattr(UI.subprocess, "Popen", lambda *a, **k: started.append(a[0]) or types.SimpleNamespace(poll=lambda: None))
+    assert UI.start_qc_bar(c, []) == {"ok": False, "needsReopen": True, "port": 9224} and not started
+    assert UI.start_qc_bar(c, [], reopen=True) == {"ok": True, "started": True}
+    assert "--reopen-edge" in started[0]
+    # the menu / the bar itself: never a second Edge start that Windows would hand to the open one
+    cfg = types.SimpleNamespace(systems_cdp_port=9224, system1_url="https://a/x/", system2_url="https://b/", edge_executable="msedge.exe")
+    monkeypatch.setattr(RP.sender, "cdp_http", lambda *a, **k: None)
+    with pytest.raises(RP.EdgeWithoutPort):
+        RP.open_systems_edge(cfg, None)
+    monkeypatch.setattr(UI, "qc_bar_status", lambda c: {"running": False})   # a stopped bar is never "running"
+
+
+def test_a_newer_side_bar_takes_over_and_the_older_one_stops(base):
+    folder = base / "qc-bar"
+    folder.mkdir()
+    (folder / "owner").write_text(QB.OWNER, "utf-8")
+    assert not QB.stopping(folder)
+    (folder / "owner").write_text("another", "utf-8")
+    assert QB.stopping(folder)
