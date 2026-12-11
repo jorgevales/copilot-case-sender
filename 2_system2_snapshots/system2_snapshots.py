@@ -668,12 +668,15 @@ def detail_is_head(r):
     if not cells or (len(cells)==1 and cells[0].has_attr("colspan")):return False     # a caption row, not column names
     return any(c.name=="th" for c in cells) or "tablesubhead" in detail_classes(r) or any("tablesubhead" in detail_classes(c) for c in cells)
 # Read the rows and headings from a detail table so they can be saved in the snapshot.
-def detail_grid(table):
+def head_row(r):
+    """detail_is_head, plus a row of two or more td.TableHead cells (System 2's Portfolio / Deals headings)."""
+    return detail_is_head(r) or sum("tablehead" in detail_classes(c) for c in r.find_all("td",recursive=False))>=2
+def detail_grid(table,is_head=None):
     """{"columns", "rows", "message"}: column and row order kept, action columns, hidden and soft-close rows left out,
     blank cells kept in place; a no-records / explanatory row goes to "message", never into the rows."""
     out={"columns":[],"rows":[],"message":""}
     if table is None:return out
-    rows=detail_own_rows(table);head=next((i for i,r in enumerate(rows) if detail_is_head(r)),None);msgs=[]
+    rows=detail_own_rows(table);head=next((i for i,r in enumerate(rows) if (is_head or detail_is_head)(r)),None);msgs=[]
     if head is None:
         msgs=[v for v in (detail_value(r) for r in rows if not detail_hidden(r,table)) if v]
     else:
@@ -940,9 +943,9 @@ def detail_grids(rt):
     """Every visible grid table (no table inside), each with the heading shown above it."""
     out=[]
     for t in rt.find_all("table"):
-        if t.find("table") or detail_hidden(t,rt) or not detail_table_is_grid(t):continue
+        if t.find("table") or detail_hidden(t,rt) or not any(head_row(r) for r in detail_own_rows(t)):continue
         h=t.find_previous(lambda n:isinstance(n,Tag) and bool(detail_heading_text(n)) and not detail_hidden(n,rt))
-        out.append({"heading":detail_heading_text(h) if h is not None else "",**detail_grid(t)})
+        out.append({"heading":detail_heading_text(h) if h is not None else "",**detail_grid(t,head_row)})
     return out
 def detail_grid_facts(s,tables,what,empty_re,count):
     """seen / counts / empty proof for a page made of grids: no rows is 'Confirmed empty' only when the page says so."""
@@ -961,12 +964,58 @@ def pager_of(s):
     sel=s.select_one(PAGER);opts=sel.find_all("option") if sel is not None else []
     if len(opts)<2:return 1,max(len(opts),1)
     return next((i+1 for i,o in enumerate(opts) if o.has_attr("selected")),1),len(opts)
+DEAL_COLUMNS=("Batch ID","ISIN Code","Fund Name","OrderSubType","Order","Units","Order Type","Order Status","Price",
+              "Net Consideration","Date Created","History")
+def cell_text(c):return clean(detail_value_text(c,controls=False).replace(" "," "))
+def deals_table(s):
+    """THE Deals table: inside form#frmmain, whose td.TableHead heading row names the 12 columns in order."""
+    form=s.select_one("form#frmmain") or s
+    for t in form.select("table.table"):
+        for r in detail_own_rows(t):
+            heads=[cell_text(c) for c in r.find_all("td",recursive=False) if "tablehead" in detail_classes(c)]
+            if heads:
+                if tuple(heads)==DEAL_COLUMNS:return t
+                break
+    return None
 def detail_parse_deals(s):
-    """Deals: ONLY the last page of the table (the latest deals - user, 2026-12-11; fetch_account_section moves there)."""
-    shown,pages=pager_of(s);tables=detail_grids(detail_main_root(s))
-    facts=detail_grid_facts(s,tables,"deals",NO_DEALS,"dealRows")
-    if shown!=pages:facts["problem"]=f"the deals table shows page {shown} of {pages}, not the last one"
-    return {"Page":{"shown":shown,"of":pages,"note":"only the last page is kept"},"Deals":tables},facts
+    """Deals (orders page, user's specification 2026-12-11): the 12-column table's own rows in page order - batch
+    headings set the batch, deal rows (tr id row<ORDER>, 12 cells) become deals, batch totals and the currency total
+    are kept apart, anything else is a warning (never dropped silently).  Only the last page is kept (the latest deals)."""
+    t=deals_table(s);shown,pages=pager_of(s)
+    total=s.find(id="TotalNumberofPages");declared=int(total.get("value")) if total is not None and str(total.get("value") or "").isdigit() else None
+    if declared and declared>pages:pages=declared
+    data={"Page":{"shown":shown,"of":pages,"note":"only the last page is kept"},"Deals":[],"Batch Totals":[],"Totals":[],"Warnings":[]}
+    if t is None:
+        return data,{"seen":[]}
+    batch=""
+    for r in detail_own_rows(t):
+        if detail_hidden(r,t):continue
+        tds=r.find_all("td",recursive=False);texts=[cell_text(c) for c in tds];rid=r.get("id") or ""
+        if not any(texts) and not r.find("a"):continue
+        if any("tablehead" in detail_classes(c) for c in tds):continue                      # the heading row
+        if len(tds)==1 and "tablesubhead" in detail_classes(tds[0]):
+            batch=re.sub(r"^batch\s*","",texts[0],flags=re.I);continue
+        if rid.lower().startswith("row") and len(tds)==len(DEAL_COLUMNS):
+            deal={"Batch":batch,**dict(zip(DEAL_COLUMNS,texts)),"Order ID (row)":rid[3:]}
+            link=tds[-1].find("a",href=True);m=re.search(r"DisplayTransHistory\(\s*['\"]([^'\"]*)['\"]",link["href"]) if link else None
+            deal["History"]=m.group(1) if m else texts[-1]
+            ref=deal["Batch ID"].split(".")
+            if batch and ref[0]!=batch:data["Warnings"].append(f"deal row {len(data['Deals'])+1}: its Batch ID does not match the batch heading above it")
+            if len(ref)>1 and deal["Order ID (row)"] and ref[-1]!=deal["Order ID (row)"]:
+                data["Warnings"].append(f"deal row {len(data['Deals'])+1}: its Batch ID does not match its row's order ID")
+            data["Deals"].append(deal);continue
+        if texts and texts[0].casefold()=="batch total":
+            data["Batch Totals"].append({"Batch":batch,"Amount":next((x for x in texts[1:] if x),"")});continue
+        if texts and texts[0].casefold().endswith(" total"):
+            data["Totals"].append({"Label":texts[0],"Amount":next((x for x in texts[1:] if x),"")});continue
+        data["Warnings"].append(f"an unexpected row ({len(tds)} cells) was kept as it is: "+" | ".join(texts)[:300])
+    facts={"seen":["Deals table (12 columns)"],"counts":{"dealRows":len(data["Deals"])}}
+    if data["Warnings"]:facts["notes"]=data["Warnings"][:5]
+    if shown!=pages:facts["problem"]=(f"the deals table has {pages} pages and page {shown} was read, not the last one"
+                                      +("" if s.select_one(PAGER) else " (no page selector on the page to move to it)"))
+    elif not data["Deals"] and not any(w.startswith("an unexpected row") for w in data["Warnings"]):
+        facts.update(empty=True,emptyProof="the Deals table is shown with its 12 headings and no deal row")
+    return data,facts
 DETAIL_READERS=dict(zip(P.DETAIL_SECTIONS,(detail_parse_personal,detail_parse_contact,detail_parse_correspondence,
                                            detail_parse_trading,detail_parse_banking,detail_parse_other,detail_parse_suspended,
                                            detail_parse_fdt,detail_parse_flags,detail_parse_portfolio,detail_parse_deals)))

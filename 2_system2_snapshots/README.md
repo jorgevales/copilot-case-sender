@@ -95,7 +95,14 @@ account fails and its cases are held), still inside the `Nine Account Detail Sec
 Control's reviewers read it):
 - `10 Portfolio` (holdings detail): every visible holdings table with the heading above it, its columns and rows
   (totals rows kept). `Confirmed empty` only when the page says "No holdings / records / ...";
-- `11 Deals` (orders): ONLY the last page of the table (the latest deals). When the page selector
+- `11 Deals` (orders; its reader follows the user's sanitised page specification): the table inside `form#frmmain`
+  whose `td.TableHead` row names the 12 columns in order (Batch ID ... History). Its own rows in page order: a
+  `TableSubHead` "Batch <id>" row sets the batch; a deal = `tr id=row<order>` with 12 cells, kept raw (Order and Units
+  never derived from each other, "Unpriced" kept as text) plus `Batch`, `Order ID (row)` and the History order ID read
+  from its link (never run); `Batch Totals` and `Totals` (e.g. "GBP Total") kept apart; any other row goes to
+  `Warnings` as it is (never dropped); Batch ID / batch / row ID mismatches are warned. `Confirmed empty` = the table
+  with its 12 headings and no deal row. Pages: `#TotalNumberofPages`; more than one page and no way to reach the last =
+  the section fails (page kept for review). ONLY the last page of the table (the latest deals). When the page selector
   (`select.dropdown-pagination` / `#cmbnumpages`) has several pages, the request the selector sends is repeated for
   its last option (the form's own fields; its `__doPostBack` target when it names one; up to 3 tries). `data.Page` =
   `{shown, of}`; a page that is still not the last fails the section. *Proposed* until a VDI run;

@@ -44,3 +44,4 @@ ui/web/next-env.d.ts
 # the user's own userscripts file (real hosts; this repo is public)
 Combined JavaScript file*.js
 Download Combined Userscript*.js
+Download the Markdown file separately*.md

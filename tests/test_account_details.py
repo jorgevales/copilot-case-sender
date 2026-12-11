@@ -93,7 +93,17 @@ PAGES = {
         "<tr><td>FUND_A</td><td>10.00</td><td>100.00</td></tr><tr><td>Total</td><td></td><td>100.00</td></tr></table>"),
     "11 Deals": html(
         "<select id='cmbnumpages' class='dropdown-pagination'><option value='1'>1</option><option value='2' selected>2</option></select>"
-        "<h3>Orders</h3><table><tr><th>Date</th><th>Type</th><th>Amount</th></tr><tr><td>01/12/2026</td><td>SELL</td><td>5.00</td></tr></table>"),
+        "<table class='table table-bordered table-striped'><tbody>"
+        "<tr>" + "".join(f"<td class='TableHead'>{h}</td>" for h in ("Batch ID", "ISIN Code", "Fund Name", "OrderSubType", "Order",
+                                                                     "Units", "Order Type", "Order Status", "Price", "Net Consideration",
+                                                                     "Date Created", "History")) + "</tr>"
+        "<tr><td class='TableSubHead' colspan='12'>Batch&nbsp;B1</td></tr>"
+        "<tr id='rowO1'><td>B1.O1</td><td>ISIN_A</td><td>FUND_A</td><td>Income Reinvestment</td><td>Buy 0.00</td><td>3.00</td>"
+        "<td>VALUE</td><td>Settled</td><td>Unpriced</td><td>£5.00</td><td>01/12/2026 10:00:00</td>"
+        "<td><a href=\"javascript:DisplayTransHistory('O1');\">H</a></td></tr>"
+        "<tr class='cell-total'><td colspan='9'>Batch Total</td><td>£5.00</td><td colspan='2'></td></tr>"
+        "<input type='hidden' id='TotalNumberofPages' value='2'>"
+        "<tr><td colspan='9'>GBP Total</td><td id='GBPTotal'>£5.00</td><td colspan='2'></td></tr></tbody></table>"),
 }
 
 
@@ -288,9 +298,20 @@ def test_portfolio_and_deals_keep_their_tables_and_deals_only_its_last_page(p2):
                                        "rows": [{"Instrument": "FUND_A", "Units": "10.00", "Value": "100.00"},
                                                 {"Instrument": "Total", "Units": "", "Value": "100.00"}]}]
     d = parse(p2, "11 Deals")
-    assert d["data"]["Page"]["shown"] == 2 == d["data"]["Page"]["of"] and d["data"]["Deals"][0]["rows"][0]["Type"] == "SELL"
+    assert d["data"]["Page"]["shown"] == 2 == d["data"]["Page"]["of"] and d["completeness"]["outcome"] == "Extracted successfully"
+    deal = d["data"]["Deals"][0]
+    assert deal["Batch"] == "B1" and deal["Batch ID"] == "B1.O1" and deal["Order ID (row)"] == "O1" and deal["History"] == "O1"
+    assert deal["Order"] == "Buy 0.00" and deal["Units"] == "3.00" and deal["Price"] == "Unpriced"     # raw, never derived
+    assert d["data"]["Batch Totals"] == [{"Batch": "B1", "Amount": "£5.00"}] and d["data"]["Totals"] == [{"Label": "GBP Total", "Amount": "£5.00"}]
+    assert d["data"]["Warnings"] == []
+    odd = parse(p2, "11 Deals", PAGES["11 Deals"].replace("<tr class='cell-total'>", "<tr><td>SOMETHING</td><td>x</td></tr><tr class='cell-total'>"))
+    assert "an unexpected row" in odd["data"]["Warnings"][0]                                           # kept, never dropped
+    empty = parse(p2, "11 Deals", html(PAGES["11 Deals"].split("<table", 1)[1].split("<tr><td class='TableSubHead'")[0]
+                                       .join(["<table", "</tbody></table>"])))
+    assert empty["completeness"]["outcome"] == "Confirmed empty"
+    assert parse(p2, "11 Deals", html("<table class='table'><tr><td>Other</td></tr></table>"))["completeness"]["outcome"] == "Unexpected page layout"
     first = parse(p2, "11 Deals", PAGES["11 Deals"].replace(" selected", "").replace("<option value='1'>", "<option value='1' selected>"))
-    assert first["completeness"]["outcome"] == "Extraction failed" and "page 1 of 2" in first["completeness"]["reason"]
+    assert first["completeness"]["outcome"] == "Extraction failed" and "page 1 was read, not the last one" in first["completeness"]["reason"]
     none = parse(p2, "10 Portfolio", html("<h3>Holdings</h3><p>No holdings found.</p>"))
     assert none["completeness"]["outcome"] == "Confirmed empty"
 
