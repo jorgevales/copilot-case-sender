@@ -390,8 +390,9 @@
       bExtract.disabled = ex.state === "running" || lost || !!busy
       bExtract.textContent = ex.state === "running" ? "Extracting…" : data.rows.length ? "Extract all cases again" : "Extract all cases"
       const prep = data.prep || {}, toPrepare = data.mine.filter((m) => !["done", "check"].includes((m.prep || {}).state)).length
-      bPrepare.replaceChildren(prep.state === "running" ? "Stop preparing" : `Prepare all instructions${toPrepare ? ` (${toPrepare})` : ""}`, el("span", "tag", "TESTING"))
-      bPrepare.disabled = lost || (prep.state === "running" ? false : !toPrepare || !!busy)
+      const stopping = prep.state === "running" && /^Stop/.test(prep.text || "")
+      bPrepare.replaceChildren(prep.state === "running" ? (stopping ? "Stopping…" : "Stop preparing") : `Prepare all instructions${toPrepare ? ` (${toPrepare})` : ""}`, el("span", "tag", "TESTING"))
+      bPrepare.disabled = lost || (prep.state === "running" ? stopping : !toPrepare || !!busy)
       mcBtn.className = data.mcOn ? "on" : ""; mcBtn.setAttribute("aria-checked", data.mcOn ? "true" : "false")
       mcText.replaceChildren(el("div", "", "AI review (Mission Control)"), el("div", "note", data.mcOn ? "On - Repurchases only, after each is prepared" : "Off"))
       mcText.firstChild.append(el("span", "tag", "TESTING"))
@@ -453,9 +454,13 @@
         const b = el("button", "", "Continue"); b.onclick = () => call("resume").then(refresh); box.append(b)
       }
     }
+    let asking = false                              // one question at a time: they piled up on a slow VDI
     const refresh = async () => {
       if (!host.isConnected) document.documentElement.appendChild(host)
-      const res = await call("list")
+      if (asking) return
+      asking = true
+      let res
+      try { res = await call("list") } finally { asking = false }
       if (!res) return paint()
       const now = JSON.stringify(res)
       if (now !== last) { last = now; loaded = true; data = { ...data, ...res }; paint() }
@@ -475,6 +480,7 @@
       if (!running) { mode = "mine"; sessionStorage.setItem(KEY + "-mode", mode)      // My cases, only the ones being prepared
         data.prep = { state: "running", text: "Preparing… (leave this tab to the assistant until it ends)",
                       ids: data.mine.filter((m) => !["done", "check"].includes((m.prep || {}).state)).map((m) => m.id) }; paint() }
+      if (running) { data.prep = { ...data.prep, text: "Stopping…" }; paint() }
       call(running ? "prepare-stop" : "prepare").then(refresh) }
     const shut = () => { if (menuFor) { menuFor = null; paint() } }   // the ⋯ menu closes on any other click, Escape or scroll
     document.addEventListener("click", shut); body.addEventListener("scroll", shut, { passive: true })

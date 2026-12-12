@@ -332,6 +332,8 @@ class Bar:
         self.control = None
         self.prep, self.prep_stop = {"state": "idle", "text": ""}, False   # Prepare all instructions (one run at a time)
         self.closing = False
+        self._mine = self._view = None               # mine.json as last read / written; the last answer to the panels
+        self._view_at = 0.0
         self.assign = {"state": "idle", "text": "", "warnings": []}       # Assign to me (Take ownership in System 1)
         self.busy = None                             # the job driving the System 1 tab now: extract / assign / prepare
         self.prepared = self.folder / "prepared"    # its documents: kept until the case is ended / unassigned (user, 2026-12-11)
@@ -376,10 +378,21 @@ class Bar:
 
     # this person's files
     def mine(self) -> list:
-        return (P.read_json(self.folder / "mine.json", {}) or {}).get("cases", [])
+        """My cases.  Only this program writes mine.json, so it is read from S: once and kept in memory (each panel asks
+        every 1.5 s: reading S: for every answer made the assistant too slow to answer - user, 2026-12-12)."""
+        if self._mine is None:
+            try:
+                self._mine = (self.folder / "mine.json").read_text("utf-8")
+            except OSError:
+                self._mine = "{}"
+        try:
+            return (json.loads(self._mine) or {}).get("cases", [])   # a fresh copy each time: callers may change it
+        except ValueError:
+            return []
 
     def save_mine(self, cases: list) -> None:
         P.write_json(self.folder / "mine.json", {"cases": cases})
+        self._mine, self._view = json.dumps({"cases": cases}), None
 
     def ended_file(self) -> Path:
         return self.folder / "ended" / f"{P.today()}.json"   # each day its own table; earlier days stay on S:
@@ -411,6 +424,11 @@ class Bar:
             self.report.step("the panel reported an error inside the page", problem=str(data or "")[:500])
         data = data if isinstance(data, dict) else {}
         page = source.get("page") if isinstance(source, dict) else None
+        if action == "list" and self._view is not None and time.monotonic() - self._view_at < 1.0:
+            if page is not None:
+                self.page = page
+            return self._view                       # every tab asks every 1.5 s: they share one answer a second
+        self._view = None
         if page is not None:
             self.page = page
         if action in ("extract", "assign", "prepare") and page is not None and not self.busy:
@@ -483,7 +501,8 @@ class Bar:
         elif action == "resume" and self.control and self.status.get("seq"):
             self.control.resume(self.status["seq"])
             self.set("running", "Continuing with your new sign-in")
-        return self.view()
+        self._view, self._view_at = self.view(), time.monotonic()
+        return self._view
 
     def view(self) -> dict:
         mine = [{**c, "mc": {**(c.get("mc") or {}), "state": "running", "note": self.mc_live[c["id"]]}} if c["id"] in self.mc_live
@@ -751,7 +770,8 @@ class Bar:
                     break
                 except QP.Stopped:
                     problem = "stopped by you"
-                    self.prep["text"] = "Stopping… back to My Inbox"
+                    self.set_prep(iid, "failed", problem)   # its card stops saying Preparing at once
+                    self.prep.update(text="Stopped - going back to My Inbox…")
                     page = await self.halt(context, page)
                     break
                 except Exception as exc:            # noqa: BLE001 - the reason goes on the case
@@ -1052,6 +1072,8 @@ async def serve(pw, port: int, origin: str, bar: Bar, report: Report, folder: Pa
             req = json.loads(text[len(ASK):])
         except ValueError:
             return
+        if req.get("action") == "prepare-stop":     # at once: never behind the answers waiting to be sent
+            bar.prep_stop = True
 
         async def answer():
             try:
@@ -1181,6 +1203,9 @@ async def main_async() -> int:
         return 1
     QP.S1.configure(cfg)                            # Part 1's System 1 settings (inbox page, brand logo, viewer)
     bar = Bar(cfg, rt, report)                      # one for the whole life of the bar: a System 2 run survives a rejoin
+    if any((c.get("prep") or {}).get("state") == "running" for c in bar.mine()):   # cut off when it last closed
+        bar.save_mine([{**c, "prep": {"state": "failed", "note": "stopped - the assistant closed"}}
+                       if (c.get("prep") or {}).get("state") == "running" else c for c in bar.mine()])
     worker = asyncio.create_task(bar.work())        # My cases' snapshots, in the background
     filler = asyncio.create_task(bar.fill_worker())  # AI answers into checklists, when the System 1 tab is free
     focus = asyncio.create_task(bar.focus_worker())  # a clicked Windows notification brings the app tab forward

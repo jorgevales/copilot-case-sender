@@ -1755,3 +1755,45 @@ def test_the_assistant_sees_when_the_app_that_started_it_has_closed(base, monkey
     app.kill()
     app.wait()
     assert QB.app_closed() and QB.stopping(base)                                 # Run.cmd's window closed: it stops
+
+
+def test_stop_shows_on_the_case_at_once_even_while_going_back_to_my_inbox_takes_long(base, monkeypatch):
+    import asyncio
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
+    bar = QB.Bar(cfg, None)
+    bar.save_mine([{"id": "Q1", "account": "A1", "type": "PURCHASE", "state": "ready"}])
+    during = []
+
+    async def prepare_case(context, page, case, root, say, on_tick=None):
+        await asyncio.sleep(60)
+        return page, ""
+
+    async def back(context, page, events):          # System 1 slow to come back: the card already says stopped
+        during.append((bar.mine()[0]["prep"], bar.prep["text"]))
+        return page
+    monkeypatch.setattr(QB.QP, "prepare_case", prepare_case)
+    monkeypatch.setattr(QB.QP.S1, "return_to_my_inbox", back)
+
+    async def go():
+        run = asyncio.create_task(bar.prepare_all(types.SimpleNamespace(context=None)))
+        await asyncio.sleep(0.4)
+        bar.prep_stop = True
+        await run
+    asyncio.run(go())
+    assert during == [({"state": "failed", "note": "stopped by you"}, "Stopped - going back to My Inbox…")]
+
+
+def test_the_panels_share_one_answer_a_second_and_my_cases_are_not_read_from_s_each_time(base):
+    import asyncio
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
+    bar = QB.Bar(cfg, None)
+    bar.save_mine([{"id": "Q1", "account": "A1", "type": "PURCHASE"}])
+    built = []
+    view = bar.view
+    bar.view = lambda: built.append(1) or view()
+    first = asyncio.run(bar.handle(None, "list"))
+    assert asyncio.run(bar.handle(None, "list")) is first and len(built) == 1      # a second tab: the same answer
+    (bar.folder / "mine.json").write_text("{broken", "utf-8")                       # S: is not read again
+    assert [c["id"] for c in bar.mine()] == ["Q1"]
+    bar.save_mine([])                                                               # a change: a fresh answer
+    assert asyncio.run(bar.handle(None, "list"))["mine"] == [] and len(built) == 2
