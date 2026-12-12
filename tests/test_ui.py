@@ -1817,3 +1817,21 @@ def test_the_app_draws_the_panel_on_system1_tabs_before_the_assistant_is_ready(m
     looks = []
     assert QB.draw_early(cfg, lambda: looks.append(1) or len(looks) > 3, every=0) == 1
     assert drawn == ["A"]                           # the System 1 tab only, once
+
+
+def test_case_ended_in_the_app_is_done_by_the_assistant_and_leaves_my_cases(base):
+    import asyncio
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
+    bar = QB.Bar(cfg, None)
+    bar.save_mine([{"id": i, "account": "A" + i, "type": "PURCHASE"} for i in ("Q1", "Q2")])
+    (bar.folder / "asks").mkdir(parents=True)
+    QB.P.write_json(bar.folder / "asks" / "1.json", {"action": "ended", "id": "Q1"})
+    QB.P.write_json(bar.folder / "asks" / "2.json", {"action": "unassign", "id": "Q2"})   # not allowed from the app
+
+    async def go():
+        worker = asyncio.create_task(bar.app_worker())
+        await asyncio.sleep(1.2)
+        worker.cancel()
+    asyncio.run(go())
+    assert [c["id"] for c in bar.mine()] == ["Q2"] and [r["id"] for r in bar.ended()] == ["Q1"]
+    assert not list((bar.folder / "asks").glob("*.json"))

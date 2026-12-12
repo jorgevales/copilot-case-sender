@@ -972,6 +972,11 @@ def api_post(route: str, body: dict, raw: bytes, headers):
     c = cfg()
     if route == "snapshot/test":                    # the Snapshot screen: one account through Part 2
         return start_snapshot_test(c, body)
+    if route == "assistant/ended":                  # Case ended on the app's case page: the assistant does it (it owns My cases)
+        if not qc_bar_status(c)["running"]:
+            raise ValueError("the assistant is not running - start the app again (Run.cmd ui)")
+        P.write_json(qb().bar_folder(c) / "asks" / f"{uuid.uuid4().hex}.json", {"action": "ended", "id": str(body.get("id") or "")})
+        return {"ok": True}
     if route == "snapshot/test/resume":             # signed in to System 2 again: carry on
         st = P.read_json(snapshot_state(c), {}) or {}
         if st.get("state") == "paused" and st.get("runDir") and st.get("seq"):

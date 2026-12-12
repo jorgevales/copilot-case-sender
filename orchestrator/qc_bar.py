@@ -399,6 +399,24 @@ class Bar:
                 continue
             await self.show_app(where or "assistant/needs")
 
+    APP_ASKS = ("ended",)                           # what the app may ask for (the side bar's own actions, by name)
+
+    async def app_worker(self) -> None:
+        """The app's requests (Case ended on its case page - user, 2026-12-12): a file in asks\\ each, done here
+        because only this program writes My cases."""
+        asks = self.folder / "asks"
+        while True:
+            await asyncio.sleep(0.5)
+            try:
+                waiting = sorted(asks.glob("*.json"))
+            except OSError:
+                continue
+            for f in waiting:
+                ask = P.read_json(f, None) or {}
+                f.unlink(missing_ok=True)
+                if ask.get("action") in self.APP_ASKS and ask.get("id"):
+                    await self.handle(None, ask["action"], {"id": str(ask["id"])})
+
     # this person's files
     def mine(self) -> list:
         """My cases.  Only this program writes mine.json, so it is read from S: once and kept in memory (each panel asks
@@ -1232,6 +1250,7 @@ async def main_async() -> int:
     worker = asyncio.create_task(bar.work())        # My cases' snapshots, in the background
     filler = asyncio.create_task(bar.fill_worker())  # AI answers into checklists, when the System 1 tab is free
     focus = asyncio.create_task(bar.focus_worker())  # a clicked Windows notification brings the app tab forward
+    asks = asyncio.create_task(bar.app_worker())    # Case ended from the app
     N.FOCUS_FILE = str(folder / "focus.txt")
     beat = asyncio.create_task(heartbeat(report, folder))
     try:
@@ -1241,6 +1260,7 @@ async def main_async() -> int:
         beat.cancel()
         filler.cancel()
         focus.cancel()
+        asks.cancel()
         await pw.stop()                                 # disconnects only: the systems Edge stays open
     return 0
 

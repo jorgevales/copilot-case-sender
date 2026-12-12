@@ -2,7 +2,7 @@
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion"
 import { Check, CircleAlert, CircleHelp, CircleX, Copy, Inbox } from "lucide-react"
 import { ReactNode, useEffect, useMemo, useState } from "react"
-import { get, snappy, usePoll } from "@/lib/api"
+import { get, post, snappy, usePoll } from "@/lib/api"
 import { cx, Dot, Empty, PageHead, Spinner } from "@/components/ui"
 import { SnapshotView } from "@/components/Snapshot"
 
@@ -24,7 +24,7 @@ const mdStep = (c: Case): ["done" | "skip" | "warn" | "todo", string] => {
   const steps = c.steps || [], note = (c.prep?.note || "").split(";").map((n) => n.trim()).find((n) => n.includes(MD))
   if (note) return ["warn", note.includes("warning remains") ? "Warning remains: 'No duplicates' not found - review it" : note.replace(/^check by hand:\s*/, "")]
   if (steps.includes("duplicates")) return ["done", "No duplicates - PROCEED clicked"]
-  if (steps.includes("md-clear")) return ["skip", "No warning - PROCEED not needed"]
+  if (steps.includes("md-clear")) return ["done", "No multiple or duplicate instructions"]   // no warning: nothing to proceed
   return ["todo", "Multiple & Duplicates"]
 }
 // #assistant/<case> opens that case, #assistant/needs the cases needing you (a clicked Windows notification)
@@ -34,7 +34,8 @@ const title = (t?: string) => (t || "").charAt(0) + (t || "").slice(1).toLowerCa
 
 export function Assistant({ system2 }: { system2: string }) {
   const list = usePoll(() => get<{ cases: Case[] }>("assistant/cases"), 2000)
-  const cases = list.data?.cases || []
+  const [gone, setGone] = useState<string[]>([])  // ended here: hidden at once (the assistant takes it out of My cases)
+  const cases = (list.data?.cases || []).filter((c) => !gone.includes(c.id))
   const [filter, setFilter] = useState<string>(() => fromHash() === "needs" ? "needs" : "all")
   const [pick, setPick] = useState<string>(() => fromHash() === "needs" ? "" : fromHash())
   useEffect(() => {                                 // the side bar's Details moves this one tab to #assistant/<id>
@@ -51,6 +52,11 @@ export function Assistant({ system2 }: { system2: string }) {
     ready: cases.filter((c) => kindOf(c) === "ready").length, working: cases.filter((c) => kindOf(c) === "working").length }), [cases])
   const shown = cases.filter((c) => filter === "all" || kindOf(c) === filter)
   const chosen = (pick && cases.find((c) => c.id === pick)) || shown[0]
+  const ended = (id: string) => {                  // Case ended: out of every list, on to the next case in this view
+    const at = shown.findIndex((c) => c.id === id), next = shown.filter((c) => c.id !== id)[Math.max(0, at)]
+    setGone((g) => [...g, id]); setPick(next?.id || "")
+    post("assistant/ended", { id }).catch((e) => { setGone((g) => g.filter((x) => x !== id)); alert(String(e.message || e)) })
+  }
 
   return (
     <div>
@@ -79,7 +85,7 @@ export function Assistant({ system2 }: { system2: string }) {
             </div>
             <AnimatePresence mode="wait">
               {chosen && <motion.div key={chosen.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={snappy}><Detail c={chosen} system2={system2} /></motion.div>}
+                exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={snappy}><Detail c={chosen} system2={system2} ended={ended} /></motion.div>}
             </AnimatePresence>
           </div>
         </>
@@ -114,7 +120,7 @@ function CaseRow({ c, on, pick }: { c: Case; on: boolean; pick: () => void }) {
   )
 }
 
-function Detail({ c, system2 }: { c: Case; system2: string }) {
+function Detail({ c, system2, ended }: { c: Case; system2: string; ended: (id: string) => void }) {
   const [tab, setTab] = useState("overview")
   const one = usePoll(() => get<{ case: Case; snapshot: any; snapshotNote?: string; snapshotFile?: string; files: string[] }>(`assistant/case?id=${encodeURIComponent(c.id)}`), 4000, [c.id])
   const tabs = [["overview", "Overview"], ["activity", "Activity"], ["snapshot", `${system2} snapshot`], ["ai", "AI review"]]
@@ -131,7 +137,11 @@ function Detail({ c, system2 }: { c: Case; system2: string }) {
               {c.id} <Copy className="h-3 w-3" />
             </button>
           </div>
-          <Verdict c={c} big />
+          <div className="flex items-center gap-3">
+            <Verdict c={c} big />
+            <button onClick={() => ended(c.id)} title="Into today's ended table and out of My cases (as the side bar's Case ended)"
+              className="rounded-full bg-white/[.06] px-3.5 py-1.5 text-[12.5px] text-ink-2 transition-colors hover:text-ink active:scale-[.97]">Case ended</button>
+          </div>
         </div>
         <dl className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-x-6 gap-y-3 text-[13px]">
           {[["Fund", c.fund], ["Amount", c.amount], ["Client number", c.client], ["Client", c.name]].filter(([, v]) => v).map(([k, v]) => (
