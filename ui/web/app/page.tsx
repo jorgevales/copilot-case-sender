@@ -115,7 +115,7 @@ export default function Page() {
                       screens: m.screens.map((s) => s.label), open: () => go(m.screens[0].id),
                     }))} />
                   ) : (
-                    <div className={view === "home" ? "" : "mx-auto max-w-[1280px] px-10 py-10"}>   {/* the Overview is a full-width landing */}
+                    <div className={view === "home" || view === "assistant" ? "h-full" : "mx-auto max-w-[1280px] px-10 py-10"}>   {/* My cases: its own queue + full-width case */}   {/* the Overview is a full-width landing */}
                       {view === "home" && <Home overview={overview.data} live={live.data} go={go} />}
                       {view === "run" && <NewRun overview={overview.data} busy={!!running} onStarted={() => go("live")} />}
                       {view === "live" && <LiveRun live={live.data} overview={overview.data} go={go} />}

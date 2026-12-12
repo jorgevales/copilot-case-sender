@@ -1506,7 +1506,7 @@ def test_a_snapshot_set_aside_later_still_shows_the_accounts_newest_one(base, mo
     monkeypatch.setattr(UI, "assistant_cases", lambda c: [{**case, "needs": {}}])
     monkeypatch.setattr(QB, "bar_folder", lambda c: base / "bar")
     got = UI.assistant_case(cfg, "R1")
-    assert got["snapshot"] == {"Account Summary": {"sections": {"x": 1}}} and got["snapshotFile"] == newer.name
+    assert got["snapshot"] == {"Account Summary": {"sections": {"x": 1}}} and "snapshotFile" not in got
     newer.unlink()
     assert "gone" in UI.assistant_case(cfg, "R1")["snapshotNote"]                  # said plainly, never 'not yet'
 

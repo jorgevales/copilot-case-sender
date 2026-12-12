@@ -58,7 +58,7 @@ export function Snapshot({ system2 }: { system2: string }) {
           text={busy ? `Sign in to ${system2} in the systems Edge if it asks. The snapshot shows here when it is ready.`
             : `Type an account number and press Fetch snapshot. It opens ${system2} in the systems Edge if needed.`} />
       ) : (
-        <SnapshotView snap={snap} note={t.fileName} failedNote={t.state === "failed"} />
+        <SnapshotView snap={snap} failedNote={t.state === "failed"} />
       )}
     </div>
   )

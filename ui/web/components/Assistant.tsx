@@ -1,254 +1,252 @@
 "use client"
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion"
-import { Check, CircleAlert, CircleHelp, CircleX, Copy, Inbox } from "lucide-react"
-import { ReactNode, useEffect, useMemo, useState } from "react"
+import { Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleX, Copy, Inbox } from "lucide-react"
+import { ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { get, post, snappy, usePoll } from "@/lib/api"
-import { cx, Dot, Empty, PageHead, Spinner } from "@/components/ui"
-import { SnapshotView } from "@/components/Snapshot"
+import { cx, Dot, Empty, Spinner } from "@/components/ui"
+import { FullAccount, KeyFacts, Parties } from "@/components/Account"
 
-// The assistant's cases in detail (user, 2026-12-11): the side bar shows a small summary; here every case has its
-// "Needs you" verdict, its automatic checks, the steps done, a live activity log, its snapshot and the AI review.
+// My cases (user, 2026-12-12, draft A): a slim queue on the left (the cases needing you first) and ONE case filling the
+// page, decision first - what needs you, the steps, the facts the processor decides on, the interested parties, the AI
+// review in a line; the full account and the activity folded.  Next / Previous (or J / K) walk the queue.
 
 type Needs = { ready: boolean; reasons: string[]; waiting?: boolean }
 type Case = { id: string; account: string; type: string; fund?: string; amount?: string; client?: string; name?: string
   state: string; note?: string; needs: Needs; checks?: { id: string; label: string; state: string; detail?: string }[]
-  log?: { at: string; text: string }[]; steps?: string[]; prep?: { state?: string; note?: string }; mc?: any; capture?: any }
+  log?: { at: string; text: string }[]; steps?: string[]; prep?: { state?: string; note?: string }; mc?: any; capture?: any; fill?: any }
 
-const FILTERS = [["all", "All"], ["needs", "Needs you"], ["ready", "Ready"], ["working", "In progress"]] as const
+const FILTERS = [["needs", "Needs you"], ["ready", "Ready"], ["all", "All"]] as const
 const kindOf = (c: Case) => c.needs.ready ? "ready" : c.needs.reasons.length ? "needs" : "working"
 const STEPS: [string, string][] = [["documents", "Documents"], ["audit", "Audit trail"], ["duplicates", "Multiple & Duplicates"],
-  ["capture", "Capture filled"], ["allgood", "All good"], ["mc", "AI review"]]
-// Multiple And Duplicates, said plainly (user, 2026-12-12): why PROCEED was or was not clicked
+  ["capture", "Capture"], ["allgood", "All good"], ["mc", "AI review"]]
+// Multiple And Duplicates, said plainly (user, 2026-12-12): no warning = green "No multiple or duplicate instructions"
 const MD = "Multiple And Duplicates"
-const mdStep = (c: Case): ["done" | "skip" | "warn" | "todo", string] => {
+const mdStep = (c: Case): ["done" | "warn" | "todo", string] => {
   const steps = c.steps || [], note = (c.prep?.note || "").split(";").map((n) => n.trim()).find((n) => n.includes(MD))
-  if (note) return ["warn", note.includes("warning remains") ? "Warning remains: 'No duplicates' not found - review it" : note.replace(/^check by hand:\s*/, "")]
+  if (note) return ["warn", note.includes("warning remains") ? "Multiple & Duplicates: warning remains - review it" : note.replace(/^check by hand:\s*/, "")]
   if (steps.includes("duplicates")) return ["done", "No duplicates - PROCEED clicked"]
-  if (steps.includes("md-clear")) return ["done", "No multiple or duplicate instructions"]   // no warning: nothing to proceed
+  if (steps.includes("md-clear")) return ["done", "No multiple or duplicate instructions"]
   return ["todo", "Multiple & Duplicates"]
 }
 // #assistant/<case> opens that case, #assistant/needs the cases needing you (a clicked Windows notification)
 const fromHash = () => decodeURIComponent(location.hash.split("/")[1] || "")
 const time = (at?: string) => at ? new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""   // stored in UTC
 const title = (t?: string) => (t || "").charAt(0) + (t || "").slice(1).toLowerCase()
+const reasonOf = (c: Case) => c.needs.reasons[0] || (kindOf(c) === "ready" ? "Ready for you" : c.prep?.state === "running" ? "Preparing…"
+  : c.state === "queued" || c.state === "running" ? "Snapshot on its way" : "Not prepared yet")
 
 export function Assistant({ system2 }: { system2: string }) {
   const list = usePoll(() => get<{ cases: Case[] }>("assistant/cases"), 2000)
   const [gone, setGone] = useState<string[]>([])  // ended here: hidden at once (the assistant takes it out of My cases)
   const cases = (list.data?.cases || []).filter((c) => !gone.includes(c.id))
-  const [filter, setFilter] = useState<string>(() => fromHash() === "needs" ? "needs" : "all")
+  const [filter, setFilter] = useState<string>("needs")
   const [pick, setPick] = useState<string>(() => fromHash() === "needs" ? "" : fromHash())
+  const mainRef = useRef<HTMLDivElement>(null)
+  const top = () => (mainRef.current?.closest("main") as HTMLElement | null)?.scrollTo({ top: 0 })
   useEffect(() => {                                 // the side bar's Details moves this one tab to #assistant/<id>
     const follow = () => {
       const id = fromHash()
       if (id === "needs") { setFilter("needs"); setPick("") }
-      else if (id) { setFilter("all"); setPick(id) }
-      if (id) document.querySelector("main")?.scrollTo({ top: 0 })
+      else if (id) setPick(id)
+      if (id) top()
     }
     addEventListener("hashchange", follow)
     return () => removeEventListener("hashchange", follow)
   }, [])
   const counts = useMemo(() => ({ all: cases.length, needs: cases.filter((c) => kindOf(c) === "needs").length,
-    ready: cases.filter((c) => kindOf(c) === "ready").length, working: cases.filter((c) => kindOf(c) === "working").length }), [cases])
-  const shown = cases.filter((c) => filter === "all" || kindOf(c) === filter)
+    ready: cases.filter((c) => kindOf(c) === "ready").length }), [cases])
+  const view = filter === "needs" && !counts.needs && cases.length ? "all" : filter   // nothing needs you: show them all
+  const shown = cases.filter((c) => view === "all" || kindOf(c) === view)
   const chosen = (pick && cases.find((c) => c.id === pick)) || shown[0]
+  const at = chosen ? shown.findIndex((c) => c.id === chosen.id) : -1
+  const go = (step: number) => { const n = shown[at + step]; if (n) { setPick(n.id); top() } }
   const ended = (id: string) => {                  // Case ended: out of every list, on to the next case in this view
-    const at = shown.findIndex((c) => c.id === id), next = shown.filter((c) => c.id !== id)[Math.max(0, at)]
-    setGone((g) => [...g, id]); setPick(next?.id || "")
+    const i = shown.findIndex((c) => c.id === id), next = shown.filter((c) => c.id !== id)[Math.max(0, i)]
+    setGone((g) => [...g, id]); setPick(next?.id || ""); top()
     post("assistant/ended", { id }).catch((e) => { setGone((g) => g.filter((x) => x !== id)); alert(String(e.message || e)) })
   }
+  useEffect(() => {                                 // J / K: next / previous (not while typing)
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement
+      if (e.metaKey || e.ctrlKey || e.altKey || t.closest("input,textarea,select,[contenteditable=true]")) return
+      if (e.key === "j" || e.key === "J") go(1)
+      if (e.key === "k" || e.key === "K") go(-1)
+    }
+    addEventListener("keydown", key)
+    return () => removeEventListener("keydown", key)
+  })
 
+  if (!list.data) return <div className="flex justify-center py-24"><Spinner /></div>
+  if (!cases.length) return <div className="mx-auto max-w-[720px] px-10 py-16"><Empty icon={<Inbox className="h-6 w-6" />} title="No cases yet"
+    text="Assign cases to yourself in the side bar (or extract them when they are already yours). They show here with everything the assistant does." /></div>
   return (
-    <div>
-      <PageHead eyebrow="Assistant" title="My cases"
-        sub="What the side bar did for each of your cases, what it found and what still needs you. You always submit." />
-      {!list.data ? <div className="flex justify-center py-20"><Spinner /></div> : !cases.length ? (
-        <Empty icon={<Inbox className="h-6 w-6" />} title="No cases yet"
-          text="Assign cases to yourself in the side bar (or extract them when they are already yours). They show here with everything the assistant does." />
-      ) : (
-        <>
-          <LayoutGroup id="assistant-filter">
-            <div className="mb-6 inline-flex gap-1 rounded-full bg-white/[.05] p-1 shadow-[inset_0_0_0_1px_rgb(255_255_255/.06)]">
-              {FILTERS.map(([id, label]) => (
-                <button key={id} onClick={() => setFilter(id)}
-                  className={cx("relative rounded-full px-4 py-1.5 text-[13px] transition-colors active:scale-[.97]", filter === id ? "text-night" : "text-ink-2 hover:text-ink")}>
-                  {filter === id && <motion.span layoutId="assistant-filter-pill" transition={snappy} className="absolute inset-0 rounded-full bg-ink" />}
-                  <span className="relative">{label} <span className={cx("tabular-nums", filter === id ? "text-night/60" : "text-ink-3")}>{counts[id]}</span></span>
-                </button>
-              ))}
-            </div>
-          </LayoutGroup>
-          <div className="grid grid-cols-[320px_1fr] gap-6">
-            <div className="grid h-fit gap-2">
-              {shown.map((c) => <CaseRow key={c.id} c={c} on={chosen?.id === c.id} pick={() => setPick(c.id)} />)}
-              {!shown.length && <p className="px-2 py-6 text-[13px] text-ink-3">Nothing here.</p>}
-            </div>
-            <AnimatePresence mode="wait">
-              {chosen && <motion.div key={chosen.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={snappy}><Detail c={chosen} system2={system2} ended={ended} /></motion.div>}
-            </AnimatePresence>
-          </div>
-        </>
-      )}
-    </div>
-  )
-}
-
-function Verdict({ c, big }: { c: Case; big?: boolean }) {
-  const k = kindOf(c)
-  return (
-    <span className={cx("inline-flex items-center gap-1.5 font-medium", big ? "text-[14px]" : "text-[12.5px]",
-      k === "ready" ? "text-[#a6f0cf]" : k === "needs" ? "text-[#f6d39a]" : "text-ink-3")}>
-      <Dot tone={k === "ready" ? "ok" : k === "needs" ? "warn" : "work"} pulse={k === "working" && (c.state === "running" || c.prep?.state === "running")} />
-      {k === "ready" ? "Ready for you" : k === "needs" ? `Needs you · ${c.needs.reasons.length}` : c.state === "queued" || c.state === "running" ? "Snapshot on its way" : c.prep?.state === "running" ? "Preparing" : "Not prepared yet"}
-    </span>
-  )
-}
-
-function CaseRow({ c, on, pick }: { c: Case; on: boolean; pick: () => void }) {
-  const last = (c.log || []).slice(-1)[0]
-  return (
-    <button onClick={pick} className={cx("relative rounded-xl p-4 text-left transition-colors active:scale-[.99]", on ? "" : "hover:bg-white/[.03]")}>
-      {on && <motion.span layoutId="assistant-row" transition={snappy} className="absolute inset-0 rounded-xl bg-white/[.06] shadow-[inset_0_0_0_1px_rgb(255_255_255/.08)]" />}
-      <div className="relative flex items-baseline justify-between gap-3">
-        <span className="font-mono text-[14px] font-semibold tracking-tight">{c.account || c.id}</span>
-        <span className="text-[11.5px] text-ink-3">{title(c.type)}</span>
-      </div>
-      <div className="relative mt-1.5"><Verdict c={c} /></div>
-      {last && <div className="relative mt-1 truncate text-[12px] text-ink-3">{time(last.at)} · {last.text}</div>}
-    </button>
-  )
-}
-
-function Detail({ c, system2, ended }: { c: Case; system2: string; ended: (id: string) => void }) {
-  const [tab, setTab] = useState("overview")
-  const one = usePoll(() => get<{ case: Case; snapshot: any; snapshotNote?: string; snapshotFile?: string; files: string[] }>(`assistant/case?id=${encodeURIComponent(c.id)}`), 4000, [c.id])
-  const tabs = [["overview", "Overview"], ["activity", "Activity"], ["snapshot", `${system2} snapshot`], ["ai", "AI review"]]
-  return (
-    <div className="grid gap-5">
-      <section className="card p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-3">
-              <h2 className="font-mono text-[26px] font-semibold tracking-[-0.02em]">{c.account || "-"}</h2>
-              <span className="rounded-full bg-white/[.06] px-2.5 py-0.5 text-[12px] text-ink-2">{title(c.type)}</span>
-            </div>
-            <button onClick={() => navigator.clipboard.writeText(c.id)} className="mt-1 inline-flex items-center gap-1.5 font-mono text-[12.5px] text-ink-3 hover:text-ink">
-              {c.id} <Copy className="h-3 w-3" />
-            </button>
-          </div>
-          <div className="flex items-center gap-3">
-            <Verdict c={c} big />
-            <button onClick={() => ended(c.id)} title="Into today's ended table and out of My cases (as the side bar's Case ended)"
-              className="rounded-full bg-white/[.06] px-3.5 py-1.5 text-[12.5px] text-ink-2 transition-colors hover:text-ink active:scale-[.97]">Case ended</button>
-          </div>
-        </div>
-        <dl className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-x-6 gap-y-3 text-[13px]">
-          {[["Fund", c.fund], ["Amount", c.amount], ["Client number", c.client], ["Client", c.name]].filter(([, v]) => v).map(([k, v]) => (
-            <div key={k}><dt className="text-[11.5px] text-ink-3">{k}</dt><dd className="mt-0.5">{v}</dd></div>
-          ))}
-        </dl>
-        {c.needs.reasons.length > 0 && (
-          <ul className="mt-5 grid gap-1.5 rounded-xl bg-[rgb(232_169_58/.08)] p-4 text-[13px] text-[#f6d39a]">
-            {c.needs.reasons.map((r, i) => <li key={i} className="flex gap-2"><CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />{r}</li>)}
-          </ul>
-        )}
-      </section>
-
-      <LayoutGroup id="assistant-tabs">
-        <div className="flex gap-1 border-b border-white/[.06]">
-          {tabs.map(([id, label]) => (
-            <button key={id} onClick={() => setTab(id)} className={cx("relative px-4 pb-3 pt-1 text-[13.5px] transition-colors", tab === id ? "text-ink" : "text-ink-3 hover:text-ink-2")}>
-              {label}
-              {tab === id && <motion.span layoutId="assistant-tab-line" transition={snappy} className="absolute inset-x-3 -bottom-px h-[2px] rounded-full bg-ink" />}
-            </button>
-          ))}
-        </div>
-      </LayoutGroup>
-
-      <AnimatePresence mode="wait">
-        <motion.div key={tab} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.08 } }} transition={{ duration: 0.18 }}>
-          {tab === "overview" && <Overview c={c} files={one.data?.files || []} />}
-          {tab === "activity" && <Activity log={c.log || []} />}
-          {tab === "snapshot" && (one.data?.snapshot ? <SnapshotView snap={one.data.snapshot} note={one.data.snapshotFile} />
-            : <p className="card p-6 text-[13px] text-ink-3">{!one.data ? (one.error ? `Could not load this case: ${one.error}` : "Loading…")
-              : one.data.snapshotNote ? `The ${system2} snapshot: ${one.data.snapshotNote}.` : `No ${system2} snapshot for this case yet.`}</p>)}
-          {tab === "ai" && <AiReview mc={c.mc} id={c.id} fill={(c as any).fill} />}
-        </motion.div>
-      </AnimatePresence>
-    </div>
-  )
-}
-
-const ICON = { ok: <Check className="h-4 w-4 text-[#3ccf91]" />, warn: <CircleAlert className="h-4 w-4 text-[#e8a93a]" />,
-  fail: <CircleX className="h-4 w-4 text-[#f26b6b]" />, unknown: <CircleHelp className="h-4 w-4 text-ink-3" /> } as Record<string, ReactNode>
-
-function Overview({ c, files }: { c: Case; files: string[] }) {
-  const done = new Set(c.steps || [])
-  return (
-    <div className="grid gap-5 lg:grid-cols-2">
-      <section className="card p-6 lg:col-span-2">
-        <h3 className="mb-4 text-[15px] font-semibold">Automatic checks</h3>
-        {c.checks?.length ? (
-          <ul className="grid gap-3">
-            {c.checks.map((k) => (
-              <li key={k.id} className="flex items-start gap-3 text-[13.5px]">
-                <span className="mt-0.5">{ICON[k.state] || ICON.unknown}</span>
-                <span className="min-w-0"><span>{k.label}</span>{k.detail && <span className="block text-[12.5px] text-ink-3">{k.detail}</span>}</span>
-              </li>
+    <div ref={mainRef} className="flex min-h-full">
+      <aside className="sticky top-0 flex h-[calc(100vh-3.5rem)] w-[260px] shrink-0 flex-col border-r border-white/[.07] px-3 pb-3 pt-5">
+        <LayoutGroup id="queue-filter">
+          <div className="mb-3 flex gap-1 rounded-full bg-white/[.05] p-1 text-[11.5px]">
+            {FILTERS.map(([id, label]) => (
+              <button key={id} onClick={() => { setFilter(id); setPick("") }}
+                className={cx("relative flex-auto whitespace-nowrap rounded-full px-2 py-1.5 transition-colors active:scale-[.97]", view === id ? "text-night" : "text-ink-2 hover:text-ink")}>
+                {view === id && <motion.span layoutId="queue-pill" transition={snappy} className="absolute inset-0 rounded-full bg-ink" />}
+                <span className="relative">{label} <span className="tabular-nums opacity-60">{counts[id]}</span></span>
+              </button>
             ))}
+          </div>
+        </LayoutGroup>
+        <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
+          {shown.map((c) => (
+            <button key={c.id} onClick={() => { setPick(c.id); top() }}
+              className={cx("relative flex w-full items-start gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors", chosen?.id === c.id ? "" : "hover:bg-white/[.03]")}>
+              {chosen?.id === c.id && <motion.span layoutId="queue-row" transition={snappy} className="absolute inset-0 rounded-xl bg-white/[.07]" />}
+              <span className="relative mt-1.5"><Dot tone={kindOf(c) === "ready" ? "ok" : kindOf(c) === "needs" ? "warn" : "work"} pulse={c.prep?.state === "running"} /></span>
+              <span className="relative min-w-0 flex-1">
+                <span className="flex items-baseline justify-between gap-2"><span className="truncate font-mono text-[13px]">{c.account || c.id}</span>
+                  <span className="shrink-0 text-[10.5px] text-ink-3">{title(c.type)}</span></span>
+                <span className="block truncate text-[11.5px] text-ink-3">{reasonOf(c)}</span>
+              </span>
+            </button>
+          ))}
+          {!shown.length && <p className="px-3 py-6 text-[12.5px] text-ink-3">Nothing here.</p>}
+        </div>
+        <div className="px-3 pt-3 text-[11px] text-ink-3"><kbd className="font-mono">J</kbd> next · <kbd className="font-mono">K</kbd> previous</div>
+      </aside>
+      <div className="min-w-0 flex-1 px-10 pb-16 pt-7">
+        <AnimatePresence mode="wait" initial={false}>
+          {chosen && <motion.div key={chosen.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, transition: { duration: 0.08 } }} transition={snappy} className="mx-auto max-w-[1180px]">
+            <CasePage c={chosen} system2={system2} at={at} total={shown.length} label={view === "needs" ? "needing you" : view === "ready" ? "ready" : "cases"}
+              prev={at > 0 ? () => go(-1) : undefined} next={at < shown.length - 1 ? () => go(1) : undefined} ended={ended} />
+          </motion.div>}
+        </AnimatePresence>
+      </div>
+    </div>
+  )
+}
+
+function Verdict({ c }: { c: Case }) {
+  const k = kindOf(c)
+  return <span className={cx("inline-flex items-center gap-2 text-[13.5px] font-medium", k === "ready" ? "text-[#a6f0cf]" : k === "needs" ? "text-[#f6d39a]" : "text-ink-3")}>
+    <Dot tone={k === "ready" ? "ok" : k === "needs" ? "warn" : "work"} pulse={c.prep?.state === "running"} />
+    {k === "ready" ? "Ready for you" : k === "needs" ? `Needs you · ${c.needs.reasons.length}` : reasonOf(c)}</span>
+}
+
+const PARTS = [["needs", "Needs you"], ["facts", "Key facts"], ["parties", "Parties"], ["ai", "AI review"], ["account", "Full account"], ["activity", "Activity"]]
+
+function CasePage({ c, system2, at, total, label, prev, next, ended }: { c: Case; system2: string; at: number; total: number; label: string
+  prev?: () => void; next?: () => void; ended: (id: string) => void }) {
+  const one = usePoll(() => get<{ case: Case; snapshot: any; snapshotNote?: string }>(`assistant/case?id=${encodeURIComponent(c.id)}`), 4000, [c.id])
+  const [copied, setCopied] = useState(false), [aiOpen, setAiOpen] = useState(false)
+  const snap = one.data?.snapshot
+  const jump = (id: string) => document.getElementById("part-" + id)?.scrollIntoView({ behavior: "smooth", block: "start" })
+  const noSnap = !one.data ? (one.error ? `Could not load this case: ${one.error}` : "Loading…")
+    : one.data.snapshotNote ? `The ${system2} snapshot: ${one.data.snapshotNote}.` : `No ${system2} snapshot for this case yet.`
+  return (
+    <div className="grid gap-6">
+      <header className="flex flex-wrap items-end justify-between gap-5">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="font-mono text-[30px] font-semibold tracking-[-0.02em]">{c.account || "-"}</h1>
+            <span className="rounded-full border border-white/[.14] px-2.5 py-0.5 text-[12px] text-ink-2">{title(c.type)}</span>
+            <Verdict c={c} />
+          </div>
+          <button onClick={() => navigator.clipboard.writeText(c.id).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200) })}
+            className="mt-1.5 inline-flex items-center gap-1.5 font-mono text-[12.5px] text-ink-3 transition-colors hover:text-ink">
+            {c.id} {copied ? <Check className="h-3 w-3 text-[#3ccf91]" /> : <Copy className="h-3 w-3" />}</button>
+        </div>
+        <div className="flex items-center gap-2.5 text-[13px]">
+          <button onClick={() => ended(c.id)} title="Into today's ended table and out of My cases (as the side bar's Case ended)"
+            className="h-9 rounded-full border border-white/[.12] px-4 text-ink-2 transition-colors hover:text-ink active:scale-[.97]">Case ended</button>
+          <span className="ml-2 tabular-nums text-ink-3">{at + 1} of {total} {label}</span>
+          <button onClick={prev} disabled={!prev} aria-label="Previous case (K)"
+            className="grid h-9 w-9 place-items-center rounded-full border border-white/[.12] transition-colors hover:bg-white/[.05] active:scale-[.95] disabled:opacity-30">
+            <ChevronLeft className="h-4 w-4" /></button>
+          <button onClick={next} disabled={!next} title="Next case (J)"
+            className="flex h-9 items-center gap-1 rounded-full bg-ink pl-4 pr-3 font-medium text-night transition-transform active:scale-[.97] disabled:opacity-30">
+            Next <ChevronRight className="h-4 w-4" /></button>
+        </div>
+      </header>
+
+      <nav className="sticky top-0 z-10 flex flex-wrap gap-1 border-b border-white/[.07] bg-night/80 px-2 py-2 text-[12.5px] backdrop-blur-md">
+        {PARTS.map(([id, name]) => <button key={id} onClick={() => jump(id)} className="rounded-full px-3 py-1 text-ink-3 transition-colors hover:bg-white/[.05] hover:text-ink">{name}</button>)}
+      </nav>
+
+      <div id="part-needs" className="grid scroll-mt-16 gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+        <section className={cx("min-w-0 rounded-2xl border p-5", c.needs.reasons.length ? "border-[rgb(232_169_58/.28)] bg-[rgb(232_169_58/.05)]" : "border-white/[.08] bg-white/[.02]")}>
+          <div className={cx("text-[11px] uppercase tracking-[.08em]", c.needs.reasons.length ? "text-[#f2c37a]" : "text-ink-3")}>
+            {c.needs.reasons.length ? `Needs you · ${c.needs.reasons.length}` : "Needs you"}</div>
+          {c.needs.reasons.length ? <ul className="mt-3 grid gap-2 text-[14px]">{c.needs.reasons.map((r, i) =>
+            <li key={i} className="flex gap-2.5"><CircleAlert className="mt-[3px] h-3.5 w-3.5 shrink-0 text-[#e8a93a]" /><span className="min-w-0 [overflow-wrap:anywhere]">{r}</span></li>)}</ul>
+            : <p className="mt-3 text-[14px] text-ink-2">{kindOf(c) === "ready" ? "Nothing - it is ready for you to submit." : "Nothing yet - the assistant is still working on it."}</p>}
+        </section>
+        <section className="min-w-0 rounded-2xl border border-white/[.08] bg-white/[.02] p-5">
+          <div className="text-[11px] uppercase tracking-[.08em] text-ink-3">Steps</div>
+          <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-[13px]">
+            {STEPS.map(([id, name]) => {
+              const [state, text] = id === "duplicates" ? mdStep(c) : [(c.steps || []).includes(id) ? "done" : "todo", name]
+              return <li key={id} className={cx("flex items-center gap-1.5", state === "done" ? "text-[#7fe0b4]" : state === "warn" ? "text-[#f2c37a]" : "text-ink-3")}>
+                {state === "done" ? <Check className="h-3.5 w-3.5" /> : state === "warn" ? <CircleAlert className="h-3.5 w-3.5" /> : <span className="h-1.5 w-1.5 rounded-full bg-white/25" />}
+                <span className="[overflow-wrap:anywhere]">{text}</span></li>
+            })}
           </ul>
-        ) : <p className="text-[13px] text-ink-3">{c.type?.toUpperCase() === "REPURCHASE" ? "They run once the snapshot is ready." : "Checks run on Repurchases."}</p>}
+        </section>
+      </div>
+
+      <div id="part-facts" className="scroll-mt-16">{snap ? <KeyFacts snap={snap} checks={c.checks} />
+        : <p className="rounded-2xl border border-white/[.08] p-5 text-[13px] text-ink-3">{noSnap}</p>}</div>
+
+      <section id="part-parties" className="scroll-mt-16 rounded-2xl border border-white/[.08] bg-white/[.02] p-5">
+        <div className="mb-3 text-[11px] uppercase tracking-[.08em] text-ink-3">Interested parties · signatories first</div>
+        {snap ? <Parties snap={snap} /> : <p className="text-[13px] text-ink-3">{noSnap}</p>}
       </section>
-      <section className="card p-6">
-        <h3 className="mb-4 text-[15px] font-semibold">Steps done</h3>
-        <ol className="grid gap-2.5">
-          {STEPS.map(([id, label]) => {
-            const [state, text] = id === "duplicates" ? mdStep(c) : [done.has(id) ? "done" : "todo", label]
-            return (
-              <li key={id} className="flex items-center gap-3 text-[13.5px]">
-                <span className={cx("grid h-5 w-5 shrink-0 place-items-center rounded-full", state === "done" ? "bg-[rgb(60_207_145/.15)]"
-                  : state === "warn" ? "bg-[rgb(232_169_58/.16)]" : "bg-white/[.05]")}>
-                  {state === "done" ? <Check className="h-3 w-3 text-[#3ccf91]" /> : state === "warn" ? <CircleAlert className="h-3 w-3 text-[#e8a93a]" />
-                    : state === "skip" ? <Check className="h-3 w-3 text-ink-3" /> : <span className="h-1.5 w-1.5 rounded-full bg-white/20" />}
-                </span>
-                <span className={state === "done" ? "" : state === "warn" ? "text-[#f6d39a]" : state === "skip" ? "text-ink-2" : "text-ink-3"}>{text}</span>
-              </li>
-            )
-          })}
-        </ol>
+
+      <section id="part-ai" className="scroll-mt-16 rounded-2xl border border-white/[.08] bg-white/[.02]">
+        <button onClick={() => setAiOpen(!aiOpen)} className="flex w-full items-center gap-4 p-5 text-left">
+          <AiLine mc={c.mc} />
+          <ChevronDown className={cx("ml-auto h-4 w-4 shrink-0 text-ink-3 transition-transform", !aiOpen && "-rotate-90")} />
+        </button>
+        {aiOpen && <div className="border-t border-white/[.06] p-5"><AiReview mc={c.mc} id={c.id} fill={c.fill} /></div>}
       </section>
-      <section className="card p-6">
-        <h3 className="mb-4 text-[15px] font-semibold">Capture values</h3>
-        {c.capture ? (
-          <dl className="grid grid-cols-[120px_1fr] gap-y-2 text-[13px]">
-            {[["Customer ID", c.capture.customer], ["Account", c.capture.account], ["Fund", c.capture.fund]].map(([k, v]) => [
-              <dt key={k + "k"} className="text-ink-3">{k}</dt>, <dd key={k + "v"} className="font-mono">{v}</dd>])}
-          </dl>
-        ) : <p className="text-[13px] text-ink-3">{c.note || "Not ready yet."}</p>}
-        <h3 className="mb-3 mt-6 text-[15px] font-semibold">Prepared files <span className="text-ink-3">{files.length}</span></h3>
-        {files.length ? <ul className="grid gap-1 text-[12.5px] text-ink-2">{files.map((f) => <li key={f} className="truncate">{f}</li>)}</ul>
-          : <p className="text-[13px] text-ink-3">None yet.</p>}
+
+      <section id="part-account" className="scroll-mt-16 rounded-2xl border border-white/[.08] bg-white/[.02] px-5 py-2">
+        <div className="pb-1 pt-3 text-[11px] uppercase tracking-[.08em] text-ink-3">Full account</div>
+        {snap ? <FullAccount snap={snap} /> : <p className="pb-3 text-[13px] text-ink-3">{noSnap}</p>}
+      </section>
+
+      <section id="part-activity" className="scroll-mt-16 rounded-2xl border border-white/[.08] bg-white/[.02] p-5">
+        <div className="mb-3 text-[11px] uppercase tracking-[.08em] text-ink-3">Activity · {(c.log || []).length}</div>
+        <Activity log={c.log || []} />
       </section>
     </div>
   )
+}
+
+/** The AI review in one line: its decision and summary (all of it when opened). */
+function AiLine({ mc }: { mc?: any }) {
+  if (!mc?.state) return <span className="text-[13px] text-ink-3">AI review not sent (switched on in the side bar, Repurchases only)</span>
+  const r = mc.review
+  if (!r) return <span className="text-[13px] text-ink-2">AI review: {mc.state === "running" ? "running…" : `${words(mc.state)}${mc.note ? " - " + mc.note : ""}`}</span>
+  const [label, tone] = OUTCOME[r.overall_outcome] || [r.overall_outcome, "plain"]
+  return <span className="flex min-w-0 items-center gap-3"><span className={cx("shrink-0 rounded-full px-3 py-1 text-[13px] font-semibold", TONE[tone])}>{label}</span>
+    <span className="min-w-0 truncate text-[13.5px] text-ink-2">{r.summary}</span></span>
 }
 
 function Activity({ log }: { log: { at: string; text: string }[] }) {
-  if (!log.length) return <p className="card p-6 text-[13px] text-ink-3">Nothing yet.</p>
+  const [all, setAll] = useState(false)
+  if (!log.length) return <p className="text-[13px] text-ink-3">Nothing yet.</p>
+  const items = [...log].reverse(), shown = all ? items : items.slice(0, 5)
   return (
-    <section className="card p-6">
-      <ol className="relative grid gap-4 before:absolute before:bottom-2 before:left-[5px] before:top-2 before:w-px before:bg-white/[.08]">
-        {[...log].reverse().map((e, i) => (
-          <motion.li key={e.at + e.text} initial={i === 0 ? { opacity: 0, y: -4 } : false} animate={{ opacity: 1, y: 0 }} transition={snappy}
-            className="relative grid grid-cols-[11px_52px_1fr] items-baseline gap-3 text-[13px]">
-            <span className={cx("relative top-0.5 h-[11px] w-[11px] rounded-full border-2 border-night", i === 0 ? "bg-ink" : "bg-white/25")} />
-            <span className="font-mono text-[12px] text-ink-3">{time(e.at)}</span>
-            <span className={i === 0 ? "" : "text-ink-2"}>{e.text}</span>
-          </motion.li>
+    <div>
+      <ol className="relative grid gap-3 before:absolute before:bottom-2 before:left-[4px] before:top-2 before:w-px before:bg-white/[.08]">
+        {shown.map((e, i) => (
+          <li key={e.at + e.text + i} className="relative grid grid-cols-[9px_auto_minmax(0,1fr)] items-baseline gap-3 text-[13px]">
+            <span className={cx("relative top-0.5 h-[9px] w-[9px] rounded-full border-2 border-night", i === 0 ? "bg-ink" : "bg-white/25")} />
+            <span className="whitespace-nowrap font-mono text-[11.5px] text-ink-3">{time(e.at)}</span>
+            <span className={cx("[overflow-wrap:anywhere]", i === 0 ? "" : "text-ink-2")}>{e.text}</span>
+          </li>
         ))}
       </ol>
-    </section>
+      {items.length > 5 && <button onClick={() => setAll(!all)} className="mt-3 text-[12.5px] text-ink-3 hover:text-ink">{all ? "Show less" : `Show all ${items.length}`}</button>}
+    </div>
   )
 }
 
