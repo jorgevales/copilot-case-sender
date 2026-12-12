@@ -90,6 +90,17 @@ them; a stash `azure-reviewer-wip` is parked). The shared core moved from `3_cop
   Never commit the user's `Combined JavaScript file (.js).js` (real hosts; the repo is public).
   **Prepare all instructions** (TESTING, `qc_prepare.py`): Part 1's S1 functions (search_open, section, download_documents,
   download_audit, return_to_my_inbox) + Capture (`qc_fill.js`) + Checklists/Open All + All good (Transfer = Repo).
+  **2026-12-12 (user):** Details = ONE app tab (`Bar.show_app`: the systems Edge's open app tab moves to
+  `#assistant/<id>` + `bring_to_front`; a new tab only when none). Case card = account, ID + Copy, live status, warnings,
+  then Details / Prepare again / ⋯ (Fill capture, Case ended, Fetch snapshot again, Unassign). Multiple And Duplicates
+  said in the flow: step `md-clear` (no warning, PROCEED not needed) / `duplicates` (PROCEED clicked) / note "warning
+  remains" (review needed). Snapshot path that went away (Part 2 sets aside `.incomplete.json`, Snapshot test
+  `.replaced-*`) -> `snapshot_file` falls back to the account's newest; never "ready" without the file. Toasts:
+  `notify.py` = app-look ToastGeneric (`orchestrator/toast/*.png`, made with sharp) + C# compiled in memory to hear the
+  click (PS 5.1 cannot subscribe WinRT events) -> `focus.txt` -> `focus_worker` -> `#assistant/needs` or the case
+  (*Locally verified* build/show; click *Proposed*). App cursor = CSS cursor images (no page-drawn dot/spring: lagged in VDI).
+  Stored on S: and kept after the app closes: snapshots `RUNTIME_ROOT\pipeline\snapshots\<day>\` (only Clean everything
+  removes them), prepared files `qc-bar\<user>\prepared\` until Case ended / Unassign / Prepare again.
   **Settings screen** = the setup as a form (`settings_view` / `save_settings_form`: only NEW problems block).
 - **Site redesign** (2026-12-10, user): black/grey + the template's cream type (no navy/purple/pink), CCLA × FNZ logo
   intro on every open (`Intro.tsx`), landing page (`Landing.tsx`, plain internal wording) -> "Open the tools" -> one

@@ -305,12 +305,17 @@ def assistant_case(c, iid: str) -> dict:
     case = next((x for x in assistant_cases(c) if x["id"] == iid), None)
     if case is None:
         raise ValueError("that case is not in your cases any more")
-    snap, path = None, Path(case.get("snapshot") or "")
-    if case.get("snapshot") and path.is_file() and path.stat().st_size <= SNAPSHOT_MAX:
-        snap = P.read_json(path, None)
+    snap, note, path = None, "", qb().snapshot_file(c, case)   # the kept path, else the account's newest snapshot
+    if path is None:
+        note = "its snapshot file is gone (moved or replaced) - Retry in the side bar fetches it again" if case.get("snapshot") else ""
+    elif path.stat().st_size > SNAPSHOT_MAX:
+        note = f"too big to show here ({path.stat().st_size // 2**20} MB) - open {path.name} on S:"
+    elif (snap := P.read_json(path, None)) is None:
+        note = f"{path.name} could not be read"
     folder = next(iter((qb().bar_folder(c) / "prepared").glob(f"{iid} - *")), None)
     files = sorted(f.name for f in folder.iterdir() if f.is_file()) if folder else []
-    return {"case": {k: v for k, v in case.items() if k != "snapshot"}, "snapshot": snap, "files": files}
+    return {"case": {k: v for k, v in case.items() if k != "snapshot"}, "snapshot": snap, "snapshotNote": note,
+            "snapshotFile": path.name if path else "", "files": files}
 
 
 def keep_qc_bar() -> None:

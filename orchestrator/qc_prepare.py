@@ -324,21 +324,24 @@ async def run_all_good(context, page, kind: str, plan: dict | None = None) -> tu
 async def duplicates(context, page, say, notes: list, tick) -> object:
     """Multiple And Duplicates (only when its sidebar entry shows the warning): "No Duplicate Instructions Available"
     or "None found since last check" = click PROCEED; otherwise it is left for a person."""
-    say(MD)
+    say(f"{MD}: warning shown - reading it")
     page, _ = await open_sidebar(context, page, MD, MD_OPEN_JS)
     page, clear = await wait_until(context, page, MD_CLEAR_JS, 10)
-    if not clear:
-        notes.append(CHECK + f"{MD} (no 'No Duplicate Instructions Available' / 'None found since last check')")
+    if not clear:                                   # a real review: the page lists possible duplicates
+        say(f"{MD}: 'No duplicates' not found - PROCEED not clicked, it needs your review")
+        notes.append(CHECK + f"{MD}: warning remains - 'No duplicates' not found, review it")
         return page
     page, _ = await wait_until(context, page, PROCEED_JS, 10)
     page, clicked = await step(context, page, CLICK_PROCEED_JS)
     if not clicked:
-        notes.append(CHECK + f"{MD} (PROCEED was not there)")
+        say(f"{MD}: 'No duplicates' found but PROCEED was not there")
+        notes.append(CHECK + f"{MD}: PROCEED was not there - click it yourself")
         return page
     tick("duplicates")                              # clicked once: never again on a retry
     page, gone_now = await wait_until(context, page, "()=>!(" + PROCEED_JS + ")()", 15)
     if not gone_now:
-        notes.append(CHECK + f"{MD} (PROCEED was clicked but is still shown)")
+        notes.append(CHECK + f"{MD}: PROCEED was clicked but is still shown")
+    say(f"{MD}: no duplicates - PROCEED clicked")
     return page
 
 
@@ -418,10 +421,13 @@ async def prepare_case(context, page, case: dict, folder_root: Path, say, on_tic
         if saved and isinstance(audit, tuple) and audit and audit[0]:
             S1.P.write_json(table_path, {**saved, "audit_trail": Path(audit[0]).name})
         tick("audit")
-    if "duplicates" not in steps:
+    if "duplicates" not in steps and "md-clear" not in steps:
         page, warned = await step(context, page, WARNINGS_JS, None, 5)
         if any(w.casefold() == MD.casefold() for w in (warned or [])):
             page = await duplicates(context, page, say, notes, tick)
+        else:                                       # no warning icon: nothing to PROCEED (shown so in the flow)
+            say(f"{MD}: no warning - PROCEED not needed")
+            tick("md-clear")
     if "capture" not in steps:
         say("capture")
         page, has_capture = await open_sidebar(context, page, "Capture", CAPTURE_READY_JS, optional=True)

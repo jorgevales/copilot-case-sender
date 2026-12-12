@@ -106,9 +106,9 @@ export default function Page() {
             <main ref={mainRef} className="relative z-10 flex-1 overflow-y-auto">
               <AnimatePresence mode="wait" initial={false} onExitComplete={() => mainRef.current?.scrollTo({ top: 0 })}>
                 {screen && <motion.div key={view}
-                  initial={{ opacity: 0, y: 12, filter: "blur(4px)" }}
-                  animate={{ opacity: 1, y: 0, filter: "blur(0px)", transitionEnd: { filter: "none", transform: "none" } }}
-                  exit={{ opacity: 0, y: -4, filter: "blur(2px)", transition: { duration: 0.12 } }}>
+                  initial={{ opacity: 0, y: 8 }}                 // no blur: a blurred whole screen is slow to draw in the VDI
+                  animate={{ opacity: 1, y: 0, transitionEnd: { transform: "none" } }}
+                  exit={{ opacity: 0, transition: { duration: 0.1 } }}>
                   {view === "tools" ? (
                     <Tools tools={modules.map((m) => ({
                       id: m.group, title: m.title(names), text: m.text(names), art: m.art, testing: m.testing,

@@ -16,25 +16,41 @@ type Case = { id: string; account: string; type: string; fund?: string; amount?:
 
 const FILTERS = [["all", "All"], ["needs", "Needs you"], ["ready", "Ready"], ["working", "In progress"]] as const
 const kindOf = (c: Case) => c.needs.ready ? "ready" : c.needs.reasons.length ? "needs" : "working"
-const STEPS: [string, string][] = [["documents", "Documents"], ["audit", "Audit trail"], ["duplicates", "PROCEED"],
+const STEPS: [string, string][] = [["documents", "Documents"], ["audit", "Audit trail"], ["duplicates", "Multiple & Duplicates"],
   ["capture", "Capture filled"], ["allgood", "All good"], ["mc", "AI review"]]
+// Multiple And Duplicates, said plainly (user, 2026-12-12): why PROCEED was or was not clicked
+const MD = "Multiple And Duplicates"
+const mdStep = (c: Case): ["done" | "skip" | "warn" | "todo", string] => {
+  const steps = c.steps || [], note = (c.prep?.note || "").split(";").map((n) => n.trim()).find((n) => n.includes(MD))
+  if (note) return ["warn", note.includes("warning remains") ? "Warning remains: 'No duplicates' not found - review it" : note.replace(/^check by hand:\s*/, "")]
+  if (steps.includes("duplicates")) return ["done", "No duplicates - PROCEED clicked"]
+  if (steps.includes("md-clear")) return ["skip", "No warning - PROCEED not needed"]
+  return ["todo", "Multiple & Duplicates"]
+}
+// #assistant/<case> opens that case, #assistant/needs the cases needing you (a clicked Windows notification)
+const fromHash = () => decodeURIComponent(location.hash.split("/")[1] || "")
 const time = (at?: string) => at ? new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""   // stored in UTC
 const title = (t?: string) => (t || "").charAt(0) + (t || "").slice(1).toLowerCase()
 
 export function Assistant({ system2 }: { system2: string }) {
   const list = usePoll(() => get<{ cases: Case[] }>("assistant/cases"), 2000)
   const cases = list.data?.cases || []
-  const [filter, setFilter] = useState<string>("all")
-  const [pick, setPick] = useState<string>(() => decodeURIComponent(location.hash.split("/")[1] || ""))
-  useEffect(() => {                                 // the side bar's Details opens #assistant/<id>
-    const follow = () => { const id = decodeURIComponent(location.hash.split("/")[1] || ""); if (id) setPick(id) }
+  const [filter, setFilter] = useState<string>(() => fromHash() === "needs" ? "needs" : "all")
+  const [pick, setPick] = useState<string>(() => fromHash() === "needs" ? "" : fromHash())
+  useEffect(() => {                                 // the side bar's Details moves this one tab to #assistant/<id>
+    const follow = () => {
+      const id = fromHash()
+      if (id === "needs") { setFilter("needs"); setPick("") }
+      else if (id) { setFilter("all"); setPick(id) }
+      if (id) document.querySelector("main")?.scrollTo({ top: 0 })
+    }
     addEventListener("hashchange", follow)
     return () => removeEventListener("hashchange", follow)
   }, [])
   const counts = useMemo(() => ({ all: cases.length, needs: cases.filter((c) => kindOf(c) === "needs").length,
     ready: cases.filter((c) => kindOf(c) === "ready").length, working: cases.filter((c) => kindOf(c) === "working").length }), [cases])
   const shown = cases.filter((c) => filter === "all" || kindOf(c) === filter)
-  const chosen = cases.find((c) => c.id === pick) || shown[0]
+  const chosen = (pick && cases.find((c) => c.id === pick)) || shown[0]
 
   return (
     <div>
@@ -100,7 +116,7 @@ function CaseRow({ c, on, pick }: { c: Case; on: boolean; pick: () => void }) {
 
 function Detail({ c, system2 }: { c: Case; system2: string }) {
   const [tab, setTab] = useState("overview")
-  const one = usePoll(() => get<{ case: Case; snapshot: any; files: string[] }>(`assistant/case?id=${encodeURIComponent(c.id)}`).catch(() => null), 4000, [c.id])
+  const one = usePoll(() => get<{ case: Case; snapshot: any; snapshotNote?: string; snapshotFile?: string; files: string[] }>(`assistant/case?id=${encodeURIComponent(c.id)}`), 4000, [c.id])
   const tabs = [["overview", "Overview"], ["activity", "Activity"], ["snapshot", `${system2} snapshot`], ["ai", "AI review"]]
   return (
     <div className="grid gap-5">
@@ -144,8 +160,9 @@ function Detail({ c, system2 }: { c: Case; system2: string }) {
         <motion.div key={tab} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.08 } }} transition={{ duration: 0.18 }}>
           {tab === "overview" && <Overview c={c} files={one.data?.files || []} />}
           {tab === "activity" && <Activity log={c.log || []} />}
-          {tab === "snapshot" && (one.data?.snapshot ? <SnapshotView snap={one.data.snapshot} />
-            : <p className="card p-6 text-[13px] text-ink-3">{one.data ? `No ${system2} snapshot for this case yet.` : "Loading…"}</p>)}
+          {tab === "snapshot" && (one.data?.snapshot ? <SnapshotView snap={one.data.snapshot} note={one.data.snapshotFile} />
+            : <p className="card p-6 text-[13px] text-ink-3">{!one.data ? (one.error ? `Could not load this case: ${one.error}` : "Loading…")
+              : one.data.snapshotNote ? `The ${system2} snapshot: ${one.data.snapshotNote}.` : `No ${system2} snapshot for this case yet.`}</p>)}
           {tab === "ai" && <AiReview mc={c.mc} id={c.id} fill={(c as any).fill} />}
         </motion.div>
       </AnimatePresence>
@@ -176,14 +193,19 @@ function Overview({ c, files }: { c: Case; files: string[] }) {
       <section className="card p-6">
         <h3 className="mb-4 text-[15px] font-semibold">Steps done</h3>
         <ol className="grid gap-2.5">
-          {STEPS.map(([id, label]) => (
-            <li key={id} className="flex items-center gap-3 text-[13.5px]">
-              <span className={cx("grid h-5 w-5 place-items-center rounded-full", done.has(id) ? "bg-[rgb(60_207_145/.15)]" : "bg-white/[.05]")}>
-                {done.has(id) ? <Check className="h-3 w-3 text-[#3ccf91]" /> : <span className="h-1.5 w-1.5 rounded-full bg-white/20" />}
-              </span>
-              <span className={done.has(id) ? "" : "text-ink-3"}>{label}</span>
-            </li>
-          ))}
+          {STEPS.map(([id, label]) => {
+            const [state, text] = id === "duplicates" ? mdStep(c) : [done.has(id) ? "done" : "todo", label]
+            return (
+              <li key={id} className="flex items-center gap-3 text-[13.5px]">
+                <span className={cx("grid h-5 w-5 shrink-0 place-items-center rounded-full", state === "done" ? "bg-[rgb(60_207_145/.15)]"
+                  : state === "warn" ? "bg-[rgb(232_169_58/.16)]" : "bg-white/[.05]")}>
+                  {state === "done" ? <Check className="h-3 w-3 text-[#3ccf91]" /> : state === "warn" ? <CircleAlert className="h-3 w-3 text-[#e8a93a]" />
+                    : state === "skip" ? <Check className="h-3 w-3 text-ink-3" /> : <span className="h-1.5 w-1.5 rounded-full bg-white/20" />}
+                </span>
+                <span className={state === "done" ? "" : state === "warn" ? "text-[#f6d39a]" : state === "skip" ? "text-ink-2" : "text-ink-3"}>{text}</span>
+              </li>
+            )
+          })}
         </ol>
       </section>
       <section className="card p-6">

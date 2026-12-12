@@ -1185,11 +1185,14 @@ def test_multiple_and_duplicates_with_a_warning_is_proceeded_between_history_and
     assert log.index("audit downloaded") < log.index("PROCEED") < log.index("sidebar Capture"), log
     assert note == "warning on: Notes" and case["steps"] == ["documents", "audit", "duplicates", "capture", "allgood"]   # read at the end
     QP, page, log = fake_system1(monkeypatch, warnings=["Multiple And Duplicates"], md_text=False)
-    _, note = asyncio.run(QP.prepare_case(None, page, {"id": "Q2", "type": "PURCHASE"}, base / "prepared", lambda t: None))
+    said = []
+    _, note = asyncio.run(QP.prepare_case(None, page, {"id": "Q2", "type": "PURCHASE"}, base / "prepared", said.append))
     assert "PROCEED" not in log and note.startswith(QP.CHECK) and "all good purchase" in log    # left for you, the rest goes on
+    assert "warning remains" in note and any("needs your review" in s for s in said)            # a real review, said so
     QP, page, log = fake_system1(monkeypatch)                                                    # no warning: not opened
-    asyncio.run(QP.prepare_case(None, page, {"id": "Q3", "type": "PURCHASE"}, base / "prepared", lambda t: None))
-    assert f"sidebar {QP.MD}" not in log
+    said, case = [], {"id": "Q3", "type": "PURCHASE"}
+    asyncio.run(QP.prepare_case(None, page, case, base / "prepared", said.append))
+    assert f"sidebar {QP.MD}" not in log and "md-clear" in case["steps"] and any("PROCEED not needed" in s for s in said)
 
 
 def test_a_retry_skips_every_step_already_done(base, monkeypatch):
@@ -1452,7 +1455,7 @@ def test_a_ready_snapshot_runs_the_checks_and_logs_it_on_the_case(base, monkeypa
     cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
     bar = QB.Bar(cfg, None)
     told = []
-    monkeypatch.setattr(QB, "notify", lambda title, text: told.append(text))
+    monkeypatch.setattr(QB, "notify", lambda title, text, **k: told.append(text))
     bar.add_mine([{"id": "R1", "account": "AB1", "type": "REPURCHASE", "fund": "Fund Alpha Income", "amount": "£100.00", "created": "C"}], "test")
     assert bar.mine()[0]["created"] == "C" and bar.mine()[0]["log"][0]["text"] == "Added to My cases (test)"
 
@@ -1477,8 +1480,68 @@ def test_notifications_never_take_focus_and_carry_text_only_in_the_environment()
     seen = {}
     N.notify("Title", "Prepared 2 of 2", run=lambda cmd, **k: seen.update(cmd=cmd, **k))
     if seen:                                                                          # Windows only
-        assert "Prepared" not in " ".join(seen["cmd"]) and seen["env"]["CCLA_TEXT"] == "Prepared 2 of 2"
+        assert "Prepared" not in " ".join(seen["cmd"]) and "Prepared 2 of 2" in seen["env"]["CCLA_XML"]
         assert seen["creationflags"] and "Hidden" in seen["cmd"]
+    import xml.etree.ElementTree as ET                                               # the app's look; a click only with a focus file
+    plain = ET.fromstring(N.toast_xml("A & B", "<1>", False))
+    assert [t.text for t in plain.iter("text")][:2] == ["A & B", "<1>"] and plain.find("actions") is None
+    assert {i.get("placement") for i in plain.iter("image")} == {"hero", "appLogoOverride"}
+    assert ET.fromstring(N.toast_xml("t", "x", True)).find("actions/action").get("content") == "Open my cases"
+
+
+def test_a_snapshot_set_aside_later_still_shows_the_accounts_newest_one(base, monkeypatch):
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"))
+    paths = QB.P.Paths(cfg.runtime_root, cfg.cases_root)
+    kept = paths.snapshot("AB1", "2026-12-12")
+    kept.parent.mkdir(parents=True)
+    QB.P.write_json(kept, {"Account Summary": {"sections": {}}})
+    case = {"id": "R1", "account": "AB1", "snapshot": str(kept)}
+    assert QB.snapshot_file(cfg, case) == kept
+    kept.rename(kept.with_name(kept.stem + ".replaced-101010.json"))              # the Snapshot test / a later Part 2 run
+    assert QB.snapshot_file(cfg, case) is None
+    newer = paths.snapshot("AB1", "2026-12-13")
+    newer.parent.mkdir(parents=True)
+    QB.P.write_json(newer, {"Account Summary": {"sections": {"x": 1}}})
+    assert QB.snapshot_file(cfg, case) == newer
+    monkeypatch.setattr(UI, "assistant_cases", lambda c: [{**case, "needs": {}}])
+    monkeypatch.setattr(QB, "bar_folder", lambda c: base / "bar")
+    got = UI.assistant_case(cfg, "R1")
+    assert got["snapshot"] == {"Account Summary": {"sections": {"x": 1}}} and got["snapshotFile"] == newer.name
+    newer.unlink()
+    assert "gone" in UI.assistant_case(cfg, "R1")["snapshotNote"]                  # said plainly, never 'not yet'
+
+
+def test_details_moves_the_one_open_app_tab_and_opens_a_tab_only_when_there_is_none(base, monkeypatch):
+    import asyncio
+
+    class Tab:
+        def __init__(self, url):
+            self.url, self.hash, self.front = url, "", False
+        def is_closed(self):
+            return False
+        async def evaluate(self, js, arg):
+            self.hash = arg
+        async def goto(self, url, **k):
+            self.url = url
+        async def bring_to_front(self):
+            self.front = True
+
+    class Ctx:
+        def __init__(self, pages):
+            self.pages = pages
+        async def new_page(self):
+            self.pages.append(Tab("about:blank"))
+            return self.pages[-1]
+    monkeypatch.setattr(QB, "APP", ["http://127.0.0.1:8765/"])
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"))
+    bar = QB.Bar(cfg, None)
+    s1, app = Tab("https://system1.example.invalid/inbox"), Tab("http://127.0.0.1:8765/#assistant/A1")
+    bar.context = Ctx([s1, app])
+    assert asyncio.run(bar.show_app("assistant/B2")) and app.hash == "#assistant/B2" and app.front
+    assert len(bar.context.pages) == 2 and not s1.front                                # the same tab, no new one
+    bar.context = Ctx([s1])
+    assert asyncio.run(bar.show_app("assistant/needs"))
+    assert bar.context.pages[-1].url == "http://127.0.0.1:8765/#assistant/needs" and bar.context.pages[-1].front
 
 
 def test_prepared_files_are_kept_when_the_assistant_starts_or_stops():

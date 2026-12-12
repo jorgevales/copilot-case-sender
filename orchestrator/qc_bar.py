@@ -31,7 +31,7 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 HERE = Path(os.path.abspath(__file__)).parent      # never .resolve(): it turns a mapped drive (S:) into its UNC form
 if str(HERE) not in sys.path:
@@ -41,7 +41,8 @@ import run_pipeline as RP                          # noqa: E402  the menu's Edge
 from run_pipeline import P, sender                 # noqa: E402
 import qc_prepare as QP                            # noqa: E402  Prepare all instructions (Part 1's System 1 steps)
 import qc_checks as QC                             # noqa: E402  automatic checks from the snapshot + "Needs you"
-from notify import notify                          # noqa: E402  Windows notifications (never take focus)
+import notify as N                                 # noqa: E402
+from notify import notify                          # noqa: E402  Windows notifications (never take focus; a click opens the app)
 
 BAR_JS = (HERE / "qc_bar.js").read_text("utf-8")
 ALLGOOD_JS = (HERE / "qc_allgood.js").read_text("utf-8")
@@ -64,6 +65,17 @@ USER = re.sub(r"[^A-Za-z0-9._-]", "_", os.environ.get("USERNAME") or os.environ.
 def bar_folder(cfg) -> Path:
     """This person's assistant data (several people start the app from the same folder on S:)."""
     return Path(cfg.runtime_root) / "qc-bar" / USER
+
+
+def snapshot_file(cfg, case: dict) -> Path | None:
+    """The case's System 2 snapshot.  The path kept on the case can go away: a later Part 2 run of the same account sets
+    an earlier file aside (.incomplete.json) and the Snapshot test renames it (.replaced-*) - then the account's newest
+    complete snapshot is used (the app showed 'No snapshot yet' for a case whose snapshot was there)."""
+    kept = Path(case.get("snapshot") or "")
+    if case.get("snapshot") and kept.is_file():
+        return kept
+    account = P.norm_account(case.get("account", ""))
+    return P.Paths(cfg.runtime_root, cfg.cases_root).latest_snapshot(account) if account else None
 
 
 def plan_for(rows: list) -> dict:
@@ -326,6 +338,37 @@ class Bar:
         self.mc_on, self.mc_live, self.mc_tasks = False, {}, set()
         self.mc_slots = asyncio.Semaphore(2)
         self.page, self.fill_queue = None, []        # AI answers to put into checklists, when the System 1 tab is free
+        self.context = None                          # the systems Edge (set by serve): the app's one tab lives there
+
+    async def show_app(self, where: str) -> bool:
+        """The app at #<where> in ONE tab (user, 2026-12-12): the app tab already open in the systems Edge is moved
+        there and brought forward; only when there is none a tab is opened.  Moving between cases stays in that tab."""
+        if not APP or self.context is None:
+            return False
+        home = APP[0].split("#")[0]
+        tab = next((p for p in self.context.pages if not p.is_closed() and p.url.startswith(home)), None)
+        try:
+            if tab is None:
+                tab = await self.context.new_page()
+                await tab.goto(home + "#" + where, wait_until="commit", timeout=15000)
+            else:                                   # same document: the app follows the address (no reload, no intro)
+                await asyncio.wait_for(tab.evaluate("h => { if (location.hash !== h) location.hash = h }", "#" + where), 5)
+            await tab.bring_to_front()
+            return True
+        except Exception:                           # noqa: BLE001 - the panel falls back to opening the address itself
+            return False
+
+    async def focus_worker(self) -> None:
+        """A click on a Windows notification writes focus.txt (notify.py): the app tab comes forward there."""
+        wanted = self.folder / "focus.txt"
+        while True:
+            await asyncio.sleep(0.4)
+            try:
+                where = wanted.read_text("utf-8").strip()
+                wanted.unlink()
+            except OSError:
+                continue
+            await self.show_app(where or "assistant/needs")
 
     # this person's files
     def mine(self) -> list:
@@ -382,6 +425,8 @@ class Bar:
             asyncio.create_task(self.in_system1(page, job))
         elif action == "prepare-stop":
             self.prep_stop = True
+        elif action == "details":                   # Details: the case in the app's one tab
+            return {**self.view(), "shown": await self.show_app("assistant/" + quote(str(data.get("id") or ""), safe=""))}
         elif action == "fill" and page is not None:
             case = next((c for c in self.mine() if c["id"] == data.get("id")), None)
             try:
@@ -431,7 +476,8 @@ class Bar:
                 else c for c in self.mine()]
         for c in mine:                              # snapshots fetched before the checks existed: checked once
             if "checks" not in c and c.get("snapshot") and str(c.get("type") or "").strip().upper() in QC.CHECKED:
-                c["checks"] = QC.checks(c, P.read_json(Path(c["snapshot"]), None))
+                found = snapshot_file(self.cfg, c)
+                c["checks"] = QC.checks(c, P.read_json(found, None) if found else None)
                 self.set_case(c["id"], checks=c["checks"])
         mine = [{**c, "needs": QC.needs_you(c)} for c in mine]
         return {"rows": self.cases(), "status": self.status, "extract": self.extract, "signin": self.signin,
@@ -479,7 +525,8 @@ class Bar:
                 page = await self.back_to_inbox(page.context, page)
         self.set_case(iid, fill={"state": "failed" if problem else "done", "note": problem, "at": P.now()})
         self.log(iid, f"AI answers could not be set: {problem}" if problem else "Checklists updated from the AI answers")
-        notify("CCLA assistant", "AI answers could not be set in a case's checklists" if problem else "A case's checklists were updated from the AI answers")
+        notify("CCLA assistant", "AI answers could not be set in a case's checklists" if problem else "A case's checklists were updated from the AI answers",
+               where="assistant/" + quote(iid, safe=""))
 
     async def send_mc(self, iid: str) -> None:
         """One case: one automatic retry a minute after a failure (user); sent-but-no-answer is never sent again."""
@@ -492,6 +539,8 @@ class Bar:
                     folder = next(iter(self.prepared.glob(f"{iid} - *")), None)
                     if case is None or folder is None:
                         break
+                    snap = snapshot_file(self.cfg, case)
+                    case = {**case, "snapshot": str(snap) if snap else ""}
                     result = await asyncio.to_thread(QM.review, self.cfg, case, folder, QM.out_dir(self.folder),
                                                      lambda text: self.mc_live.__setitem__(iid, text))
                     if result["state"] != "failed" or attempt == 2:
@@ -513,7 +562,8 @@ class Bar:
                     self.set_case(iid, fill={"state": "waiting", "at": P.now()})
                     self.fill_queue.append(iid)
                     self.log(iid, "AI answers differ from All good - the checklists will be updated")
-            notify("CCLA assistant", "An AI review is back" + (f": {review['overall_outcome'].replace('_', ' ').title()}" if review else f" ({result['state']})"))
+            notify("CCLA assistant", "An AI review is back" + (f": {review['overall_outcome'].replace('_', ' ').title()}" if review else f" ({result['state']})"),
+                   where="assistant/" + quote(iid, safe=""))
         if self.report:
             self.report.step(f"Mission Control: a case {result['state']}")
 
@@ -586,7 +636,7 @@ class Bar:
                 taken += 1
         self.assign = {"state": "failed" if warnings else "done", "warnings": warnings,
                        "text": f"{taken} of {len(rows)} assigned to you" + (f" - {len(warnings)} not" if warnings else "")}
-        notify("CCLA assistant", self.assign["text"])
+        notify("CCLA assistant", self.assign["text"], where="assistant")
 
     async def back_to_inbox(self, context, page):
         try:
@@ -731,6 +781,8 @@ class Bar:
                 captures[c["id"]] = (None, "it has no account number")
             elif account in failed:
                 captures[c["id"]] = (None, f"its {self.s2} snapshot failed: {str(failed[account])[:160]}")
+            elif not paths.snapshot(account, P.today()).is_file():   # never "ready" without the file
+                captures[c["id"]] = (None, f"no {self.s2} snapshot was saved - see logs\\part2.log in the run folder")
             else:
                 captures[c["id"]] = capture_of(paths.snapshot(account, P.today()))
                 snapshots[c["id"]] = str(paths.snapshot(account, P.today()))   # the whole snapshot goes to Mission Control
@@ -926,7 +978,7 @@ async def serve(pw, port: int, origin: str, bar: Bar, report: Report, folder: Pa
     connection is lost (False: Edge closed or restarted - main_async joins it again)."""
     browser = await pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=15000)
     report.step(f"connected: {len(browser.contexts)} browser context(s); the panel is added to the first one")
-    context = browser.contexts[0]
+    context = bar.context = browser.contexts[0]
     await context.add_init_script(script=script_for(origin))   # every page opened or reloaded from now on
     tasks = {asyncio.create_task(bar.watch_signin(context))}
 
@@ -1062,6 +1114,8 @@ async def main_async() -> int:
     bar = Bar(cfg, rt, report)                      # one for the whole life of the bar: a System 2 run survives a rejoin
     worker = asyncio.create_task(bar.work())        # My cases' snapshots, in the background
     filler = asyncio.create_task(bar.fill_worker())  # AI answers into checklists, when the System 1 tab is free
+    focus = asyncio.create_task(bar.focus_worker())  # a clicked Windows notification brings the app tab forward
+    N.FOCUS_FILE = str(folder / "focus.txt")
     beat = asyncio.create_task(heartbeat(report, folder))
     try:
         await keep_joined(pw, port, origin, bar, report, folder)
@@ -1069,6 +1123,7 @@ async def main_async() -> int:
         worker.cancel()
         beat.cancel()
         filler.cancel()
+        focus.cancel()
         await pw.stop()                                 # disconnects only: the systems Edge stays open
     return 0
 

@@ -103,10 +103,19 @@
     .row2 { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
     .state { font-size: 11.5px; display: flex; gap: 7px; align-items: center; color: rgb(245 244 240 / .6) }
     .state.failed { color: #ffb4b4 } .state.ready { color: #a6f0cf } .state.check { color: #f6d39a }
-    .cap { display: grid; grid-template-columns: 76px 1fr; gap: 3px 8px; font-size: 12px }
-    .cap span:nth-child(odd) { color: rgb(245 244 240 / .46) } .cap span:nth-child(even) { font-family: "IBM Plex Mono", Consolas, monospace }
-    .soft { font-size: 11.5px; color: #f6d39a; line-height: 1.4 }
-    .btns { display: flex; gap: 6px; flex-wrap: wrap }
+    .btns { display: flex; gap: 6px; align-items: center; margin-top: 2px }
+    .morewrap { margin-left: auto }
+    .small.more { width: 30px; padding: 0; font-size: 15px; letter-spacing: .04em; background: none; color: rgb(245 244 240 / .7) }
+    .small.more:hover, .small.more.on { background: rgb(255 255 255 / .1); color: #f5f4f0 }
+    .menu { position: absolute; z-index: 6; min-width: 188px; padding: 4px; border-radius: 10px; display: grid; background: rgb(30 30 30 / .98);
+      box-shadow: inset 0 0 0 1px rgb(255 255 255 / .09), 0 14px 36px -10px rgb(0 0 0 / .8); transform-origin: top right }
+    .menu.pop { animation: pop .16s cubic-bezier(.22,1,.36,1) }
+    @keyframes pop { from { opacity: 0; transform: scale(.96) } }
+    .menu button { height: 32px; padding: 0 10px; border: 0; border-radius: 6px; cursor: pointer; text-align: left; background: none;
+      color: rgb(245 244 240 / .78); font-size: 12.5px; font-weight: 500 }
+    .menu button:hover { background: rgb(255 255 255 / .08); color: #f5f4f0 }
+    .menu button.main { color: #f5f4f0; font-weight: 600 }
+    .menu hr { margin: 4px 6px; border: 0; border-top: 1px solid rgb(255 255 255 / .08) }
     .small { height: 30px; padding: 0 12px; border: 0; border-radius: 6px; cursor: pointer; background: rgb(255 255 255 / .08); color: #f5f4f0; font-weight: 600; font-size: 12px }
     .small.light { background: #f3efe6; color: #1c1b18 } .small:disabled { opacity: .4; pointer-events: none }
     table { width: 100%; border-collapse: collapse; font-size: 11.5px }
@@ -138,7 +147,7 @@
     .status button { margin-left: auto; flex: none; border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer; background: #f3efe6; color: #1c1b18; font-weight: 600; font-size: 12px }
     .spin { width: 13px; height: 13px; flex: none; border-radius: 50%; border: 2px solid rgb(255 255 255 / .2); border-top-color: #f5f4f0; animation: s .8s linear infinite }
     @keyframes s { to { transform: rotate(360deg) } }
-    @media (prefers-reduced-motion: reduce) { .bar, .tab { transition: opacity .2s } .intro, .intro * { animation-duration: .01s !important; animation-delay: 0s !important } }`
+    @media (prefers-reduced-motion: reduce) { .menu.pop { animation: none } .bar, .tab { transition: opacity .2s } .intro, .intro * { animation-duration: .01s !important; animation-delay: 0s !important } }`
 
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e }
   const svg = ([tag, attrs, kids]) => {                      // a logo from its element tree (no HTML parsing anywhere)
@@ -153,6 +162,7 @@
     : /invest|equity|propert|bond|multi.?asset|fixed interest|income|ethical|better world|diversified|lamit|growth|balanced|cautious/i.test(n) ? "Investment" : ""
   const title = (t) => String(t || "").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())
   let data = { rows: [], status: { state: "idle" }, extract: {}, signin: null, mine: [], ended: [], name: "", prep: {}, assign: {}, busy: null, counts: {} }, last = "", lost = false, loaded = false, msg = null, naming = false
+  let menuFor = null, menuFresh = false; const filling = new Set()   // the open ⋯ menu (one case), Fill capture running
   let sel = new Set(JSON.parse(sessionStorage.getItem(KEY + "-sel") || "[]"))
   let view = sessionStorage.getItem(KEY + "-view") || "qc", kind = sessionStorage.getItem(KEY + "-kind") || "", q = ""
   let mode = sessionStorage.getItem(KEY + "-mode") || "queue", lastWarn = ""   // queue = the dealing list, mine = only your cases
@@ -233,7 +243,7 @@
     document.documentElement.appendChild(host)
     const watch = new MutationObserver(() => { if (!host.isConnected && document.documentElement) document.documentElement.appendChild(host) })
     watch.observe(document.documentElement, { childList: true })
-    window.__cclaQcBarRemove = () => { watch.disconnect(); host.remove(); clearInterval(timer); window.__cclaQcBarRemove = null }
+    window.__cclaQcBarRemove = () => { watch.disconnect(); host.remove(); clearInterval(timer); document.removeEventListener("click", shut); window.__cclaQcBarRemove = null }
 
     const say = (text, ok) => { msg = { text, ok }; paint() }
     const show = (v) => { open = v; localStorage.setItem(KEY + "-open", v ? "1" : "0"); bar.classList.toggle("shut", !v); tab.classList.toggle("hide", v) }
@@ -313,33 +323,56 @@
           li.append(box)
         } else if (mc.text) { const t = el("div", "ai", mc.text); t.title = "Click to show all of it"; t.onclick = () => t.classList.add("open"); li.append(t) }
       }
+      // the buttons (user, 2026-12-12): only Details and Prepare again in sight; everything else in the ⋯ menu
       const btns = el("div", "btns")
-      if (data.app) { const d = el("button", "small", "Details"); d.title = "Everything about this case in the app (checks, activity, snapshot)"
-        d.onclick = () => window.open(data.app.replace(/#.*$/, "") + "#assistant/" + encodeURIComponent(m.id), "ccla-app"); btns.append(d) }
+      const d = el("button", "small", "Details"); d.title = "Everything about this case in the app (checks, activity, snapshot) - in the app's one tab"
+      d.onclick = () => call("details", { id: m.id }).then((r) => {   // the open app tab moves to this case (qc_bar.py)
+        if (!(r && r.shown) && data.app) window.open(data.app.replace(/#.*$/, "") + "#assistant/" + encodeURIComponent(m.id), "ccla-app") })
+      btns.append(d)
       const preparing = (data.prep || {}).state === "running" && ((data.prep || {}).ids || []).includes(m.id)
       if (["done", "check", "failed"].includes(prep.state) && !preparing) {
         const ag = el("button", "small", "Prepare again"); ag.title = "Testing: every step runs again at the next Prepare all instructions (and Mission Control, when it is on)"
         ag.onclick = () => call("again", { id: m.id }).then(refresh); btns.append(ag)
       }
+      const items = []                              // [label, title, action, main?]
       if (m.state === "ready" && m.capture) {
-        const cap = el("div", "cap")
-        for (const [l, k] of [["Customer ID", "customer"], ["Account", "account"], ["Fund", "fund"]]) cap.append(el("span", "", l), el("span", "", m.capture[k]))
-        li.append(cap)
-        if ((m.capture.funds || []).length > 1) li.append(el("div", "soft", `This account holds ${m.capture.funds.length} funds in ${S2}; Fill capture uses the first one (${m.capture.fund}).`))
-        const fill = el("button", "small light", "Fill capture"); fill.title = `In ${S1}'s Capture section: fills Client Number, Client Account Number and Fund Name`
-        fill.onclick = () => { fill.disabled = true; fill.textContent = "Filling..."
-          call("fill", { id: m.id }).then((r) => { fill.disabled = false
+        const many = (m.capture.funds || []).length > 1
+        items.push([filling.has(m.id) ? "Filling…" : "Fill capture", `In ${S1}'s Capture section: fills Client Number, Client Account Number and Fund Name`
+          + (many ? `\nThis account holds ${m.capture.funds.length} funds in ${S2}; the first one (${m.capture.fund}) is used.` : ""), () => {
+          if (filling.has(m.id)) return
+          filling.add(m.id); paint()
+          call("fill", { id: m.id }).then((r) => { filling.delete(m.id)
             const problems = r ? r.filled || [] : ["the assistant did not answer"]
-            if (problems.length) { say("Capture autofill partially completed.\n\n" + problems.join("\n"), false); fill.textContent = "Retry Fill capture" }
-            else fill.textContent = "Capture filled ✓" }) }
-        btns.append(fill)
+            if (problems.length) say("Capture autofill partially completed.\n\n" + problems.join("\n"), false)
+            else say("Capture filled ✓", true) }) }, true])
       }
-      if (m.state === "failed") { const r = el("button", "small", "Retry"); r.onclick = () => call("retry", { id: m.id }).then(refresh); btns.append(r) }
-      const un = el("button", "small", "Unassign"); un.title = "Takes it out of your cases (back to the queue list); nothing changes in System 1"
-      un.onclick = () => call("unassign", { id: m.id }).then(refresh); btns.append(un)
-      const end = el("button", "small", "Case ended"); end.title = "Moves it to today's ended-cases table"
-      end.onclick = () => { if (!data.name) { naming = true; paint(); return say("Add your name first - it goes in the 'Completed' column.", false) } call("ended", { id: m.id }).then(refresh) }
-      btns.append(end); li.append(btns)
+      items.push(["Case ended", "Moves it to today's ended-cases table", () => {
+        if (!data.name) { naming = true; paint(); return say("Add your name first - it goes in the 'Completed' column.", false) }
+        call("ended", { id: m.id }).then(refresh) }, true])
+      items.push([m.state === "failed" ? "Retry snapshot" : "Fetch snapshot again", `Fetches this case's ${S2} snapshot again`, () => call("retry", { id: m.id }).then(refresh)])
+      items.push(["Unassign", `Takes it out of your cases (back to the queue list); nothing changes in ${S1}`, () => call("unassign", { id: m.id }).then(refresh)])
+      const more = el("button", "small more" + (menuFor === m.id ? " on" : ""), "⋯"); more.title = "More: " + items.map((i) => i[0]).join(", ")
+      more.setAttribute("aria-haspopup", "menu"); more.setAttribute("aria-expanded", menuFor === m.id ? "true" : "false")
+      more.onclick = (e) => { e.stopPropagation(); menuFor = menuFor === m.id ? null : m.id; menuFresh = true; paint() }
+      const wrap = el("span", "morewrap"); wrap.append(more)
+      if (menuFor === m.id) {
+        const menu = el("div", "menu" + (menuFresh ? " pop" : "")); menu.setAttribute("role", "menu"); menuFresh = false
+        menu.onclick = (e) => e.stopPropagation()
+        let group = true
+        for (const [label, tip, act, main] of items) {
+          if (group && !main) { menu.append(el("hr")); group = false }
+          const b = el("button", main ? "main" : "", label); b.title = tip; b.setAttribute("role", "menuitem")
+          b.onclick = (e) => { e.stopPropagation(); menuFor = null; act(); paint() }; menu.append(b)
+        }
+        wrap.append(menu)
+        requestAnimationFrame(() => {             // under the ⋯ (above it when the bar's bottom is near); the list never clips it
+          const r = more.getBoundingClientRect(), b = bar.getBoundingClientRect(), h = menu.offsetHeight
+          menu.style.right = `${b.right - r.right}px`
+          menu.style.top = `${r.bottom + 6 + h > b.bottom - 8 ? r.top - b.top - h - 6 : r.bottom - b.top + 6}px`
+          if (r.bottom + 6 + h > b.bottom - 8) menu.style.transformOrigin = "bottom right"
+        })
+      }
+      btns.append(wrap); li.append(btns)
       return li
     }
     const endedRows = (rows) => rows.map((r) => [r.account, r.worktype, r.completed, r.referred, r.status].join("\t")).join("\n")
@@ -443,6 +476,9 @@
         data.prep = { state: "running", text: "Preparing… (leave this tab to the assistant until it ends)",
                       ids: data.mine.filter((m) => !["done", "check"].includes((m.prep || {}).state)).map((m) => m.id) }; paint() }
       call(running ? "prepare-stop" : "prepare").then(refresh) }
+    const shut = () => { if (menuFor) { menuFor = null; paint() } }   // the ⋯ menu closes on any other click, Escape or scroll
+    document.addEventListener("click", shut); body.addEventListener("scroll", shut, { passive: true })
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") shut() })
     icon.onclick = () => show(false)
     tab.onclick = () => show(true)
     // My Inbox: System 1's top header (logo, My Inbox, the instruction search, notifications, profile) stays uncovered - the

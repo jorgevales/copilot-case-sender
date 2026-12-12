@@ -131,68 +131,30 @@ body {
   initial-value: 50%;
 }
 
-/* The app's own cursor (Pointer.tsx): a cream dot (the pointer) inside a trailing ring.  The system arrow is hidden
-   only while the layer runs (html.own-cursor is set by its script). */
+/* The app's own cursor: a cream dot inside a ring - drawn by WINDOWS as a cursor image (user, 2026-12-12: the page-drawn
+   one lagged in the VDI - every move waited for the remote picture; a cursor image moves on your own computer, as fast
+   as the normal arrow).  A larger, stronger ring over anything clickable; a text bar inside the ring over a text field.
+   Set only while Pointer.tsx runs (html.own-cursor), so the system arrow stays if the script never starts; if an image
+   cannot be used the normal cursor shows. */
+:root {
+  --cursor-free: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><circle cx='16' cy='16' r='13' fill='none' stroke='%230a0a0a' stroke-opacity='.35' stroke-width='3.0'/><circle cx='16' cy='16' r='13' fill='none' stroke='%23f5f4f0' stroke-opacity='0.45' stroke-width='1.5'/><circle cx='16' cy='16' r='5.5' fill='%230a0a0a' fill-opacity='.9'/><circle cx='16' cy='16' r='4' fill='%23f5f4f0'/></svg>") 16 16, default;
+  --cursor-hover: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='44' height='44'><circle cx='22' cy='22' r='19.5' fill='none' stroke='%230a0a0a' stroke-opacity='.35' stroke-width='3.0'/><circle cx='22' cy='22' r='19.5' fill='none' stroke='%23f5f4f0' stroke-opacity='0.75' stroke-width='1.5'/><circle cx='22' cy='22' r='5.5' fill='%230a0a0a' fill-opacity='.9'/><circle cx='22' cy='22' r='4' fill='%23f5f4f0'/></svg>") 22 22, pointer;
+  --cursor-text: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><circle cx='16' cy='16' r='13' fill='none' stroke='%230a0a0a' stroke-opacity='.35' stroke-width='3.0'/><circle cx='16' cy='16' r='13' fill='none' stroke='%23f5f4f0' stroke-opacity='0.45' stroke-width='1.5'/><rect x='14' y='5' width='4' height='22' rx='2' fill='%230a0a0a' fill-opacity='.9'/><rect x='15' y='6' width='2' height='20' rx='1' fill='%23f5f4f0'/></svg>") 16 16, text;
+}
 html.own-cursor,
 html.own-cursor * {
-  cursor: none !important;
+  cursor: var(--cursor-free) !important;
   scrollbar-width: none;                              /* a native scrollbar always draws the system arrow */
+}
+html.own-cursor :is(button:not(:disabled), a[href], [role="button"], [role="tab"], summary, select, label:has(input[type="file"]), label:has(input[type="checkbox"]), [data-cursor="snap"]),
+html.own-cursor :is(button:not(:disabled), a[href], [role="button"], [role="tab"], summary, select, label:has(input[type="file"]), label:has(input[type="checkbox"]), [data-cursor="snap"]) * {
+  cursor: var(--cursor-hover) !important;
+}
+html.own-cursor :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not(:disabled), textarea:not(:disabled), [contenteditable="true"]) {
+  cursor: var(--cursor-text) !important;
 }
 html.own-cursor ::-webkit-scrollbar {
   display: none;
-}
-.own-cursor-layer {
-  position: fixed;
-  inset: 0;
-  z-index: 2147483000;
-  pointer-events: none;
-}
-.pointer-ring,
-.pointer-dot {
-  position: fixed;
-  top: 0;
-  left: 0;
-  pointer-events: none;
-  transition: opacity 0.2s;
-  will-change: transform;                             /* moved every frame: its own layer, nothing else repaints */
-}
-/* No blend mode: blending a moving layer made the browser repaint the page under it on every frame */
-.pointer-ring-body {
-  border-radius: 50%;
-  border: 1.5px solid rgb(245 244 240 / 0.38);
-  transition: border-color 0.25s;
-}
-/* Over something clickable: a slightly larger, slightly stronger ring - never a fill over the control */
-[data-mode="hover"] .pointer-ring-body {
-  border-color: rgb(231 229 223 / 0.7);
-}
-[data-mode="away"] .pointer-ring,
-[data-mode="away"] .pointer-dot {
-  opacity: 0;
-}
-/* The dot: cream with a thin black edge, so it stays visible on the light buttons too */
-.pointer-dot > span {
-  position: absolute;
-  left: -4px;
-  top: -4px;
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  background: var(--color-ink);
-  box-shadow: 0 0 0 1.5px rgb(10 10 10 / 0.9), 0 1px 4px rgb(0 0 0 / 0.5);
-  transition: width 0.18s var(--spring), height 0.18s var(--spring), left 0.18s var(--spring), top 0.18s var(--spring),
-    border-radius 0.18s var(--spring), transform 0.12s var(--spring);
-}
-/* Over a text field it becomes a text bar, so you see where you will click to type */
-[data-mode="text"] .pointer-dot > span {
-  left: -1px;
-  top: -10px;
-  width: 2px;
-  height: 20px;
-  border-radius: 1px;
-}
-html.own-cursor-down .pointer-dot > span {
-  transform: scale(0.75);
 }
 
 ::selection {
