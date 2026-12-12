@@ -1797,3 +1797,23 @@ def test_the_panels_share_one_answer_a_second_and_my_cases_are_not_read_from_s_e
     assert [c["id"] for c in bar.mine()] == ["Q1"]
     bar.save_mine([])                                                               # a change: a fresh answer
     assert asyncio.run(bar.handle(None, "list"))["mine"] == [] and len(built) == 2
+
+
+def test_the_app_draws_the_panel_on_system1_tabs_before_the_assistant_is_ready(monkeypatch):
+    cfg = types.SimpleNamespace(systems_cdp_port=9223, system1_url="https://s1.example/app/inbox", system1_name="Inbox",
+                                system2_name="Reg")
+    tabs = [{"type": "page", "url": "https://s1.example/app/case?id=1", "webSocketDebuggerUrl": "ws://127.0.0.1:9223/devtools/page/A"},
+            {"type": "page", "url": "https://other.example/", "webSocketDebuggerUrl": "ws://127.0.0.1:9223/devtools/page/B"}]
+    has, drawn = {"A": False}, []
+
+    def page_eval(ws, port, expression, timeout=3.0):
+        tab = ws.rsplit("/", 1)[1]
+        if expression == "(" + QB.HAS_BAR + ")()":
+            return has.get(tab, False)
+        drawn.append(tab)
+        has[tab] = True                             # drawn: the next look finds it
+    monkeypatch.setattr(QB.sender, "cdp_http", lambda port, path, timeout=1.5: tabs)
+    monkeypatch.setattr(QB.sender, "cdp_page_eval", page_eval)
+    looks = []
+    assert QB.draw_early(cfg, lambda: looks.append(1) or len(looks) > 3, every=0) == 1
+    assert drawn == ["A"]                           # the System 1 tab only, once

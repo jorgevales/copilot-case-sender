@@ -178,10 +178,10 @@
     console.debug(ASK + JSON.stringify({ id, action, payload }))
     setTimeout(() => { if (waiting.delete(id)) reject(new Error("no answer")) }, 15000)
   })
-  let heard = Date.now()
+  let heard = Date.now(), ever = false             // ever: the assistant has answered this panel once (it may still be starting)
   const call = async (action, payload) => {
-    try { const r = await ask(action, payload); if (r) heard = Date.now(); lost = Date.now() - heard > 30000; return r && !r.error ? r : null }
-    catch { lost = Date.now() - heard > 30000; return null }
+    try { const r = await ask(action, payload); if (r) { heard = Date.now(); ever = true }; lost = Date.now() - heard > (ever ? 30000 : 120000); return r && !r.error ? r : null }
+    catch { lost = Date.now() - heard > (ever ? 30000 : 120000); return null }
   }
 
   const mount = () => {

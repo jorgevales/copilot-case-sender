@@ -333,6 +333,17 @@ def keep_qc_bar() -> None:
         time.sleep(KEEP_EVERY)
 
 
+def draw_panel_early() -> None:
+    """The side bar on the System 1 tab as soon as there is one (also one already open): the app draws it while the
+    assistant is still starting; the assistant answers it once it is ready."""
+    try:
+        c = sender.load_config()
+        qb().draw_early(c, lambda: QC_BAR is not None and QC_BAR.poll() is None    # the one this window started
+                         and qc_bar_status(c).get("state") == "ready")
+    except Exception:                               # noqa: BLE001 - the assistant draws it itself when it is ready
+        pass
+
+
 def qc_bar_status(c) -> dict:
     """What the assistant last saw (counts and steps only; qc_bar.py writes it every 3 s) + whether one is running now:
     its status is fresh - also an assistant started by an earlier window of this app."""
@@ -1204,6 +1215,7 @@ def serve(port: int | None = None, open_browser: bool = True):
     if open_browser:                                # all side by side: the page is served at once, Edge opens (the app +
         threading.Thread(target=open_app, args=(url,), daemon=True).start()   # System 1 + System 2 tabs) while the
         threading.Thread(target=keep_qc_bar, daemon=True).start()            # assistant starts and waits for it
+        threading.Thread(target=draw_panel_early, daemon=True).start()       # its panel shows on System 1 at once
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

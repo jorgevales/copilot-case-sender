@@ -137,6 +137,29 @@ def script_for(origin: str, anywhere: bool = False) -> str:
             .replace("__SYSTEM2__", json.dumps(NAMES["system2"])).replace("__SYSTEM1__", json.dumps(NAMES["system1"])))
 
 
+def draw_early(cfg, ready, seconds: float = 180, every: float = 0.5) -> int:
+    """The panel on every System 1 tab at once - drawn by the app over Edge's own debugging port (no Playwright),
+    while the assistant is still starting (loading it and joining Edge takes a while on the VDI - user, 2026-12-12).
+    The panel waits for the assistant's answers; once it is ready (ready() True) it draws the panel itself.
+    -> how many times a panel was drawn."""
+    port, origin = int(cfg.systems_cdp_port), start_of(getattr(cfg, "system1_url", ""))
+    if not origin:
+        return 0
+    NAMES.update(system1=getattr(cfg, "system1_name", "") or "System 1", system2=getattr(cfg, "system2_name", "") or "System 2")
+    script, drawn, end = None, 0, time.monotonic() + seconds
+    while time.monotonic() < end and not ready():
+        for tab in sender.cdp_http(port, "/json/list") or []:
+            if tab.get("type") != "page" or not str(tab.get("url") or "").startswith(origin):
+                continue
+            ws = str(tab.get("webSocketDebuggerUrl") or "")
+            if ws and sender.cdp_page_eval(ws, port, "(" + HAS_BAR + ")()") is False:
+                script = script or script_for(origin)
+                sender.cdp_page_eval(ws, port, script, 5)
+                drawn += 1
+        time.sleep(every)
+    return drawn
+
+
 # ---------------------------------------------------------------------------------------------- extracted cases
 
 def qm():
