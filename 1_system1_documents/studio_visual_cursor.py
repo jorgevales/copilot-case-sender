@@ -49,6 +49,7 @@ class CursorConfig:
     preview_timeout_ms: int = 250
     visuals_in_screenshots: bool = False
     visuals_in_traces: bool = False
+    alive_seconds: float = 20      # no word from the program this long (it was closed hard): the pointer removes itself
 
 STOP_SECONDS = 3.0         # longest wait for one frame to take or drop the pointer
 
@@ -76,7 +77,7 @@ TAP = r"""p => {
 INSTALL = r"""cfg => {
  const key='__studio_visual_cursor_v1__';
  if(window[key]){
-   if(window[key].token===cfg.token){window[key].ensure();return;}
+   if(window[key].token===cfg.token){window[key].beat();window[key].ensure();return;}
    try{window[key].destroy()}catch(e){}         // left by another run: never two pointers, never a dead one
    try{delete window[key]}catch(e){}
  }
@@ -85,8 +86,13 @@ INSTALL = r"""cfg => {
  const listeners=[],animations=new Set(),timers=new Map();
  const reduced=()=>cfg.reduced_motion===null?matchMedia('(prefers-reduced-motion: reduce)').matches:cfg.reduced_motion;
  const duration=n=>reduced()?0:Math.max(0,n);
- const state={x:cfg.initial_x,y:cfg.initial_y,lastInput:null,token:cfg.token,ensure,move,previewElement,destroy,tap};
+ let lastBeat=Date.now();
+ const beat=()=>{lastBeat=Date.now();return !dead};
+ const state={x:cfg.initial_x,y:cfg.initial_y,lastInput:null,token:cfg.token,ensure,move,previewElement,destroy,tap,beat};
  window[key]=state;
+ // The program says it is alive every few seconds (beat); when it stops (closed hard, no clean-up) the pointer goes.
+ const alive=setInterval(()=>{if(Date.now()-lastBeat>(cfg.alive_seconds||20)*1000)destroy();},2000);
+ timers.set(alive,()=>{});
  function listen(target,type,fn){target.addEventListener(type,fn,true);listeners.push([target,type,fn]);}
  function animate(el,frames,ms){
    const a=el.animate(frames,{duration:duration(ms),easing:'ease-out',fill:'none'});
@@ -231,7 +237,7 @@ INSTALL = r"""cfg => {
    for(const [t,n,f] of listeners)t.removeEventListener(n,f,true);
    for(const a of animations)a.cancel();animations.clear();
    if(focusTimer!==null)clearTimeout(focusTimer);
-   for(const [id,resolve] of timers){clearTimeout(id);resolve();}timers.clear();
+   for(const [id,resolve] of timers){clearTimeout(id);clearInterval(id);resolve();}timers.clear();
    host?.remove();if(window[key]===state)delete window[key];
  }
  ensure();
@@ -280,6 +286,21 @@ class VisualCursor:
         self._started=True
         self.context.on('page',self._page_handler)
         await asyncio.gather(*(self._attach(p) for p in self.context.pages))
+        self._schedule(self._keep_alive())
+
+    async def _keep_alive(self):
+        """Every few seconds each pointer hears the program is alive (else it removes itself, see alive_seconds); one
+        that is gone - it timed out while the program was busy - is drawn again."""
+        every=max(1.0,self.config.alive_seconds/4)
+        while not self._closed:
+            await asyncio.sleep(every)
+            for page in list(self._pages):
+                if self._closed or page.is_closed() or not self._allowed(page):continue
+                try:
+                    alive=await asyncio.gather(*(asyncio.wait_for(f.evaluate('k=>!!window[k]?.beat?.()',KEY),STOP_SECONDS)
+                                                 for f in page.frames),return_exceptions=True)
+                    if not all(a is True for a in alive):await self._refresh(page)
+                except Exception:pass
 
     def _record(self, page, message):
         text=message.text

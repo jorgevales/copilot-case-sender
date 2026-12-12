@@ -41,6 +41,7 @@ import run_pipeline as RP                          # noqa: E402  the menu's Edge
 from run_pipeline import P, sender                 # noqa: E402
 import qc_prepare as QP                            # noqa: E402  Prepare all instructions (Part 1's System 1 steps)
 import qc_checks as QC                             # noqa: E402  automatic checks from the snapshot + "Needs you"
+import studio_visual_cursor as VC                  # noqa: E402  the purple pointer's clean-up script
 import notify as N                                 # noqa: E402
 from notify import notify                          # noqa: E402  Windows notifications (never take focus; a click opens the app)
 
@@ -49,6 +50,7 @@ ALLGOOD_JS = (HERE / "qc_allgood.js").read_text("utf-8")
 EXTRACT_JS = (HERE / "qc_extract.js").read_text("utf-8")
 BRAND = HERE.parent / "ui" / "static" / "brand"     # the app's own CCLA and FNZ logos
 APP = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--app=")]   # the app's own address, opened in the same Edge
+APP_PID = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--app-pid=")]   # the app (Run.cmd ui) that started it
 CHECK_SECONDS = 120                                # Part 2's sign-in check should answer by then
 MC_RETRY_SECONDS = 60                              # Mission Control: the one automatic retry waits this long
 LOOK_SECONDS = 3                                   # how often every tab is looked at
@@ -329,6 +331,7 @@ class Bar:
         self.signin = None                           # System 2: True signed in, False sign in needed, None not known
         self.control = None
         self.prep, self.prep_stop = {"state": "idle", "text": ""}, False   # Prepare all instructions (one run at a time)
+        self.closing = False
         self.assign = {"state": "idle", "text": "", "warnings": []}       # Assign to me (Take ownership in System 1)
         self.busy = None                             # the job driving the System 1 tab now: extract / assign / prepare
         self.prepared = self.folder / "prepared"    # its documents: kept until the case is ended / unassigned (user, 2026-12-11)
@@ -339,6 +342,7 @@ class Bar:
         self.mc_slots = asyncio.Semaphore(2)
         self.page, self.fill_queue = None, []        # AI answers to put into checklists, when the System 1 tab is free
         self.context = None                          # the systems Edge (set by serve): the app's one tab lives there
+        self.job = self.cursor = None                # the System 1 job running now (its task) and its purple pointer
 
     async def show_app(self, where: str) -> bool:
         """The app at #<where> in ONE tab (user, 2026-12-12): the app tab already open in the systems Edge is moved
@@ -422,9 +426,11 @@ class Bar:
                 self.prep = {"state": "running", "text": "Preparing…", "ids": self.to_prepare()}   # My cases shows only these
                 job = self.prepare_all(page)
             self.busy = action
-            asyncio.create_task(self.in_system1(page, job))
+            self.job = asyncio.create_task(self.in_system1(page, job))
         elif action == "prepare-stop":
             self.prep_stop = True
+            if self.prep.get("state") == "running":
+                self.prep["text"] = "Stopping…"
         elif action == "details":                   # Details: the case in the app's one tab
             return {**self.view(), "shown": await self.show_app("assistant/" + quote(str(data.get("id") or ""), safe=""))}
         elif action == "fill" and page is not None:
@@ -441,10 +447,18 @@ class Bar:
             if self.report:
                 self.report.step(f"Mission Control switched {'on' if self.mc_on else 'off'}" + (f" - refused: {problem}" if problem else ""))
         elif action == "again":                     # Prepare again (testing): every step once more, Mission Control too
-            if not (self.prep.get("state") == "running" and data.get("id") in (self.prep.get("ids") or [])):
-                self.save_mine([{k: v for k, v in c.items() if k not in ("prep", "steps", "mc")} if c["id"] == data.get("id")
+            iid = data.get("id")
+            running = self.prep.get("state") == "running"
+            if iid and not (running and iid in (self.prep.get("ids") or [])) and any(c["id"] == iid for c in self.mine()):
+                self.save_mine([{k: v for k, v in c.items() if k not in ("prep", "steps", "mc")} if c["id"] == iid
                                 else c for c in self.mine()])
-                self.drop_prepared(data.get("id"))
+                self.drop_prepared(iid)
+                if running and self.busy == "prepare":  # a Prepare going now takes it last (it walks this same list)
+                    self.prep["ids"].append(iid)
+                elif page is not None and not self.busy:   # the System 1 tab is free: this case is prepared now
+                    self.prep = {"state": "running", "text": "Preparing…", "ids": [iid]}
+                    self.busy = "prepare"
+                    self.job = asyncio.create_task(self.in_system1(page, self.prepare_all(page, [iid])))
         elif action == "retry":
             self.save_mine([{**c, "state": "queued", "note": ""} if c["id"] == data.get("id") else c for c in self.mine()])
         elif action == "unassign":                  # out of My cases, back into the queue list (System 1 is not changed)
@@ -600,13 +614,13 @@ class Bar:
         is removed when the job ends."""
         cursor = None
         try:
-            cursor = await QP.S1.VisualCursor.start(page.context, QP.S1.CursorConfig(), only=QP.S1.on_system1)
+            cursor = self.cursor = await QP.S1.VisualCursor.start(page.context, QP.S1.CursorConfig(), only=QP.S1.on_system1)
         except Exception:                           # noqa: BLE001 - the pointer is only a drawing
             pass
         try:
             await job
         finally:
-            self.busy = None
+            self.busy = self.cursor = None
             if cursor is not None:
                 try:
                     await asyncio.wait_for(cursor.close(), 15)
@@ -655,24 +669,55 @@ class Bar:
         return [c["id"] for c in self.mine() if (c.get("prep") or {}).get("state") not in ("done", "check")]
 
     async def until_stopped(self, job):
-        """Stop preparing cuts the case short at once - whatever step it is in (an All good script already running in
-        System 1 finishes there by itself, but nothing follows it)."""
+        """Stop preparing cuts the case short at once - whatever step it is in.  The step is cancelled again and again
+        until it has ended (never left running beside what follows); a script still running inside the System 1 page
+        (All good, the checklists) is ended by halt()."""
         task = asyncio.ensure_future(job)
         while not task.done():
             if self.prep_stop:
-                task.cancel()
-                try:
-                    await task
-                except BaseException:               # noqa: BLE001 - it was cancelled on purpose
-                    pass
+                while not task.done():
+                    task.cancel()
+                    await asyncio.wait({task}, timeout=0.5)
+                if not task.cancelled():
+                    task.exception()                # retrieved: it was stopped on purpose
                 raise QP.Stopped()
             await asyncio.wait({task}, timeout=0.3)
         return task.result()
 
-    async def prepare_all(self, page):
+    async def halt(self, context, page):
+        """After Stop preparing: the System 1 page is reloaded - that ends any script still running inside it - then
+        back to My Inbox (not while the assistant is closing: the reload is enough)."""
+        try:
+            page = await QP.S1.live(context, page)
+            await asyncio.wait_for(page.reload(wait_until="commit"), 20)
+        except Exception:                           # noqa: BLE001 - a page that went away has no script left either
+            pass
+        return page if self.closing else await self.back_to_inbox(context, page)
+
+    async def shutdown(self):
+        """The assistant is closing (the app closed or asked it to stop): a Prepare going now stops, the System 1 job is
+        ended and the purple pointer removed - while the connection to the systems Edge is still there."""
+        self.closing = self.prep_stop = True
+        job = self.job
+        if job is not None and not job.done():
+            await asyncio.wait({job}, timeout=5)    # a Prepare marks its case "stopped by you" and ends by itself
+            if not job.done():
+                job.cancel()                        # extract / assign: cut short; its finally removes the pointer
+                await asyncio.wait({job}, timeout=20)
+        if self.cursor is not None:
+            try:
+                await asyncio.wait_for(self.cursor.close(), 15)
+            except Exception:                       # noqa: BLE001
+                pass
+        if any((c.get("prep") or {}).get("state") == "running" for c in self.mine()):
+            self.save_mine([{**c, "prep": {"state": "failed", "note": "stopped - the assistant closed"}}
+                            if (c.get("prep") or {}).get("state") == "running" else c for c in self.mine()])
+
+    async def prepare_all(self, page, only=None):
+        """Every case not prepared yet - or `only` these (Prepare again on one case)."""
         self.prep_stop = False
         context = page.context
-        todo = self.to_prepare()
+        todo = self.to_prepare() if only is None else list(only)
         self.prep["ids"] = todo
         done = failed = 0
         for n, iid in enumerate(todo, 1):
@@ -706,7 +751,8 @@ class Bar:
                     break
                 except QP.Stopped:
                     problem = "stopped by you"
-                    page = await self.back_to_inbox(context, page)
+                    self.prep["text"] = "Stopping… back to My Inbox"
+                    page = await self.halt(context, page)
                     break
                 except Exception as exc:            # noqa: BLE001 - the reason goes on the case
                     problem = str(exc).splitlines()[0][:220] if str(exc) else type(exc).__name__
@@ -965,10 +1011,21 @@ def new_version(bar) -> bool:
     return code_stamp() != STARTED_WITH and not bar.busy and bar.status.get("state") not in ("checking", "running", "paused")
 
 
-def stopping(folder: Path) -> bool:
-    """Asked to stop - or a newer side bar has taken over (only one may run: two would fight over the tabs)."""
+APP_PROCESS = None                                 # a handle on the app's process (main_async opens it from --app-pid)
+
+
+def app_closed() -> bool:
+    """The app that started the assistant has ended - Run.cmd's window was closed (no time for it to say "stop")."""
     try:
-        return (folder / "stop").exists() or (folder / "owner").read_text("utf-8").strip() != OWNER
+        return bool(APP_PROCESS) and __import__("ctypes").windll.kernel32.WaitForSingleObject(APP_PROCESS, 0) == 0
+    except Exception:                               # noqa: BLE001 - not on Windows: only the stop file counts
+        return False
+
+
+def stopping(folder: Path) -> bool:
+    """Asked to stop, the app closed - or a newer side bar has taken over (only one may run: two would fight over the tabs)."""
+    try:
+        return app_closed() or (folder / "stop").exists() or (folder / "owner").read_text("utf-8").strip() != OWNER
     except OSError:
         return False
 
@@ -1025,6 +1082,12 @@ async def serve(pw, port: int, origin: str, bar: Bar, report: Report, folder: Pa
     context.on("page", attach)
     for page in context.pages:
         attach(page)
+    if not bar.busy:                                # a purple pointer left by an assistant that was closed hard
+        for page in list(context.pages):
+            try:
+                await asyncio.wait_for(page.evaluate(VC.SWEEP), 5)
+            except Exception:                       # noqa: BLE001
+                pass
     report.step("panel installed; redrawn on every page load and checked on every tab every 3 s", "ready")
     try:
         while not stopping(folder) and browser.is_connected() and not new_version(bar):
@@ -1035,6 +1098,7 @@ async def serve(pw, port: int, origin: str, bar: Bar, report: Report, folder: Pa
             t.cancel()
     if not browser.is_connected():
         return False
+    await bar.shutdown()                            # the job stops and the purple pointer goes while Edge is still joined
     if new_version(bar):                            # the new assistant replaces this panel on every tab by itself
         return True
     for page in context.pages:                      # leave System 1 exactly as it was
@@ -1084,6 +1148,11 @@ async def main_async() -> int:
             report.step("settings checked", "failed", "; ".join(problems))
         return 1
     rt = sender.bootstrap_storage(cfg, policy)      # TEMP, caches, write guard: nothing on the system drive
+    global APP_PROCESS
+    try:                                            # SYNCHRONIZE: only to see when the app ends
+        APP_PROCESS = __import__("ctypes").windll.kernel32.OpenProcess(0x00100000, False, int(APP_PID[0])) if APP_PID else None
+    except Exception:                               # noqa: BLE001
+        APP_PROCESS = None
     folder = bar_folder(cfg)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "stop").unlink(missing_ok=True)

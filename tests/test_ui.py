@@ -1650,3 +1650,108 @@ def test_all_good_repo_takes_the_ai_answers_in_a_real_browser():
     said = asyncio.run(go())
     assert said and not said[0]["ok"] and "Start on MANUAL" in said[0]["text"]          # it ran and stopped safely
 
+
+
+def test_stop_preparing_ends_a_step_that_ignores_one_cancel_and_reloads_the_page_to_end_its_scripts(base, monkeypatch):
+    import asyncio
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
+    bar = QB.Bar(cfg, None)
+    bar.save_mine([{"id": "Q1", "account": "A1", "type": "PURCHASE", "state": "ready"}])
+    seen = []
+
+    class Page:
+        context = None
+
+        async def reload(self, **k):
+            seen.append("reload")                   # ends a script still running inside System 1 (All good)
+
+    async def prepare_case(context, page, case, root, say, on_tick=None):
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:              # a step that swallows the first cancel keeps going...
+            await asyncio.sleep(60)
+        seen.append("went on")                      # ...it must never get here
+        return page, ""
+
+    async def live(context, page):
+        return page
+
+    async def back(context, page, events):
+        seen.append("inbox")
+        return page
+    monkeypatch.setattr(QB.QP, "prepare_case", prepare_case)
+    monkeypatch.setattr(QB.QP.S1, "live", live)
+    monkeypatch.setattr(QB.QP.S1, "return_to_my_inbox", back)
+
+    async def go():
+        run = asyncio.create_task(bar.prepare_all(Page()))
+        await asyncio.sleep(0.4)
+        bar.prep_stop = True
+        t0 = time.monotonic()
+        await run
+        return time.monotonic() - t0
+    assert asyncio.run(go()) < 3
+    assert seen == ["reload", "inbox"] and bar.mine()[0]["prep"]["note"] == "stopped by you"
+
+
+def test_prepare_again_prepares_that_case_now_or_adds_it_to_the_prepare_going_on(base, monkeypatch):
+    import asyncio
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
+    bar = QB.Bar(cfg, None)
+    bar.save_mine([{"id": i, "account": "A" + i, "type": "PURCHASE", "state": "ready", "prep": {"state": "done"},
+                    "steps": ["documents"]} for i in ("Q1", "Q2", "Q3")])
+    bar.save_mine([{**c, "prep": {"state": "failed"}} if c["id"] == "Q3" else c for c in bar.mine()])
+    done = []
+
+    async def prepare_case(context, page, case, root, say, on_tick=None):
+        done.append(case["id"])
+        return page, ""
+    monkeypatch.setattr(QB.QP, "prepare_case", prepare_case)
+    monkeypatch.setattr(QB, "notify", lambda *a, **k: None)
+    page = types.SimpleNamespace(context=None)
+
+    async def go():
+        await bar.handle({"page": page}, "again", {"id": "Q1"})
+        assert bar.busy == "prepare" and bar.prep["ids"] == ["Q1"]
+        await bar.job
+    asyncio.run(go())
+    assert done == ["Q1"] and bar.mine()[0]["prep"]["state"] == "done" and bar.mine()[2]["prep"]["state"] == "failed"
+    bar.prep, bar.busy = {"state": "running", "ids": ["Q3"]}, "prepare"   # a Prepare is going on: Q2 joins its list
+    asyncio.run(bar.handle({"page": page}, "again", {"id": "Q2"}))
+    assert bar.prep["ids"] == ["Q3", "Q2"] and "prep" not in bar.mine()[1]
+    asyncio.run(bar.handle({"page": page}, "again", {"id": "Q3"}))      # the one being prepared now: left alone
+    assert bar.mine()[2]["prep"]["state"] == "failed"
+
+
+def test_closing_the_assistant_stops_the_job_removes_the_pointer_and_marks_the_case(base):
+    import asyncio
+    cfg = types.SimpleNamespace(runtime_root=str(base / "rt"), cases_root=str(base / "cases"), system2_name="Reg", system1_name="Inbox")
+    bar = QB.Bar(cfg, None)
+    bar.save_mine([{"id": "Q1", "account": "A1", "type": "PURCHASE", "prep": {"state": "running"}}])
+    closed = []
+
+    class Cursor:
+        async def close(self):
+            closed.append(True)
+
+    async def go():
+        async def stuck():
+            await asyncio.sleep(60)                 # an extract, say: cut short
+        bar.cursor, bar.job = Cursor(), asyncio.create_task(stuck())
+        await bar.shutdown()
+        return bar.job.cancelled()
+    assert asyncio.run(go()) and closed and bar.prep_stop
+    assert bar.mine()[0]["prep"] == {"state": "failed", "note": "stopped - the assistant closed"}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows process handles")
+def test_the_assistant_sees_when_the_app_that_started_it_has_closed(base, monkeypatch):
+    import ctypes
+    import subprocess
+    app = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    monkeypatch.setattr(QB, "APP_PROCESS", ctypes.windll.kernel32.OpenProcess(0x00100000, False, app.pid))
+    (base / "owner").write_text(QB.OWNER, "utf-8")
+    assert not QB.app_closed() and not QB.stopping(base)
+    app.kill()
+    app.wait()
+    assert QB.app_closed() and QB.stopping(base)                                 # Run.cmd's window closed: it stops

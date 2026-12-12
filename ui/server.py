@@ -242,7 +242,7 @@ def start_qc_bar(c, edge_by_app: bool = False) -> dict:
     (folder / "stop").unlink(missing_ok=True)
     log = open(folder / "qc-bar.log", "ab")
     QC_BAR = subprocess.Popen([sys.executable, "-B", "-E", "-s", str(QC_BAR_SCRIPT), *(["--edge-by-app"] if edge_by_app else []),
-                               *([f"--app={APP_URL}"] if APP_URL else [])], cwd=str(PROJECT),
+                               *([f"--app={APP_URL}"] if APP_URL else []), f"--app-pid={os.getpid()}"], cwd=str(PROJECT),
                               stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return {"ok": True, "started": True}

@@ -331,8 +331,8 @@
       btns.append(d)
       const preparing = (data.prep || {}).state === "running" && ((data.prep || {}).ids || []).includes(m.id)
       if (["done", "check", "failed"].includes(prep.state) && !preparing) {
-        const ag = el("button", "small", "Prepare again"); ag.title = "Testing: every step runs again at the next Prepare all instructions (and Mission Control, when it is on)"
-        ag.onclick = () => call("again", { id: m.id }).then(refresh); btns.append(ag)
+        const ag = el("button", "small", "Prepare again"); ag.title = "Testing: prepares this case again now, every step (and Mission Control, when it is on)"
+        ag.onclick = () => { ag.disabled = true; ag.textContent = "Starting…"; call("again", { id: m.id }).then(refresh) }; btns.append(ag)
       }
       const items = []                              // [label, title, action, main?]
       if (m.state === "ready" && m.capture) {
